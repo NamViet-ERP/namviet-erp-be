@@ -824,6 +824,24 @@ public class PurchasePlanImportServiceTests
     }
 
     [Fact]
+    public void Preview_ActualKhmhV8File_MapsSelectedKgPerUnitSeparatelyFromPurchaseKgPerUnit()
+    {
+        var filePath = @"D:\WorkspaceRoot\NamViet\Test\Copy of SC-MZ-KHMH-MA VAT TU-UPDATE-V8.xlsx";
+        if (!File.Exists(filePath))
+            return;
+
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var service = new PurchasePlanImportService();
+        var preview = service.Preview(stream, "CHAIN-YARD");
+
+        var filterBagLine = Assert.Single(preview.Lines, l => l.MaterialCode == "LB-TLB-NOMEX-Ø140x2x4500");
+        Assert.Equal(26_030m, filterBagLine.PurchaseKgPerUnit);
+        Assert.Null(filterBagLine.SelectedKgPerUnit);
+        Assert.Equal(645_000m, filterBagLine.SelectedUnitPrice);
+        Assert.Equal(340_560_000m, filterBagLine.SelectedAmount);
+    }
+
+    [Fact]
     public async Task CreateAsync_PreservesVerbatimAmountsAndNulls()
     {
         await using var db = CreateInMemoryDb();
