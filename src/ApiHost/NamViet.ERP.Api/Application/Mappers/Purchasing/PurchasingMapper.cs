@@ -132,7 +132,8 @@ public static class PurchasingMapper
         pos?.ToList(),
         line.LineType ?? PurchasePlanLineTypes.Material,
         line.Description,
-        line.SourcePlanLineId);
+        line.SourcePlanLineId,
+        line.SelectedKgPerUnit);
 
     public static PurchaseOrderDto ToOrderDto(PurchaseOrder order) => new(
         order.Code,

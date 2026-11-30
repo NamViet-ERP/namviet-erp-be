@@ -48,6 +48,7 @@ public sealed partial class PurchasePlanService
             PurchaseSupplierName = src.PurchaseSupplierName,
             PurchaseNote = src.PurchaseNote,
             SelectedUnitPrice = src.SelectedUnitPrice,
+            SelectedKgPerUnit = src.SelectedKgPerUnit,
             SelectedAmount = src.SelectedAmount,
             SelectedSupplierName = src.SelectedSupplierName,
             SelectionReason = src.SelectionReason,
@@ -362,6 +363,7 @@ public sealed partial class PurchasePlanService
                 ? null : src.PurchaseSupplierName.Trim(),
             PurchaseNote = string.IsNullOrWhiteSpace(src.PurchaseNote) ? null : src.PurchaseNote.Trim(),
             SelectedUnitPrice = src.SelectedUnitPrice,
+            SelectedKgPerUnit = src.SelectedKgPerUnit,
             SelectedAmount = src.SelectedAmount,
             SelectedSupplierName = string.IsNullOrWhiteSpace(src.SelectedSupplierName)
                 ? null : src.SelectedSupplierName.Trim(),
@@ -463,6 +465,7 @@ public sealed partial class PurchasePlanService
             PurchaseSupplierName = src.PurchaseSupplierName,
             PurchaseNote = src.PurchaseNote,
             SelectedUnitPrice = src.SelectedUnitPrice,
+            SelectedKgPerUnit = src.SelectedKgPerUnit,
             SelectedAmount = src.SelectedAmount,
             SelectedSupplierName = src.SelectedSupplierName,
             SelectionReason = src.SelectionReason,

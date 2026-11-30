@@ -247,6 +247,7 @@ public sealed partial class PurchasePlanImportService
 
         if (groupNorm.Contains("ncc chon"))
         {
+            if (MatchAny(headerNorm, ["kg/đvt", "kg/dvt"]) || headerNorm == "kg") return "SelectedKgPerUnit";
             if (MatchAny(headerNorm, ["gia chon", "giá chọn", "đơn giá", "don gia"])) return "SelectedUnitPrice";
             if (MatchAny(headerNorm, ["thanh tien chon", "thành tiền chọn", "thành tiền", "thanh tien"])) return "SelectedAmount";
             if (MatchAny(headerNorm, ["ncc chon", "ncc chọn"]) || headerNorm == "ncc") return "SelectedSupplierName";

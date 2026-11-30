@@ -47,6 +47,7 @@ public class PurchasePlanLine
     public string? PurchaseNote { get; set; }
 
     public decimal? SelectedUnitPrice { get; set; }
+    public decimal? SelectedKgPerUnit { get; set; }
     public decimal? SelectedAmount { get; set; }
     public string? SelectedSupplierName { get; set; }
     public string? SelectionReason { get; set; }

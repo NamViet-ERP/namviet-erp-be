@@ -120,7 +120,8 @@ public record PurchasePlanLineDto(
     List<PurchasePlanLinePoDto>? Pos = null,
     string LineType = PurchasePlanLineTypes.Material,
     string? Description = null,
-    int? SourcePlanLineId = null);
+    int? SourcePlanLineId = null,
+    decimal? SelectedKgPerUnit = null);
 
 public record PurchasePlanLineQuoteDto(
     int Id,
@@ -185,7 +186,8 @@ public record CreatePurchasePlanLineRequest(
     string? SelectionReason = null,
     List<CreatePurchasePlanLineQuoteRequest>? Quotes = null,
     string? Description = null,
-    int? SourcePlanLineId = null);
+    int? SourcePlanLineId = null,
+    decimal? SelectedKgPerUnit = null);
 
 public record CreatePurchasePlanRequest(
     string ProjectCode,
@@ -251,7 +253,8 @@ public record PurchasePlanImportLinePreviewDto(
     List<PurchasePlanImportQuotePreviewDto> Quotes,
     bool IsValid,
     string LineType = PurchasePlanLineTypes.Material,
-    string? Description = null);
+    string? Description = null,
+    decimal? SelectedKgPerUnit = null);
 
 public record PurchasePlanImportQuotePreviewDto(
     int SortOrder,

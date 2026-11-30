@@ -2732,6 +2732,9 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                     b.Property<decimal?>("SelectedAmount")
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<decimal?>("SelectedKgPerUnit")
+                        .HasColumnType("numeric(18,4)");
+
                     b.Property<string>("SelectedSupplierName")
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");

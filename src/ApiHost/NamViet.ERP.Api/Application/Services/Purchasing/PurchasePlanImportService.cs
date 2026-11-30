@@ -94,6 +94,7 @@ public sealed partial class PurchasePlanImportService(WarehouseDbContext? db = n
         ("MUA HÀNG", "NCC", "PurchaseSupplierName"),
         ("MUA HÀNG", "GHI CHÚ", "PurchaseNote"),
         ("NCC CHỌN", "GIÁ CHỌN", "SelectedUnitPrice"),
+        ("NCC CHỌN", "KG/ĐVT", "SelectedKgPerUnit"),
         ("NCC CHỌN", "THÀNH TIỀN CHỌN", "SelectedAmount"),
         ("NCC CHỌN", "NCC CHỌN", "SelectedSupplierName"),
         ("NCC CHỌN", "LÝ DO CHỌN", "SelectionReason"),

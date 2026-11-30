@@ -676,6 +676,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(l => l.PurchaseSupplierName).HasMaxLength(300);
             e.Property(l => l.PurchaseNote).HasMaxLength(2000);
             e.Property(l => l.SelectedUnitPrice).HasColumnType("numeric(18,2)");
+            e.Property(l => l.SelectedKgPerUnit).HasColumnType("numeric(18,4)");
             e.Property(l => l.SelectedAmount).HasColumnType("numeric(18,2)");
             e.Property(l => l.SelectedSupplierName).HasMaxLength(300);
             e.Property(l => l.SelectionReason).HasMaxLength(1000);

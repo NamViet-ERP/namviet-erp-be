@@ -298,6 +298,7 @@ public sealed partial class PurchasePlanImportService
         var purchaseUnitPrice = ParseDecimal(Get("PurchaseUnitPrice"));
         var purchaseAmount = ParseDecimal(Get("PurchaseAmount"));
         var selectedUnitPrice = ParseDecimal(Get("SelectedUnitPrice"));
+        var selectedKgPerUnit = ParseDecimal(Get("SelectedKgPerUnit"));
         var selectedAmount = ParseDecimal(Get("SelectedAmount"));
 
         var quotes = new List<PurchasePlanImportQuotePreviewDto>();
@@ -439,7 +440,8 @@ public sealed partial class PurchasePlanImportService
             quotes,
             isValid,
             lineType,
-            NullIfEmpty(Get("Description")));
+            NullIfEmpty(Get("Description")),
+            selectedKgPerUnit);
     }
 
     private static bool IsBlankRow(
