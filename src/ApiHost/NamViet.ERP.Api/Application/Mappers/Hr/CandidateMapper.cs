@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NamViet.ERP.Api.Application.Dtos.Hr;
 using NamViet.ERP.Modules.Hr.Domain.Entities;
+using NamViet.ERP.SharedKernel.Time;
 using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
 
 namespace NamViet.ERP.Api.Application.Mappers.Hr;
@@ -235,7 +236,7 @@ public static class CandidateMapper
         if (m.Success && DateOnly.TryParse($"{m.Groups[3]}-{m.Groups[2]}-{m.Groups[1]}", out var vi))
             return vi;
 
-        return DateOnly.FromDateTime(DateTime.UtcNow);
+        return VietnamClock.Today;
     }
 
     private static TimeZoneInfo ResolveVietnamTimeZone()

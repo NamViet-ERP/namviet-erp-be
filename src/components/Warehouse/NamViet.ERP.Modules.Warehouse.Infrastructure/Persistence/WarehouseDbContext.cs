@@ -629,11 +629,17 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(p => p.ProposalTotal).HasColumnType("numeric(18,2)");
             e.Property(p => p.PurchaseTotal).HasColumnType("numeric(18,2)");
             e.Property(p => p.PaidTotal).HasColumnType("numeric(18,2)");
+            e.Property(p => p.RootPlanCode).HasMaxLength(50);
+            e.Property(p => p.RevisionNumber).HasDefaultValue(1);
+            e.Property(p => p.SupersedesPlanCode).HasMaxLength(50);
+            e.Property(p => p.SupersededByPlanCode).HasMaxLength(50);
+            e.Property(p => p.IsLatestRevision).HasDefaultValue(true);
             e.HasOne(p => p.Project).WithMany()
              .HasForeignKey(p => p.ProjectCode).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(p => p.ProjectCode);
             e.HasIndex(p => p.Status);
             e.HasIndex(p => p.CreatedAt);
+            e.HasIndex(p => new { p.RootPlanCode, p.IsLatestRevision });
             e.HasQueryFilter(p => p.DeletedAt == null);
         });
 

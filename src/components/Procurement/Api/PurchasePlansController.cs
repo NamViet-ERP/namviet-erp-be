@@ -128,6 +128,14 @@ public class PurchasePlansController(
         return CreatedAtAction(nameof(GetByCode), new { code = created.Code }, created);
     }
 
+    [HttpPost("{code}/revise")]
+    [RequirePermission("purchasing.plans.update")]
+    public async Task<ActionResult<PurchasePlanDetailDto>> Revise(string code, CancellationToken ct)
+    {
+        var created = await plans.ReviseAsync(code, ct);
+        return CreatedAtAction(nameof(GetByCode), new { code = created.Code }, created);
+    }
+
     [HttpGet("import/template")]
     [RequirePermission("purchasing.plans.create")]
     public IActionResult DownloadImportTemplate()

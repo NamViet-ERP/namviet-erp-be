@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.SharedKernel.Time;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
@@ -255,7 +256,7 @@ public sealed class PurchaseOrderReceiptService(
 
         return new CreateImportDto(
             VoucherCode: "",
-            Date: DateTime.Now.ToString("dd/MM/yyyy"),
+            Date: VietnamClock.Today.ToString("dd/MM/yyyy"),
             Supplier: supplierName,
             ReferenceCode: order.Code,
             TotalValue: total,
@@ -378,7 +379,7 @@ public sealed class PurchaseOrderReceiptService(
             if (poItem.PlanLineId is int planLineId && planLines.TryGetValue(planLineId, out var planLine))
             {
                 planLine.ReceivedQty += delta;
-                planLine.ActualReceiptDate ??= DateOnly.FromDateTime(DateTime.UtcNow);
+                planLine.ActualReceiptDate ??= VietnamClock.Today;
                 planLine.PurchaseStatus = ResolvePurchaseStatus(planLine);
             }
         }

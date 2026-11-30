@@ -131,6 +131,102 @@ public class ProjectsDeleteTests : IDisposable
     }
 
     [Fact]
+    public async Task Delete_returns_BadRequest_when_project_has_purchase_estimates()
+    {
+        var code = "DA-EST";
+        _db.Projects.Add(new Project { ProjectCode = code, ProjectName = "Dự án có dự toán" });
+        _db.PurchaseEstimates.Add(new PurchaseEstimate
+        {
+            Code = "DT-2026-001",
+            ProjectCode = code,
+            Title = "Dự toán mẫu",
+        });
+        await _db.SaveChangesAsync();
+
+        var result = await _controller.Delete(code, CancellationToken.None);
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal("Không thể xóa dự án đã phát sinh dự toán mua sắm.", badRequest.Value);
+
+        var inDb = await _db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.ProjectCode == code);
+        Assert.NotNull(inDb);
+        Assert.Null(inDb.DeletedAt);
+    }
+
+    [Fact]
+    public async Task Delete_returns_BadRequest_when_project_has_purchase_contracts()
+    {
+        var code = "DA-CONTRACT";
+        _db.Projects.Add(new Project { ProjectCode = code, ProjectName = "Dự án có hợp đồng" });
+        _db.PurchaseContracts.Add(new PurchaseContract
+        {
+            Code = "HD-2026-001",
+            ContractNo = "01/2026/HĐNT",
+            Title = "Hợp đồng cung cấp vật tư",
+            ProjectCode = code,
+        });
+        await _db.SaveChangesAsync();
+
+        var result = await _controller.Delete(code, CancellationToken.None);
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal("Không thể xóa dự án đã phát sinh hợp đồng mua hàng.", badRequest.Value);
+
+        var inDb = await _db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.ProjectCode == code);
+        Assert.NotNull(inDb);
+        Assert.Null(inDb.DeletedAt);
+    }
+
+    [Fact]
+    public async Task Delete_returns_BadRequest_when_project_has_purchase_defects()
+    {
+        var code = "DA-DEFECT";
+        _db.Projects.Add(new Project { ProjectCode = code, ProjectName = "Dự án có hàng lỗi" });
+        _db.PurchaseDefects.Add(new PurchaseDefect
+        {
+            TicketCode = "HL-2026-001",
+            PlanCode = "KHMH-2026-001",
+            ProjectCode = code,
+        });
+        await _db.SaveChangesAsync();
+
+        var result = await _controller.Delete(code, CancellationToken.None);
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal("Không thể xóa dự án đã phát sinh phiếu hàng lỗi/bảo hành.", badRequest.Value);
+
+        var inDb = await _db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.ProjectCode == code);
+        Assert.NotNull(inDb);
+        Assert.Null(inDb.DeletedAt);
+    }
+
+    [Fact]
+    public async Task Delete_returns_BadRequest_when_project_has_stocktakes()
+    {
+        var code = "DA-ST";
+        _db.Projects.Add(new Project { ProjectCode = code, ProjectName = "Dự án có kiểm kê" });
+        _db.WmsWarehouses.Add(new WmsWarehouse
+        {
+            Id = code,
+            Code = code,
+            Name = "Kho dự án kiểm kê",
+        });
+        _db.Stocktakes.Add(new Stocktake
+        {
+            Id = "st-2026-001",
+            VoucherCode = "KK-2026-001",
+            WarehouseId = code,
+            WarehouseName = "Kho dự án kiểm kê",
+        });
+        await _db.SaveChangesAsync();
+
+        var result = await _controller.Delete(code, CancellationToken.None);
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal("Không thể xóa dự án/kho dự án đã phát sinh phiếu kiểm kê kho.", badRequest.Value);
+
+        var inDb = await _db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.ProjectCode == code);
+        Assert.NotNull(inDb);
+        Assert.Null(inDb.DeletedAt);
+    }
+
+    [Fact]
     public async Task Delete_succeeds_when_empty()
     {
         var code = "DA-EMPTY";
@@ -191,5 +287,71 @@ public class ProjectsDeleteTests : IDisposable
         var whInDb = await _db.WmsWarehouses.IgnoreQueryFilters().FirstOrDefaultAsync(w => w.Id == code);
         Assert.NotNull(whInDb);
         Assert.NotNull(whInDb.DeletedAt);
+    }
+
+    [Fact]
+    public async Task Delete_returns_BadRequest_and_keeps_DeletedAt_null_when_linked_warehouse_has_stock()
+    {
+        var code = "DA-WH-STOCK";
+        _db.Projects.Add(new Project { ProjectCode = code, ProjectName = "Project with linked WH stock" });
+        _db.WmsWarehouses.Add(new WmsWarehouse
+        {
+            Id = code,
+            Code = code,
+            Name = "Linked Warehouse With Stock",
+        });
+        _db.WarehouseInventories.Add(new WarehouseInventory
+        {
+            WarehouseId = code,
+            MaterialCode = "MAT-01",
+            Qty = 5m,
+        });
+        await _db.SaveChangesAsync();
+
+        var result = await _controller.Delete(code, CancellationToken.None);
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Contains("tồn kho", badRequest.Value?.ToString() ?? "", StringComparison.OrdinalIgnoreCase);
+
+        var projectInDb = await _db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.ProjectCode == code);
+        Assert.NotNull(projectInDb);
+        Assert.Null(projectInDb.DeletedAt);
+
+        var whInDb = await _db.WmsWarehouses.IgnoreQueryFilters().FirstOrDefaultAsync(w => w.Id == code);
+        Assert.NotNull(whInDb);
+        Assert.Null(whInDb.DeletedAt);
+    }
+
+    [Fact]
+    public async Task Delete_returns_BadRequest_and_keeps_DeletedAt_null_when_linked_warehouse_has_transactions()
+    {
+        var code = "DA-WH-TX";
+        var whId = "WH-LINKED-TX";
+        _db.Projects.Add(new Project { ProjectCode = code, ProjectName = "Project with linked WH tx" });
+        _db.WmsWarehouses.Add(new WmsWarehouse
+        {
+            Id = whId,
+            Code = code,
+            Name = "Linked Warehouse With Tx",
+        });
+        _db.WarehouseTransactions.Add(new WarehouseTransaction
+        {
+            TicketCode = "NK-WH-001",
+            TransactionType = TransactionType.Import,
+            WarehouseId = whId,
+            Notes = "Test warehouse tx",
+        });
+        await _db.SaveChangesAsync();
+
+        var result = await _controller.Delete(code, CancellationToken.None);
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Contains("chứng từ", badRequest.Value?.ToString() ?? "", StringComparison.OrdinalIgnoreCase);
+
+        var projectInDb = await _db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.ProjectCode == code);
+        Assert.NotNull(projectInDb);
+        Assert.Null(projectInDb.DeletedAt);
+
+        var whInDb = await _db.WmsWarehouses.IgnoreQueryFilters().FirstOrDefaultAsync(w => w.Id == whId);
+        Assert.NotNull(whInDb);
+        Assert.Null(whInDb.DeletedAt);
     }
 }

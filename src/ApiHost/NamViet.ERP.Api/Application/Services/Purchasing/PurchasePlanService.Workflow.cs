@@ -1,8 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.SupplierEvaluation;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Common;
+using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
@@ -154,19 +159,29 @@ public sealed partial class PurchasePlanService
 
     public async Task<PurchasePlanDetailDto?> ApproveL2Async(string code, CancellationToken ct = default)
     {
-        var plan = await db.PurchasePlans.FirstOrDefaultAsync(p => p.Code == code, ct);
+        var plan = await db.PurchasePlans
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == code, ct);
         if (plan is null) return null;
         if (!string.Equals(plan.Status, PurchasePlanStatuses.PendingL2, StringComparison.OrdinalIgnoreCase))
             throw new PurchasingConflictException("Phiếu không đang chờ duyệt cấp 2.");
 
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
         var now = DateTime.UtcNow;
         plan.Status = PurchasePlanStatuses.Approved;
+        plan.IsLatestRevision = true;
         plan.L2ApprovedById = currentUser.IsAuthenticated ? currentUser.Id : null;
         plan.L2ApprovedByName = currentUser.IsAuthenticated ? currentUser.Name : null;
         plan.L2ApprovedAt = now;
         plan.UpdatedAt = now;
+
+        if (!string.IsNullOrWhiteSpace(plan.SupersedesPlanCode))
+            await ApplyRevisionSupersedeAndSyncAsync(plan, now, ct);
+
         await MaterialCeilingSync.ApplyFromPlanAsync(db, code, ct);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         await activity.WriteAsync(new ActivityEventWriteRequest(
             ActivityModules.Purchasing,
@@ -177,6 +192,189 @@ public sealed partial class PurchasePlanService
             EntityCode: code), ct);
 
         return await GetByCodeAsync(code, ct);
+    }
+
+    private async Task ApplyRevisionSupersedeAndSyncAsync(
+        PurchasePlan revision,
+        DateTime now,
+        CancellationToken ct)
+    {
+        var oldPlan = await db.PurchasePlans
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == revision.SupersedesPlanCode, ct);
+        if (oldPlan is null) return;
+
+        oldPlan.Status = PurchasePlanStatuses.Superseded;
+        oldPlan.IsLatestRevision = false;
+        oldPlan.SupersededByPlanCode = revision.Code;
+        oldPlan.UpdatedAt = now;
+
+        await SyncEstimateOnRevisionApprovedAsync(oldPlan.Code, revision, now, ct);
+        await SyncPurchaseOrdersOnRevisionApprovedAsync(oldPlan.Code, revision, now, ct);
+    }
+
+    private async Task SyncEstimateOnRevisionApprovedAsync(
+        string oldPlanCode,
+        PurchasePlan revision,
+        DateTime now,
+        CancellationToken ct)
+    {
+        var estimate = await db.PurchaseEstimates
+            .FirstOrDefaultAsync(e => e.ConvertedPlanCode == oldPlanCode, ct);
+        if (estimate is null) return;
+
+        var prevVersion = await db.PurchaseEstimateVersions
+            .Include(v => v.Lines)
+            .FirstOrDefaultAsync(
+                v => v.EstimateId == estimate.Id && v.VersionNumber == estimate.CurrentVersion, ct);
+
+        var prevQtyByCode = prevVersion?.Lines
+            .GroupBy(l => l.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().NewQty, StringComparer.OrdinalIgnoreCase)
+            ?? new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+
+        var prevPriceByCode = prevVersion?.Lines
+            .GroupBy(l => l.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().EstimateUnitPrice, StringComparer.OrdinalIgnoreCase)
+            ?? new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+
+        var actorId = currentUser.IsAuthenticated ? currentUser.Id : Guid.Empty;
+        var actorName = string.IsNullOrWhiteSpace(currentUser.Name)
+            ? (string.IsNullOrWhiteSpace(currentUser.Email) ? "Hệ thống" : currentUser.Email)
+            : currentUser.Name;
+
+        var nextVersionNo = estimate.CurrentVersion + 1;
+        var newVersion = new PurchaseEstimateVersion
+        {
+            EstimateId = estimate.Id,
+            VersionNumber = nextVersionNo,
+            UpdatedById = actorId,
+            UpdatedByName = actorName,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+        db.PurchaseEstimateVersions.Add(newVersion);
+
+        var materialLines = revision.Lines
+            .Where(l => string.Equals(l.LineType ?? PurchasePlanLineTypes.Material, PurchasePlanLineTypes.Material, StringComparison.OrdinalIgnoreCase)
+                        && !string.IsNullOrWhiteSpace(l.MaterialCode))
+            .OrderBy(l => l.LineNo)
+            .GroupBy(l => l.MaterialCode!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var matCodes = materialLines.Select(g => g.Key).ToList();
+        var materialsByCode = matCodes.Count == 0
+            ? new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase)
+            : await db.Materials.AsNoTracking()
+                .Where(m => matCodes.Contains(m.MaterialCode))
+                .ToDictionaryAsync(m => m.MaterialCode, StringComparer.OrdinalIgnoreCase, ct);
+        var cats = matCodes.Count == 0
+            ? new Dictionary<int, MaterialCategory>()
+            : await db.MaterialCategories.AsNoTracking().ToDictionaryAsync(c => c.Id, ct);
+
+        foreach (var grp in materialLines)
+        {
+            var matCode = grp.Key;
+            var first = grp.First();
+            materialsByCode.TryGetValue(matCode, out var mat);
+
+            string? categoryName = first.Category;
+            if (mat is not null && cats.TryGetValue(mat.CategoryId, out var leaf))
+            {
+                var path = MaterialCategoryHelper.BuildPath(leaf, cats);
+                categoryName = path.NhomVatTu ?? path.DanhMuc ?? leaf.Name;
+            }
+
+            prevQtyByCode.TryGetValue(matCode, out var oldQty);
+            prevPriceByCode.TryGetValue(matCode, out var prevPrice);
+            var estPrice = first.BudgetUnitPrice ?? first.ProposalUnitPrice ?? prevPrice;
+
+            db.PurchaseEstimateLines.Add(new PurchaseEstimateLine
+            {
+                VersionId = newVersion.Id,
+                MaterialCode = matCode,
+                MaterialName = mat?.MaterialName ?? first.ProductName,
+                CategoryName = categoryName,
+                Unit = mat?.Unit ?? first.Unit,
+                OldQty = oldQty,
+                NewQty = grp.Sum(l => l.Quantity),
+                EstimateUnitPrice = estPrice,
+                CreatedAt = now,
+                UpdatedAt = now,
+            });
+        }
+
+        estimate.CurrentVersion = nextVersionNo;
+        estimate.ConvertedPlanCode = revision.Code;
+        estimate.UpdatedById = actorId;
+        estimate.UpdatedByName = actorName;
+        estimate.UpdatedAt = now;
+    }
+
+    private async Task SyncPurchaseOrdersOnRevisionApprovedAsync(
+        string oldPlanCode,
+        PurchasePlan revision,
+        DateTime now,
+        CancellationToken ct)
+    {
+        var pos = await db.PurchaseOrders
+            .Include(o => o.Items)
+            .Where(o => o.PlanCode == oldPlanCode)
+            .ToListAsync(ct);
+
+        if (pos.Count == 0) return;
+
+        var newLineBySourceId = revision.Lines
+            .Where(l => l.SourcePlanLineId.HasValue)
+            .ToDictionary(l => l.SourcePlanLineId!.Value);
+
+        foreach (var po in pos)
+        {
+            po.PlanCode = revision.Code;
+            po.UpdatedAt = now;
+
+            var isDraftNotPlaced =
+                string.Equals(po.ApprovalStatus, PurchaseOrderApprovalStatuses.Draft, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(po.OrderPlacementStatus, PurchaseOrderPlacementStatuses.NotPlaced, StringComparison.OrdinalIgnoreCase);
+
+            if (!isDraftNotPlaced)
+            {
+                foreach (var item in po.Items)
+                {
+                    if (item.PlanLineId.HasValue && newLineBySourceId.TryGetValue(item.PlanLineId.Value, out var mapped))
+                        item.PlanLineId = mapped.Id;
+                }
+                continue;
+            }
+
+            foreach (var item in po.Items.ToList())
+            {
+                if (!item.PlanLineId.HasValue) continue;
+
+                if (!newLineBySourceId.TryGetValue(item.PlanLineId.Value, out var newLine)
+                    || newLine.RemainingOrderableQty <= 0)
+                {
+                    po.Items.Remove(item);
+                    db.PurchaseOrderItems.Remove(item);
+                    continue;
+                }
+
+                item.PlanLineId = newLine.Id;
+                item.Name = newLine.ProductName;
+                item.Spec = newLine.Spec;
+                item.Unit = newLine.Unit;
+                item.EstPrice = newLine.BudgetUnitPrice ?? newLine.ProposalUnitPrice ?? item.EstPrice;
+                item.Ordered = Math.Min(item.Ordered, newLine.RemainingOrderableQty);
+            }
+
+            if (po.Items.Count == 0)
+            {
+                throw new PurchasingConflictException(
+                    $"Đơn hàng nháp {po.Code} không còn dòng vật tư hợp lệ sau khi điều chỉnh KHMH. Vui lòng cập nhật hoặc xóa đơn hàng nháp {po.Code} trước khi duyệt.");
+            }
+
+            po.TotalAmount = Math.Round(po.Items.Sum(i => i.Ordered * i.PoPrice), 2);
+        }
     }
 
     public async Task<PurchasePlanDetailDto?> RejectAsync(
@@ -262,6 +460,81 @@ public sealed partial class PurchasePlanService
         return (await GetByCodeAsync(newCode, ct))!;
     }
 
+    public async Task<PurchasePlanDetailDto> ReviseAsync(string code, CancellationToken ct = default)
+    {
+        var newCode = await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await TicketCodeAllocator.AcquireNamedLockAsync(db, "pur_plan_code", ct);
+
+            var source = await db.PurchasePlans
+                .Include(p => p.Lines)
+                    .ThenInclude(l => l.Quotes)
+                .FirstOrDefaultAsync(p => p.Code == code, ct)
+                ?? throw new KeyNotFoundException($"Không tìm thấy phiếu {code}.");
+
+            if (!PurchasePlanStatuses.CanCreatePurchaseOrder(source.Status) || !source.IsLatestRevision)
+                throw new PurchasingConflictException(
+                    "Chỉ tạo phiên bản điều chỉnh từ KHMH đã duyệt và là phiên bản mới nhất.");
+
+            var rootCode = source.RootPlanCode ?? source.Code;
+            var hasActiveRevision = await db.PurchasePlans.AnyAsync(p =>
+                (p.RootPlanCode == rootCode || p.SupersedesPlanCode == source.Code)
+                && (p.Status == PurchasePlanStatuses.Draft
+                    || p.Status == PurchasePlanStatuses.PendingL1
+                    || p.Status == PurchasePlanStatuses.PendingL2), ct);
+
+            if (hasActiveRevision)
+                throw new PurchasingConflictException(
+                    $"Đã tồn tại phiên bản điều chỉnh đang xử lý cho KHMH [{rootCode}].");
+
+            var generatedCode = await codeGenerator.NextAsync(source.Kind, ct);
+            var now = DateTime.UtcNow;
+
+            var revision = new PurchasePlan
+            {
+                Code = generatedCode,
+                ProjectCode = source.ProjectCode,
+                Kind = source.Kind,
+                Status = PurchasePlanStatuses.Draft,
+                Note = source.Note,
+                RootPlanCode = rootCode,
+                RevisionNumber = source.RevisionNumber + 1,
+                SupersedesPlanCode = source.Code,
+                IsLatestRevision = false,
+                CreatedById = currentUser.IsAuthenticated ? currentUser.Id : null,
+                CreatedByName = currentUser.IsAuthenticated ? currentUser.Name : null,
+                CreatedAt = now,
+                UpdatedAt = now,
+                BudgetTotal = source.BudgetTotal,
+                ProposalTotal = source.ProposalTotal,
+                PurchaseTotal = source.PurchaseTotal,
+                PaidTotal = source.PaidTotal,
+            };
+
+            foreach (var line in source.Lines.OrderBy(l => l.LineNo))
+                revision.Lines.Add(CloneLine(line, generatedCode, preserveExecution: true));
+
+            db.PurchasePlans.Add(revision);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+
+            return (generatedCode, revision.RevisionNumber);
+        }, ct: ct);
+
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Purchasing,
+            ActivityActions.PlanCreated,
+            $"Tạo phiên bản điều chỉnh [{newCode.generatedCode}] (lần {newCode.RevisionNumber}) từ [{code}]",
+            ActivityCategories.Plan,
+            EntityType: "purchase_plan",
+            EntityCode: newCode.generatedCode), ct);
+
+        return (await GetByCodeAsync(newCode.generatedCode, ct))!;
+    }
+
     public void RecalcTotals(PurchasePlan plan)
     {
         plan.BudgetTotal = Math.Round(plan.Lines.Sum(l => l.BudgetAmount ?? 0m), 2);
@@ -303,7 +576,7 @@ public sealed partial class PurchasePlanService
             .OrderByDescending(p => p.CreatedAt)
             .ToListAsync(ct);
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var today = VietnamClock.Today;
         var result = new List<PurchasePlanVarianceDto>(plans.Count);
 
         foreach (var plan in plans)

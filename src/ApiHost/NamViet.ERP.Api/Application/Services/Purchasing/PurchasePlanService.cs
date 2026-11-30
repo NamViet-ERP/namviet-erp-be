@@ -36,6 +36,7 @@ public interface IPurchasePlanService
     Task<PurchasePlanDetailDto?> ApproveL2Async(string code, CancellationToken ct = default);
     Task<PurchasePlanDetailDto?> RejectAsync(string code, RejectPurchasePlanRequest request, CancellationToken ct = default);
     Task<PurchasePlanDetailDto> RemakeAsync(string code, CancellationToken ct = default);
+    Task<PurchasePlanDetailDto> ReviseAsync(string code, CancellationToken ct = default);
     void RecalcTotals(PurchasePlan plan);
     /// <summary>Đồng bộ cột Tổng chi (PaidTotal) từ các PO đã thanh toán.</summary>
     Task SyncPaidTotalAsync(string planCode, CancellationToken ct = default);
@@ -107,9 +108,11 @@ public sealed partial class PurchasePlanService(
                 (p.Project != null && p.Project.ProjectName.Contains(s)));
         }
 
-        // Chỉ phiếu còn ít nhất 1 dòng Quantity > OrderedQty (còn đặt được).
+        // Chỉ phiếu đã duyệt còn ít nhất 1 dòng Quantity > OrderedQty (còn đặt được).
         if (orderableOnly)
-            q = q.Where(p => p.Lines.Any(l => l.Quantity > l.OrderedQty));
+            q = q.Where(p =>
+                (p.Status == PurchasePlanStatuses.Approved || p.Status == PurchasePlanStatuses.ActiveLegacy)
+                && p.Lines.Any(l => l.Quantity > l.OrderedQty));
 
         var total = await q.CountAsync(ct);
         var items = await q
@@ -297,6 +300,35 @@ public sealed partial class PurchasePlanService(
             if (!string.Equals(plan.Status, PurchasePlanStatuses.Draft, StringComparison.OrdinalIgnoreCase))
                 throw new PurchasingConflictException("Chỉ thay thế dòng khi phiếu ở trạng thái nháp.");
 
+            Dictionary<int, PurchasePlanLine>? existingBySourceId = null;
+            if (!string.IsNullOrWhiteSpace(plan.SupersedesPlanCode))
+            {
+                existingBySourceId = plan.Lines
+                    .Where(l => l.SourcePlanLineId.HasValue)
+                    .ToDictionary(l => l.SourcePlanLineId!.Value);
+
+                var seenSourceIds = new HashSet<int>();
+                foreach (var src in request.Lines)
+                {
+                    if (src.SourcePlanLineId is int sid && !seenSourceIds.Add(sid))
+                        throw new PurchasingConflictException($"Trùng lặp SourcePlanLineId ({sid}) trong danh sách dòng.");
+                }
+
+                foreach (var (sourceLineId, existing) in existingBySourceId)
+                {
+                    var matched = request.Lines.FirstOrDefault(l => l.SourcePlanLineId == sourceLineId);
+                    if (existing.OrderedQty > 0)
+                    {
+                        if (matched is null)
+                            throw new PurchasingConflictException(
+                                $"Dòng '{existing.ProductName}' đã đặt mua ({existing.OrderedQty:G29} {existing.Unit}), không thể xóa khỏi phiên bản điều chỉnh.");
+                        if (matched.Quantity < existing.OrderedQty)
+                            throw new PurchasingConflictException(
+                                $"Dòng '{existing.ProductName}' đã đặt mua {existing.OrderedQty:G29} {existing.Unit}, số lượng mới ({matched.Quantity:G29}) không được nhỏ hơn số lượng đã đặt.");
+                    }
+                }
+            }
+
             db.PurchasePlanLines.RemoveRange(plan.Lines);
             plan.Lines.Clear();
 
@@ -336,7 +368,17 @@ public sealed partial class PurchasePlanService(
                 {
                     material = RequireMaterial(src.MaterialCode, materialsByCode, lineNo);
                 }
-                plan.Lines.Add(MapCreateLine(src, code, lineNo, material, lineType, serviceItem));
+                var newLine = MapCreateLine(src, code, lineNo, material, lineType, serviceItem);
+                if (existingBySourceId != null
+                    && src.SourcePlanLineId is int sourceId
+                    && existingBySourceId.TryGetValue(sourceId, out var prevLine))
+                {
+                    newLine.SourcePlanLineId = prevLine.SourcePlanLineId;
+                    newLine.OrderedQty = prevLine.OrderedQty;
+                    newLine.ReceivedQty = prevLine.ReceivedQty;
+                    newLine.DefectQty = prevLine.DefectQty;
+                }
+                plan.Lines.Add(newLine);
             }
 
             RecalcTotals(plan);

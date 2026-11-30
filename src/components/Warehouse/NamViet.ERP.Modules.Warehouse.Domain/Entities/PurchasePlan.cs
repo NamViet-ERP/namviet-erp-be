@@ -37,6 +37,15 @@ public class PurchasePlan : BaseEntity
     /// <summary>Phiếu nháp mới nhất được lập lại từ phiếu từ chối này.</summary>
     public string? RemadeToCode { get; set; }
 
+    /// <summary>Mã KHMH gốc của chuỗi phiên bản điều chỉnh (Revision).</summary>
+    public string? RootPlanCode { get; set; }
+    public int RevisionNumber { get; set; } = 1;
+    /// <summary>Mã KHMH trước đó mà phiên bản này điều chỉnh.</summary>
+    public string? SupersedesPlanCode { get; set; }
+    /// <summary>Mã KHMH mới hơn đã thay thế phiên bản này.</summary>
+    public string? SupersededByPlanCode { get; set; }
+    public bool IsLatestRevision { get; set; } = true;
+
     public decimal BudgetTotal { get; set; }
     public decimal ProposalTotal { get; set; }
     public decimal PurchaseTotal { get; set; }
@@ -69,13 +78,14 @@ public static class PurchasePlanStatuses
     public const string Approved = "approved";
     public const string Rejected = "rejected";
     public const string Closed = "closed";
+    public const string Superseded = "superseded";
 
     /** Legacy — migrated to approved. */
     public const string ActiveLegacy = "active";
 
     public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
     {
-        Draft, PendingL1, PendingL2, Approved, Rejected, Closed,
+        Draft, PendingL1, PendingL2, Approved, Rejected, Closed, Superseded,
     };
 
     public static bool IsEditable(string status) =>

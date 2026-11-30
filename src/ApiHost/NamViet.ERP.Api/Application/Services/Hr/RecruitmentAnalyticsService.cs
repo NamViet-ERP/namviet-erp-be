@@ -4,6 +4,7 @@ using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NamViet.ERP.Api.Application.Dtos.Hr;
+using NamViet.ERP.SharedKernel.Time;
 using NamViet.ERP.Api.Application;
 using NamViet.ERP.Api.Application.Mappers.Hr;
 using NamViet.ERP.Modules.Hr.Domain.Entities;
@@ -208,7 +209,7 @@ public sealed class RecruitmentAnalyticsService(HrDbContext db, ILogger<Recruitm
     public async Task<IReadOnlyList<RecruitmentCalendarEventDto>> GetCalendarAsync(
         DateOnly? from, DateOnly? to, CancellationToken ct = default)
     {
-        var startDate = from ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var startDate = from ?? VietnamClock.Today;
         var endDate = (to ?? startDate.AddDays(6)).AddDays(1);
         var rangeStart = UtcDateRange.Start(startDate)!.Value;
         var rangeEnd = UtcDateRange.Start(endDate)!.Value;

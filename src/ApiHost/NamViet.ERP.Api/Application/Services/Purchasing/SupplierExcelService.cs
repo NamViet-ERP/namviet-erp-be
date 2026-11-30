@@ -760,7 +760,7 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
             if (!int.TryParse(debtStr, out var debt) || debt <= 0)
                 debt = 30;
 
-            decimal? creditLimit = decimal.TryParse(limitStr, out var lim) && lim > 0 ? lim : null;
+            decimal? creditLimit = VietnameseDecimalParser.TryParse(limitStr, out var lim) && lim > 0 ? lim : null;
 
             rows.Add(new RawSupplierRow(
                 RowIndex: r,

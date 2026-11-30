@@ -7,7 +7,10 @@ namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
 public sealed partial class PurchasePlanService
 {
-    private static PurchasePlanLine CloneLine(PurchasePlanLine src, string planCode)
+    private static PurchasePlanLine CloneLine(
+        PurchasePlanLine src,
+        string planCode,
+        bool preserveExecution = false)
     {
         var line = new PurchasePlanLine
         {
@@ -35,9 +38,9 @@ public sealed partial class PurchasePlanService
             ProposalNote = src.ProposalNote,
             ProposalStatus = src.ProposalStatus,
             RequiredDate = src.RequiredDate,
-            OrderedDate = null,
+            OrderedDate = preserveExecution ? src.OrderedDate : null,
             ExpectedDeliveryDate = src.ExpectedDeliveryDate,
-            ActualReceiptDate = null,
+            ActualReceiptDate = preserveExecution ? src.ActualReceiptDate : null,
             DeliveryNote = src.DeliveryNote,
             PurchaseKgPerUnit = src.PurchaseKgPerUnit,
             PurchaseUnitPrice = src.PurchaseUnitPrice,
@@ -48,9 +51,10 @@ public sealed partial class PurchasePlanService
             SelectedAmount = src.SelectedAmount,
             SelectedSupplierName = src.SelectedSupplierName,
             SelectionReason = src.SelectionReason,
-            OrderedQty = 0,
-            ReceivedQty = 0,
-            DefectQty = 0,
+            SourcePlanLineId = preserveExecution ? src.Id : null,
+            OrderedQty = preserveExecution ? src.OrderedQty : 0,
+            ReceivedQty = preserveExecution ? src.ReceivedQty : 0,
+            DefectQty = preserveExecution ? src.DefectQty : 0,
         };
         foreach (var q in src.Quotes.OrderBy(x => x.SortOrder))
         {

@@ -200,6 +200,10 @@ internal sealed class FakeWmsCatalogQueryService : IWmsCatalogQueryService
         string warehouseId, CancellationToken ct = default) =>
         Task.FromResult((0, 0m));
 
+    public Task<Dictionary<string, (int totalStock, decimal totalValue)>> GetWarehouseTotalsBatchAsync(
+        IReadOnlyCollection<string> warehouseIds, CancellationToken ct = default) =>
+        Task.FromResult(new Dictionary<string, (int totalStock, decimal totalValue)>());
+
     public Task<decimal> GetTotalInventoryValueAsync(CancellationToken ct = default) =>
         Task.FromResult(0m);
 }

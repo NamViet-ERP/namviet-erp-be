@@ -389,12 +389,8 @@ public sealed partial class PurchasePlanImportService
     private static bool MatchAny(string normalized, IEnumerable<string> aliases) =>
         aliases.Any(a => normalized.Contains(Normalize(a), StringComparison.Ordinal));
 
-    private static decimal? ParseDecimal(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        var s = raw.Trim().Replace(" ", "").Replace(",", "");
-        return decimal.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var v) ? v : null;
-    }
+    private static decimal? ParseDecimal(string? raw) =>
+        VietnameseDecimalParser.ParseNullable(raw);
 
     private static DateOnly? ParseDate(string? raw)
     {

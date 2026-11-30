@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Hr;
 using NamViet.ERP.Modules.Hr.Domain.Entities;
 using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Api.Application.Mappers.Hr;
 
@@ -73,14 +74,14 @@ public static class HrEmployeeMapper
     public static DateOnly ParseDisplayDate(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
-            return DateOnly.FromDateTime(DateTime.UtcNow);
+            return VietnamClock.Today;
         if (DateOnly.TryParseExact(value, "dd/MM/yyyy", out var d))
             return d;
         if (DateOnly.TryParseExact(value, "yyyy-MM-dd", out d))
             return d;
         if (DateOnly.TryParse(value, out d))
             return d;
-        return DateOnly.FromDateTime(DateTime.UtcNow);
+        return VietnamClock.Today;
     }
 
     public static string FormatDisplayDate(DateOnly d) => d.ToString("dd/MM/yyyy");
@@ -158,7 +159,7 @@ public static class HrEmployeeMapper
         if (e.Status == EmployeeStatus.Resigned)
         {
             e.ResignDate = string.IsNullOrWhiteSpace(dto.ResignDate)
-                ? DateOnly.FromDateTime(DateTime.UtcNow)
+                ? VietnamClock.Today
                 : ParseDisplayDate(dto.ResignDate);
         }
         else if (e.Status == EmployeeStatus.Active)

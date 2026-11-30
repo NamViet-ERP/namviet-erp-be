@@ -20,6 +20,7 @@ using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Hr.Domain.Entities;
 using System.Text.Json;
 using NamViet.ERP.SharedKernel.Authorization;
+using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Api.Controllers;
 
@@ -433,7 +434,7 @@ public class ProjectsController(
         await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
         await inventory.ApplyProjectCloseTransferAsync(code, ct);
         project.Status = ProjectStatus.Closed;
-        project.EndDate = DateOnly.FromDateTime(DateTime.UtcNow);
+        project.EndDate = VietnamClock.Today;
         project.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         if (tx is not null)
@@ -613,6 +614,8 @@ public class ProjectsController(
     [Authorize(Roles = RolePermissionTemplates.AdminRole)]
     public async Task<IActionResult> Delete(string code, CancellationToken ct)
     {
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+
         var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectCode == code, ct);
         if (project is null) return NotFound();
 
@@ -661,21 +664,58 @@ public class ProjectsController(
             return BadRequest("Không thể xóa dự án/kho dự án đã phát sinh đơn đặt hàng (PO).");
         }
 
-        // Thực hiện xóa mềm dự án
-        project.DeletedAt = DateTime.UtcNow;
+        // 6. Kiểm tra dự toán mua sắm
+        var hasPurchaseEstimates = await db.PurchaseEstimates.AnyAsync(pe => pe.ProjectCode == code, ct);
+        if (hasPurchaseEstimates)
+        {
+            return BadRequest("Không thể xóa dự án đã phát sinh dự toán mua sắm.");
+        }
 
-        // Xóa mềm kho dự án tương ứng (nếu có và chưa phát sinh tồn kho/giao dịch)
+        // 7. Kiểm tra hợp đồng mua hàng
+        var hasPurchaseContracts = await db.PurchaseContracts.AnyAsync(pc => pc.ProjectCode == code, ct);
+        if (hasPurchaseContracts)
+        {
+            return BadRequest("Không thể xóa dự án đã phát sinh hợp đồng mua hàng.");
+        }
+
+        // 8. Kiểm tra phiếu hàng lỗi/bảo hành
+        var hasPurchaseDefects = await db.PurchaseDefects.AnyAsync(pd => pd.ProjectCode == code, ct);
+        if (hasPurchaseDefects)
+        {
+            return BadRequest("Không thể xóa dự án đã phát sinh phiếu hàng lỗi/bảo hành.");
+        }
+
+        // 9. Kiểm tra phiếu kiểm kê kho
         var warehouse = await db.WmsWarehouses.FirstOrDefaultAsync(w => w.Id == code || w.Code == code, ct);
+        var warehouseId = warehouse?.Id;
+        var hasStocktakes = await db.Stocktakes.AnyAsync(
+            s => s.WarehouseId == code || (warehouseId != null && s.WarehouseId == warehouseId), ct);
+        if (hasStocktakes)
+        {
+            return BadRequest("Không thể xóa dự án/kho dự án đã phát sinh phiếu kiểm kê kho.");
+        }
+
+        // Kiểm tra kho dự án tương ứng (nếu có và chưa phát sinh tồn kho/giao dịch)
         if (warehouse != null)
         {
             var hasWarehouseStock = await db.WarehouseInventories.AnyAsync(wi => wi.WarehouseId == warehouse.Id && wi.Qty != 0, ct);
-            var hasWarehouseTx = await db.WarehouseTransactions.AnyAsync(t => t.WarehouseId == warehouse.Id || t.FromWarehouseId == warehouse.Id || t.ToWarehouseId == warehouse.Id, ct);
-            if (!hasWarehouseStock && !hasWarehouseTx)
+            if (hasWarehouseStock)
             {
-                warehouse.DeletedAt = DateTime.UtcNow;
-                warehouse.UpdatedAt = DateTime.UtcNow;
+                return BadRequest("Không thể xóa dự án vì kho vật tư liên kết vẫn còn tồn kho.");
             }
+
+            var hasWarehouseTx = await db.WarehouseTransactions.AnyAsync(t => t.WarehouseId == warehouse.Id || t.FromWarehouseId == warehouse.Id || t.ToWarehouseId == warehouse.Id, ct);
+            if (hasWarehouseTx)
+            {
+                return BadRequest("Không thể xóa dự án vì kho vật tư liên kết đã phát sinh chứng từ nhập/xuất/chuyển kho.");
+            }
+
+            warehouse.DeletedAt = DateTime.UtcNow;
+            warehouse.UpdatedAt = DateTime.UtcNow;
         }
+
+        // Thực hiện xóa mềm dự án (chỉ sau khi mọi kiểm tra đều pass)
+        project.DeletedAt = DateTime.UtcNow;
 
         // Xóa sạch các dòng tồn kho rỗng của dự án (nếu có)
         var inventories = await db.ProjectInventories
@@ -705,6 +745,10 @@ public class ProjectsController(
         }
 
         await db.SaveChangesAsync(ct);
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
         return NoContent();
     }
 

@@ -21,7 +21,12 @@ public record PurchasePlanDto(
     string? L1ApprovedByName = null,
     DateTime? L1ApprovedAt = null,
     string? L2ApprovedByName = null,
-    DateTime? L2ApprovedAt = null);
+    DateTime? L2ApprovedAt = null,
+    int RevisionNumber = 1,
+    string? RootPlanCode = null,
+    string? SupersedesPlanCode = null,
+    string? SupersededByPlanCode = null,
+    bool IsLatestRevision = true);
 
 public record PurchasePlanDetailDto(
     string Code,
@@ -48,7 +53,12 @@ public record PurchasePlanDetailDto(
     string? RejectReason = null,
     string? RemadeFromCode = null,
     string? RemadeToCode = null,
-    List<PurchasePlanRelatedPoDto>? RelatedOrders = null);
+    List<PurchasePlanRelatedPoDto>? RelatedOrders = null,
+    int RevisionNumber = 1,
+    string? RootPlanCode = null,
+    string? SupersedesPlanCode = null,
+    string? SupersededByPlanCode = null,
+    bool IsLatestRevision = true);
 
 public record PurchasePlanRelatedPoDto(
     string Code,
@@ -109,7 +119,8 @@ public record PurchasePlanLineDto(
     List<PurchasePlanLineQuoteDto> Quotes,
     List<PurchasePlanLinePoDto>? Pos = null,
     string LineType = PurchasePlanLineTypes.Material,
-    string? Description = null);
+    string? Description = null,
+    int? SourcePlanLineId = null);
 
 public record PurchasePlanLineQuoteDto(
     int Id,
@@ -173,7 +184,8 @@ public record CreatePurchasePlanLineRequest(
     string? SelectedSupplierName = null,
     string? SelectionReason = null,
     List<CreatePurchasePlanLineQuoteRequest>? Quotes = null,
-    string? Description = null);
+    string? Description = null,
+    int? SourcePlanLineId = null);
 
 public record CreatePurchasePlanRequest(
     string ProjectCode,

@@ -54,6 +54,8 @@ public class PurchasePlanLine
     public decimal OrderedQty { get; set; }
     public decimal ReceivedQty { get; set; }
     public decimal DefectQty { get; set; }
+    /// <summary>Id dòng KHMH nguồn khi tạo phiên bản điều chỉnh (Revision).</summary>
+    public int? SourcePlanLineId { get; set; }
 
     public PurchasePlan Plan { get; set; } = null!;
     public ICollection<PurchasePlanLineQuote> Quotes { get; set; } = [];

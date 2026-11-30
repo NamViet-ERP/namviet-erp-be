@@ -4,6 +4,7 @@ using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.SupplierEvaluation;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Interfaces;
+using NamViet.ERP.SharedKernel.Time;
 using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
@@ -118,7 +119,7 @@ public sealed class SupplierEvaluationService(
             Score = score,
             Grade = grade,
             CriteriaScores = criteria,
-            EvaluatedAt = request.EvaluatedAt ?? DateOnly.FromDateTime(DateTime.UtcNow),
+            EvaluatedAt = request.EvaluatedAt ?? VietnamClock.Today,
             Note = Trim(request.Note),
             EvaluatedById = currentUser.IsAuthenticated ? currentUser.Id : null,
             EvaluatedByName = currentUser.IsAuthenticated ? currentUser.Name : null,

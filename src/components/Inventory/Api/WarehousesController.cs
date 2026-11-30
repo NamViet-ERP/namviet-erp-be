@@ -20,12 +20,15 @@ public class WarehousesController(WarehouseDbContext db, IWmsCatalogQueryService
     public async Task<ActionResult<List<WarehouseDto>>> List(CancellationToken ct)
     {
         var warehouses = await db.WmsWarehouses.Where(w => w.DeletedAt == null).ToListAsync(ct);
-        var result = new List<WarehouseDto>();
-        foreach (var w in warehouses)
+        var warehouseIds = warehouses.Select(w => w.Id).ToList();
+        var totalsByWarehouse = await catalog.GetWarehouseTotalsBatchAsync(warehouseIds, ct);
+
+        var result = warehouses.Select(w =>
         {
-            var (stock, value) = await catalog.GetWarehouseTotalsAsync(w.Id, ct);
-            result.Add(WmsMapper.ToWarehouse(w, stock, value));
-        }
+            var (stock, value) = totalsByWarehouse.GetValueOrDefault(w.Id);
+            return WmsMapper.ToWarehouse(w, stock, value);
+        }).ToList();
+
         return Ok(result);
     }
 
@@ -66,13 +69,26 @@ public class WarehousesController(WarehouseDbContext db, IWmsCatalogQueryService
     {
         var w = await db.WmsWarehouses.FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null, ct);
         if (w is null) return NotFound();
+
+        if (dto.Status is not null)
+        {
+            var normalizedNext = dto.Status.Trim().ToLowerInvariant();
+            var isClosing = normalizedNext is "inactive" or "closed";
+            if (isClosing && !string.Equals(w.Status, dto.Status.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                var hasStock = await db.WarehouseInventories.AnyAsync(i => i.WarehouseId == id && i.Qty > 0, ct);
+                if (hasStock)
+                    return Conflict("Không thể ngừng hoạt động hoặc đóng kho khi vẫn còn tồn kho vật tư.");
+            }
+            w.Status = dto.Status;
+        }
+
         if (dto.Code is not null) w.Code = dto.Code;
         if (dto.Name is not null) w.Name = dto.Name;
         if (dto.Group is not null) w.Group = dto.Group;
         if (dto.Address is not null) w.Address = dto.Address;
         if (dto.Branch is not null) w.Branch = dto.Branch;
         if (dto.Manager is not null) w.Manager = dto.Manager;
-        if (dto.Status is not null) w.Status = dto.Status;
         w.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         var (stock, value) = await catalog.GetWarehouseTotalsAsync(w.Id, ct);
@@ -83,10 +99,32 @@ public class WarehousesController(WarehouseDbContext db, IWmsCatalogQueryService
     [RequirePermission("wms.warehouses.delete")]
     public async Task<IActionResult> Delete(string id, CancellationToken ct)
     {
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+
         var w = await db.WmsWarehouses.FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null, ct);
         if (w is null) return NotFound();
+
+        if (await db.WarehouseInventories.AnyAsync(i => i.WarehouseId == id && i.Qty > 0, ct))
+            return Conflict("Không thể xóa kho đang còn tồn kho vật tư.");
+
+        if (await db.WarehouseTransactions.AnyAsync(
+                t => t.WarehouseId == id || t.FromWarehouseId == id || t.ToWarehouseId == id, ct))
+            return Conflict("Không thể xóa kho đã phát sinh chứng từ nhập/xuất/chuyển kho.");
+
+        if (await db.Stocktakes.AnyAsync(s => s.WarehouseId == id, ct))
+            return Conflict("Không thể xóa kho đã phát sinh phiếu kiểm kê.");
+
+        if (await db.ProjectWarehouseKeepers.AnyAsync(
+                k => k.ProjectCode == w.Code || k.ProjectCode == w.Id, ct))
+            return Conflict("Không thể xóa kho đang có phân công thủ kho.");
+
         w.DeletedAt = DateTime.UtcNow;
+        w.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+
+        if (tx is not null)
+            await tx.CommitAsync(ct);
+
         return NoContent();
     }
 }

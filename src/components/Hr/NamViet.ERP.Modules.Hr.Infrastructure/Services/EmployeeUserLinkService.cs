@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Modules.Hr.Domain.Entities;
 using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Interfaces;
+using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Modules.Hr.Infrastructure.Services;
 
@@ -28,7 +29,7 @@ public sealed class EmployeeUserLinkService(HrDbContext db) : IEmployeeUserLinkS
 
         var joinDate = DateOnly.TryParseExact(request.JoinedDate, "dd/MM/yyyy", out var parsedJoin)
             ? parsedJoin
-            : DateOnly.FromDateTime(DateTime.UtcNow);
+            : VietnamClock.Today;
 
         if (employee is null)
         {

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
@@ -73,7 +74,7 @@ public sealed class SupplierPayableService(WarehouseDbContext db) : ISupplierPay
 
     private async Task<BuiltReport> BuildAsync(CancellationToken ct)
     {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var today = VietnamClock.Today;
         var horizon = today.AddDays(30);
 
         var payments = await db.PurchasePayments.AsNoTracking()

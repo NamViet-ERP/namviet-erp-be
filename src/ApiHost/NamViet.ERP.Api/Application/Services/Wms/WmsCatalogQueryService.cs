@@ -29,6 +29,35 @@ public sealed class WmsCatalogQueryService(WarehouseDbContext db) : IWmsCatalogQ
         return (totalStock, totalValue);
     }
 
+    public async Task<Dictionary<string, (int totalStock, decimal totalValue)>> GetWarehouseTotalsBatchAsync(
+        IReadOnlyCollection<string> warehouseIds, CancellationToken ct = default)
+    {
+        if (warehouseIds.Count == 0)
+            return new Dictionary<string, (int totalStock, decimal totalValue)>();
+
+        var items = await db.WarehouseInventories
+            .AsNoTracking()
+            .Where(i => warehouseIds.Contains(i.WarehouseId))
+            .GroupBy(i => new { i.WarehouseId, i.MaterialCode })
+            .Select(g => new
+            {
+                g.Key.WarehouseId,
+                g.Key.MaterialCode,
+                Qty = g.Sum(x => x.Qty),
+            })
+            .ToListAsync(ct);
+
+        var wacByMaterial = await GetWeightedAverageCostByMaterialAsync(ct);
+
+        return items
+            .GroupBy(i => i.WarehouseId)
+            .ToDictionary(
+                g => g.Key,
+                g => (
+                    (int)g.Sum(x => x.Qty),
+                    g.Sum(x => x.Qty * wacByMaterial.GetValueOrDefault(x.MaterialCode))));
+    }
+
     public async Task<decimal> GetTotalInventoryValueAsync(CancellationToken ct = default)
     {
         var wacByMaterial = await GetWeightedAverageCostByMaterialAsync(ct);

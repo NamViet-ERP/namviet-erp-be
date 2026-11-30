@@ -1,6 +1,7 @@
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using System.Text.Json;
+using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Api.Application.Mappers.Purchasing;
 
@@ -25,7 +26,12 @@ public static class PurchasingMapper
         plan.L1ApprovedByName,
         plan.L1ApprovedAt,
         plan.L2ApprovedByName,
-        plan.L2ApprovedAt);
+        plan.L2ApprovedAt,
+        plan.RevisionNumber,
+        plan.RootPlanCode,
+        plan.SupersedesPlanCode,
+        plan.SupersededByPlanCode,
+        plan.IsLatestRevision);
 
     public static PurchasePlanDetailDto ToPlanDetailDto(
         PurchasePlan plan,
@@ -65,7 +71,12 @@ public static class PurchasingMapper
         plan.RejectReason,
         plan.RemadeFromCode,
         plan.RemadeToCode,
-        relatedOrders?.ToList());
+        relatedOrders?.ToList(),
+        plan.RevisionNumber,
+        plan.RootPlanCode,
+        plan.SupersedesPlanCode,
+        plan.SupersededByPlanCode,
+        plan.IsLatestRevision);
 
     public static PurchasePlanLineDto ToPlanLineDto(PurchasePlanLine line) =>
         ToPlanLineDto(line, line.RemainingOrderableQty);
@@ -120,7 +131,8 @@ public static class PurchasingMapper
             .ToList(),
         pos?.ToList(),
         line.LineType ?? PurchasePlanLineTypes.Material,
-        line.Description);
+        line.Description,
+        line.SourcePlanLineId);
 
     public static PurchaseOrderDto ToOrderDto(PurchaseOrder order) => new(
         order.Code,
@@ -210,7 +222,7 @@ public static class PurchasingMapper
         if (order.PaymentDueDate is null)
             return false;
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var today = VietnamClock.Today;
         return order.PaymentDueDate.Value < today;
     }
 
