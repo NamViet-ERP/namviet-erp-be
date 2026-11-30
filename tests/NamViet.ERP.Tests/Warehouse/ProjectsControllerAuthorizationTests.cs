@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Controllers;
@@ -94,5 +95,23 @@ public class ProjectsControllerAuthorizationTests
 
         var canOperate = await service.CanOperateOnProjectAsync("DA-2026-001", CancellationToken.None);
         Assert.True(canOperate);
+    }
+
+    [Fact]
+    public void UpdateWarehouseConfig_requires_wms_projects_update_permission()
+    {
+        var method = typeof(ProjectsController).GetMethod(
+            nameof(ProjectsController.UpdateWarehouseConfig),
+            BindingFlags.Instance | BindingFlags.Public);
+        Assert.NotNull(method);
+
+        var httpPatch = method.GetCustomAttribute<HttpPatchAttribute>();
+        Assert.NotNull(httpPatch);
+        Assert.Equal("{code}/warehouse-config", httpPatch.Template);
+
+        var attr = method.GetCustomAttribute<RequirePermissionAttribute>();
+        Assert.NotNull(attr);
+        Assert.Equal("wms.projects.update", attr.Permission);
+        Assert.True(PermissionCatalog.IsValid(attr.Permission));
     }
 }

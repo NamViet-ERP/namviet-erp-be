@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Application.Services.Wms;
+using NamViet.ERP.Api.Application.Validators;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
@@ -529,6 +530,72 @@ public class ProjectsController(
         return NoContent();
     }
 
+    [HttpPatch("{code}/warehouse-config")]
+    [RequirePermission("wms.projects.update")]
+    public async Task<ActionResult<ProjectDto>> UpdateWarehouseConfig(
+        string code,
+        [FromBody] UpdateProjectWarehouseConfigRequest request,
+        CancellationToken ct = default)
+    {
+        var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectCode == code, ct);
+        if (project is null) return NotFound();
+
+        var errors = new Dictionary<string, string[]>();
+
+        if (request.MaterialBudget.HasValue)
+        {
+            var budget = request.MaterialBudget.Value;
+            if (budget <= 0)
+            {
+                errors["materialBudget"] = ["Vui lòng nhập ngân sách vật tư"];
+            }
+            else if (budget > WmsValueLimits.MaxMaterialBudget)
+            {
+                errors["materialBudget"] = ["Ngân sách vật tư vượt quá giới hạn cho phép (tối đa 9.999.999.999.999.999 đ)."];
+            }
+        }
+
+        IReadOnlyList<ProjectWarehouseKeeperDto>? normalizedKeepers = null;
+        if (request.WarehouseKeepers is not null)
+        {
+            normalizedKeepers = NormalizeKeepers(request.WarehouseKeepers);
+            if (normalizedKeepers.Count == 0)
+            {
+                errors["warehouseKeepers"] = ["Chọn ít nhất 1 thủ kho phụ trách"];
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            return BadRequest(new { errors });
+        }
+
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+
+        if (request.MaterialBudget.HasValue)
+        {
+            project.MaterialBudget = request.MaterialBudget.Value;
+        }
+
+        project.UpdatedAt = DateTime.UtcNow;
+
+        if (normalizedKeepers is not null)
+        {
+            await ReplaceKeepersAsync(project.ProjectCode, normalizedKeepers, ct);
+        }
+
+        await EnsureProjectWarehouseAsync(project.ProjectCode, project.ProjectName, ct);
+        await db.SaveChangesAsync(ct);
+
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
+
+        var items = await MapProjectsWithStockAsync([project], ct);
+        return Ok(items[0]);
+    }
+
     [HttpPatch("{code}/stage")]
     [HttpPut("{code}/stage")]
     [RequirePermission("wms.projects.update")]
@@ -578,6 +645,20 @@ public class ProjectsController(
         if (hasLoans)
         {
             return BadRequest("Không thể xóa kho dự án đang có phiếu mượn/cho mượn vật tư.");
+        }
+
+        // 4. Kiểm tra kế hoạch mua hàng (KHMH / MHPS)
+        var hasPurchasePlans = await db.PurchasePlans.AnyAsync(pp => pp.ProjectCode == code, ct);
+        if (hasPurchasePlans)
+        {
+            return BadRequest("Không thể xóa dự án/kho dự án đã phát sinh kế hoạch mua hàng (KHMH/MHPS).");
+        }
+
+        // 5. Kiểm tra đơn đặt hàng (PO)
+        var hasPurchaseOrders = await db.PurchaseOrders.AnyAsync(po => po.ProjectCode == code, ct);
+        if (hasPurchaseOrders)
+        {
+            return BadRequest("Không thể xóa dự án/kho dự án đã phát sinh đơn đặt hàng (PO).");
         }
 
         // Thực hiện xóa mềm dự án

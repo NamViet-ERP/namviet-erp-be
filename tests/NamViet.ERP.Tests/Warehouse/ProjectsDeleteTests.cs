@@ -85,6 +85,52 @@ public class ProjectsDeleteTests : IDisposable
     }
 
     [Fact]
+    public async Task Delete_returns_BadRequest_when_project_has_purchase_plans()
+    {
+        var code = "DA-KHMH";
+        _db.Projects.Add(new Project { ProjectCode = code, ProjectName = "Dự án có KHMH" });
+        _db.PurchasePlans.Add(new PurchasePlan
+        {
+            Code = "KHMH-2026-001",
+            ProjectCode = code,
+            Kind = PurchasePlanKinds.Plan,
+            Status = PurchasePlanStatuses.Draft,
+        });
+        await _db.SaveChangesAsync();
+
+        var result = await _controller.Delete(code, CancellationToken.None);
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal("Không thể xóa dự án/kho dự án đã phát sinh kế hoạch mua hàng (KHMH/MHPS).", badRequest.Value);
+
+        var inDb = await _db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.ProjectCode == code);
+        Assert.NotNull(inDb);
+        Assert.Null(inDb.DeletedAt);
+    }
+
+    [Fact]
+    public async Task Delete_returns_BadRequest_when_project_has_purchase_orders()
+    {
+        var code = "DA-PO";
+        _db.Projects.Add(new Project { ProjectCode = code, ProjectName = "Dự án có PO" });
+        _db.PurchaseOrders.Add(new PurchaseOrder
+        {
+            Code = "PO-2026-001",
+            ProjectCode = code,
+            PlanCode = "KHMH-EXTERNAL-001",
+            OrderDate = new DateOnly(2026, 9, 23),
+        });
+        await _db.SaveChangesAsync();
+
+        var result = await _controller.Delete(code, CancellationToken.None);
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal("Không thể xóa dự án/kho dự án đã phát sinh đơn đặt hàng (PO).", badRequest.Value);
+
+        var inDb = await _db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(p => p.ProjectCode == code);
+        Assert.NotNull(inDb);
+        Assert.Null(inDb.DeletedAt);
+    }
+
+    [Fact]
     public async Task Delete_succeeds_when_empty()
     {
         var code = "DA-EMPTY";

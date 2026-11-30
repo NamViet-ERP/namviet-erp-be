@@ -161,6 +161,10 @@ public record UpdateProjectRequest(
 
 public record UpdateProjectStageRequest(string? Stage);
 
+public record UpdateProjectWarehouseConfigRequest(
+    IReadOnlyList<ProjectWarehouseKeeperDto>? WarehouseKeepers = null,
+    decimal? MaterialBudget = null);
+
 // ── Project Inventory ─────────────────────────────────────────────────────
 public record ProjectInventoryDto(
     string ProjectCode, string MaterialCode, string MaterialName, string Unit,
