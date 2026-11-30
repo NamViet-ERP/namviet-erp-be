@@ -42,6 +42,11 @@ public record SupplierAttachmentDto(
     string? UploadedByName,
     string? DownloadUrl = null);
 
+public sealed record AddSupplierAttachmentLinkRequest(
+    string Url,
+    string DocType = "other",
+    string? Title = null);
+
 public record SupplierDto(
     int Id, string SupplierCode, string SupplierName,
     string? ContactPhone,
@@ -63,7 +68,11 @@ public record SupplierDto(
     string? Website = null,
     SupplierPrimaryContactDto? PrimaryContact = null,
     IReadOnlyList<SupplierAttachmentDto>? Attachments = null,
-    int ContactCount = 0);
+    int ContactCount = 0,
+    string? Classification = null,
+    string? HeadquartersAddress = null,
+    string? FactoryAddress = null,
+    string? AttachmentNote = null);
 
 public record SupplierLatestEvaluationDto(
     string Period,
@@ -85,7 +94,11 @@ public record UpsertSupplierRequest(
     string? ContactPosition = null,
     string? PrimaryContactName = null,
     string? PrimaryContactEmail = null,
-    string? PrimaryContactPosition = null)
+    string? PrimaryContactPosition = null,
+    string? Classification = null,
+    string? HeadquartersAddress = null,
+    string? FactoryAddress = null,
+    string? AttachmentNote = null)
 {
     public string? ResolvedContactName => !string.IsNullOrWhiteSpace(ContactName) ? ContactName.Trim() : (!string.IsNullOrWhiteSpace(PrimaryContactName) ? PrimaryContactName.Trim() : null);
     public string? ResolvedContactEmail => !string.IsNullOrWhiteSpace(ContactEmail) ? ContactEmail.Trim() : (!string.IsNullOrWhiteSpace(PrimaryContactEmail) ? PrimaryContactEmail.Trim() : null);
@@ -107,7 +120,14 @@ public record SupplierImportRowPreviewDto(
     string? PaymentTerms,
     string? IndustryGroups,
     bool IsValid,
-    string? Error);
+    string? Error,
+    string? Classification = null,
+    string? Rating = null,
+    string? HeadquartersAddress = null,
+    string? FactoryAddress = null,
+    string? ContactName = null,
+    string? ContactPosition = null,
+    string? AttachmentNote = null);
 
 public record SupplierImportPreviewResponseDto(
     int TotalRows,

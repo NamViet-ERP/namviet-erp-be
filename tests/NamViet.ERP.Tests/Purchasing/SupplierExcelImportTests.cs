@@ -422,6 +422,291 @@ public class SupplierExcelImportTests : IDisposable
         Assert.Contains("MST '0109999999' đã tồn tại", preview.Rows[1].Error);
     }
 
+    [Fact]
+    public void BuildExcelTemplate_Outputs16Columns_WithValidSampleRows()
+    {
+        var svc = new SupplierExcelService(_db);
+        var bytes = svc.BuildExcelTemplate();
+
+        using var ms = new MemoryStream(bytes);
+        using var wb = new XLWorkbook(ms);
+        var ws = wb.Worksheet("DanhSachNCC");
+        Assert.NotNull(ws);
+
+        string[] expectedHeaders =
+        [
+            "Mã NCC (để trống tự sinh)",
+            "Hạng NCC",
+            "Tên nhà cung cấp",
+            "Địa chỉ",
+            "Mã số thuế",
+            "Số điện thoại",
+            "Người phụ trách",
+            "Chức vụ",
+            "Website",
+            "Hồ sơ đính kèm",
+            "Loại hình (Nhà sản xuất / Nhà phân phối / Đại lý)",
+            "Phạm vi (Trong nước / Nhập khẩu)",
+            "Hạn nợ (ngày)",
+            "Hạn mức nợ (tiền)",
+            "Điều khoản thanh toán",
+            "Nhóm ngành hàng"
+        ];
+
+        for (var i = 0; i < expectedHeaders.Length; i++)
+        {
+            Assert.Equal(expectedHeaders[i], ws.Cell(1, i + 1).GetString());
+        }
+
+        Assert.Equal("NCC chính", ws.Cell(2, 2).GetString());
+        Assert.Equal("Công ty TNHH Thép Hòa Phát Hưng Yên", ws.Cell(2, 3).GetString());
+        Assert.Contains("Nguyễn Du", ws.Cell(2, 4).GetString());
+        Assert.Equal("Nguyễn Văn An", ws.Cell(2, 7).GetString());
+        Assert.Equal("Trưởng phòng Kinh doanh", ws.Cell(2, 8).GetString());
+        Assert.Equal("NCC phụ", ws.Cell(3, 2).GetString());
+    }
+
+    [Fact]
+    public async Task PreviewAndImportExcel_16Columns_ParsesClassificationRatingAddressesContactsAndAttachments()
+    {
+        var svc = new SupplierExcelService(_db);
+        using var wb = new XLWorkbook();
+        var ws = wb.Worksheets.Add("DanhSachNCC");
+
+        string[] headers =
+        [
+            "Mã NCC (để trống tự sinh)",
+            "Hạng NCC",
+            "Tên nhà cung cấp",
+            "Địa chỉ",
+            "Mã số thuế",
+            "Số điện thoại",
+            "Người phụ trách",
+            "Chức vụ",
+            "Website",
+            "Hồ sơ đính kèm",
+            "Loại hình (Nhà sản xuất / Nhà phân phối / Đại lý)",
+            "Phạm vi (Trong nước / Nhập khẩu)",
+            "Hạn nợ (ngày)",
+            "Hạn mức nợ (tiền)",
+            "Điều khoản thanh toán",
+            "Nhóm ngành hàng"
+        ];
+        for (var c = 0; c < headers.Length; c++)
+            ws.Cell(1, c + 1).Value = headers[c];
+
+        // Row 2: NCC chính + 2-line address + contact + multiline attachment
+        ws.Cell(2, 2).Value = "- NCC chính";
+        ws.Cell(2, 3).Value = "Công ty Cổ phần Thép Nam Việt";
+        ws.Cell(2, 4).Value = "123 Lê Lợi, Quận 1, TP.HCM\nKCN Sóng Thần 2, Bình Dương";
+        ws.Cell(2, 5).Value = "0301112223";
+        ws.Cell(2, 6).Value = "0901234567";
+        ws.Cell(2, 7).Value = "Lê Minh Tuấn";
+        ws.Cell(2, 8).Value = "Giám đốc Kinh doanh";
+        ws.Cell(2, 10).Value = "Hồ Sơ Năng Lực\nGiấy phép kinh doanh\nCatalogue";
+
+        // Row 3: Hạng A (Rating A, Classification null) + prefixed addresses
+        ws.Cell(3, 2).Value = "Hạng A";
+        ws.Cell(3, 3).Value = "Công ty TNHH Thiết Bị Minh Anh";
+        ws.Cell(3, 4).Value = "Địa chỉ trụ sở: 45 Trần Hưng Đạo, Hà Nội\nĐịa chỉ nhà máy: KCN Bắc Thăng Long, Đông Anh";
+        ws.Cell(3, 5).Value = "0102223334";
+        ws.Cell(3, 6).Value = "0912345678";
+        ws.Cell(3, 7).Value = "Phạm Thu Hà";
+        ws.Cell(3, 8).Value = "Trưởng phòng Dự án";
+
+        // Row 4: NCC dự phòng + 1-line address
+        ws.Cell(4, 2).Value = "NCC dự phòng";
+        ws.Cell(4, 3).Value = "Công ty TNHH Vật Tư Đông Á";
+        ws.Cell(4, 4).Value = "88 Nguyễn Văn Linh, Đà Nẵng";
+        ws.Cell(4, 5).Value = "0403334445";
+
+        // Row 5: NCC hạng D: NCC mới
+        ws.Cell(5, 2).Value = "NCC hạng D: NCC mới";
+        ws.Cell(5, 3).Value = "Công ty TNHH Cơ Khí Mới";
+        ws.Cell(5, 5).Value = "0504445556";
+
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        ms.Position = 0;
+
+        var (preview, previewErr) = await svc.PreviewExcelAsync(ms, null, CancellationToken.None);
+        Assert.Null(previewErr);
+        Assert.NotNull(preview);
+        Assert.Equal(4, preview.ValidRows);
+
+        Assert.Equal("NCC chính", preview.Rows[0].Classification);
+        Assert.Equal("D", preview.Rows[0].Rating);
+        Assert.Equal("123 Lê Lợi, Quận 1, TP.HCM", preview.Rows[0].HeadquartersAddress);
+        Assert.Equal("KCN Sóng Thần 2, Bình Dương", preview.Rows[0].FactoryAddress);
+        Assert.Equal("Lê Minh Tuấn", preview.Rows[0].ContactName);
+        Assert.Equal("Giám đốc Kinh doanh", preview.Rows[0].ContactPosition);
+        Assert.Equal("Hồ Sơ Năng Lực, Giấy phép kinh doanh, Catalogue", preview.Rows[0].AttachmentNote);
+
+        Assert.Null(preview.Rows[1].Classification);
+        Assert.Equal("A", preview.Rows[1].Rating);
+        Assert.Equal("45 Trần Hưng Đạo, Hà Nội", preview.Rows[1].HeadquartersAddress);
+        Assert.Equal("KCN Bắc Thăng Long, Đông Anh", preview.Rows[1].FactoryAddress);
+
+        Assert.Equal("NCC dự phòng", preview.Rows[2].Classification);
+        Assert.Equal("88 Nguyễn Văn Linh, Đà Nẵng", preview.Rows[2].HeadquartersAddress);
+        Assert.Null(preview.Rows[2].FactoryAddress);
+
+        Assert.Null(preview.Rows[3].Classification);
+        Assert.Equal("D", preview.Rows[3].Rating);
+
+        ms.Position = 0;
+        var (importResult, importErr) = await svc.ImportExcelAsync(ms, null, CancellationToken.None);
+        Assert.Null(importErr);
+        Assert.NotNull(importResult);
+        Assert.Equal(4, importResult.ImportedCount);
+
+        var suppliers = await _db.Suppliers.Include(s => s.Contacts).OrderBy(s => s.Id).ToListAsync();
+        Assert.Equal(4, suppliers.Count);
+
+        Assert.Equal("NCC chính", suppliers[0].Classification);
+        Assert.Equal("123 Lê Lợi, Quận 1, TP.HCM", suppliers[0].HeadquartersAddress);
+        Assert.Equal("KCN Sóng Thần 2, Bình Dương", suppliers[0].FactoryAddress);
+        Assert.Equal("Hồ Sơ Năng Lực, Giấy phép kinh doanh, Catalogue", suppliers[0].AttachmentNote);
+        var contact0 = Assert.Single(suppliers[0].Contacts);
+        Assert.Equal("Lê Minh Tuấn", contact0.FullName);
+        Assert.Equal("Giám đốc Kinh doanh", contact0.Position);
+        Assert.Equal("0901234567", contact0.Phone);
+        Assert.Equal("primary", contact0.Role);
+        Assert.True(contact0.IsPrimary);
+
+        Assert.Null(suppliers[1].Classification);
+        Assert.Equal("A", suppliers[1].Rating);
+        var contact1 = Assert.Single(suppliers[1].Contacts);
+        Assert.Equal("Phạm Thu Hà", contact1.FullName);
+        Assert.Equal("Trưởng phòng Dự án", contact1.Position);
+    }
+
+    [Fact]
+    public async Task SupplierDirectoryService_CreateAndUpdate_PersistsAndValidatesNewProfileFields()
+    {
+        var svc = new SupplierDirectoryService(_db, _currentUser);
+
+        var createOutcome = await svc.CreateAsync(new UpsertSupplierRequest(
+            SupplierCode: null,
+            SupplierName: "Công ty TNHH Nhựa Bình Minh",
+            ContactPhone: "0909111222",
+            MaxDebtDays: 30,
+            Classification: "chính",
+            HeadquartersAddress: "240 Hậu Giang, Quận 6, TP.HCM",
+            FactoryAddress: "KCN Vĩnh Lộc 2, Long An",
+            AttachmentNote: "Hồ sơ năng lực, ISO 9001"));
+
+        Assert.Equal(SupplierServiceErrorKind.None, createOutcome.ErrorKind);
+        Assert.NotNull(createOutcome.Data);
+        Assert.Equal("NCC chính", createOutcome.Data.Classification);
+        Assert.Equal("240 Hậu Giang, Quận 6, TP.HCM", createOutcome.Data.HeadquartersAddress);
+        Assert.Equal("KCN Vĩnh Lộc 2, Long An", createOutcome.Data.FactoryAddress);
+        Assert.Equal("Hồ sơ năng lực, ISO 9001", createOutcome.Data.AttachmentNote);
+
+        var updateOutcome = await svc.UpdateAsync(createOutcome.Data.Id, new UpsertSupplierRequest(
+            SupplierCode: createOutcome.Data.SupplierCode,
+            SupplierName: "Công ty TNHH Nhựa Bình Minh",
+            ContactPhone: "0909111222",
+            MaxDebtDays: 45,
+            Classification: "NCC dự phòng",
+            HeadquartersAddress: "240 Hậu Giang, P.9, Q.6, TP.HCM",
+            FactoryAddress: "Lô C1, KCN Vĩnh Lộc 2, Long An",
+            AttachmentNote: "Giấy phép kinh doanh"));
+
+        Assert.Equal(SupplierServiceErrorKind.None, updateOutcome.ErrorKind);
+        Assert.True(updateOutcome.Data);
+
+        var fetched = await svc.GetByIdAsync(createOutcome.Data.Id);
+        Assert.NotNull(fetched);
+        Assert.Equal("NCC dự phòng", fetched.Classification);
+        Assert.Equal("240 Hậu Giang, P.9, Q.6, TP.HCM", fetched.HeadquartersAddress);
+        Assert.Equal("Lô C1, KCN Vĩnh Lộc 2, Long An", fetched.FactoryAddress);
+        Assert.Equal("Giấy phép kinh doanh", fetched.AttachmentNote);
+
+        var invalidOutcome = await svc.CreateAsync(new UpsertSupplierRequest(
+            SupplierCode: null,
+            SupplierName: "Công ty TNHH Test Lỗi",
+            ContactPhone: "0909111333",
+            Classification: "Không hợp lệ",
+            HeadquartersAddress: new string('A', 501)));
+
+        Assert.Equal(SupplierServiceErrorKind.ValidationFields, invalidOutcome.ErrorKind);
+        Assert.NotNull(invalidOutcome.FieldErrors);
+        Assert.True(invalidOutcome.FieldErrors.ContainsKey("classification"));
+        Assert.True(invalidOutcome.FieldErrors.ContainsKey("headquartersAddress"));
+    }
+
+    [Fact]
+    public async Task ImportExcel_AttachmentNoteWithUrls_CreatesSupplierAttachmentLinksWithInferredDocTypes()
+    {
+        using var wb = new XLWorkbook();
+        var ws = wb.Worksheets.Add("DanhSachNCC");
+        ws.Cell(1, 1).Value = "Mã NCC (để trống tự sinh)";
+        ws.Cell(1, 2).Value = "Tên nhà cung cấp";
+        ws.Cell(1, 3).Value = "Hồ sơ đính kèm";
+
+        ws.Cell(2, 1).Value = "";
+        ws.Cell(2, 2).Value = "Công ty TNHH Thiết Bị Điện Á Châu";
+        ws.Cell(2, 3).Value = "HSNL: https://drive.google.com/file/d/123/view\nGPKD: https://docs.example.com/gpkd.pdf; Bảng giá: https://cdn.example.com/catalog-2026.pdf";
+
+        ws.Cell(3, 1).Value = "";
+        ws.Cell(3, 2).Value = "Công ty Cổ Phần Cơ Khí Đông Nam";
+        ws.Cell(3, 3).Value = "https://company.vn/profile.pdf";
+
+        ws.Cell(4, 1).Value = "";
+        ws.Cell(4, 2).Value = "Công ty TNHH Vật Tư Miền Nam";
+        ws.Cell(4, 3).Value = "Đã nộp bản cứng tại phòng mua hàng";
+
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        ms.Position = 0;
+
+        var formFile = new FormFile(ms, 0, ms.Length, "file", "suppliers_links.xlsx")
+        {
+            Headers = new HeaderDictionary(),
+            ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        };
+
+        var res = await _controller.ImportExcel(formFile, null, CancellationToken.None);
+        var okResult = Assert.IsType<OkObjectResult>(res.Result);
+        var importResult = Assert.IsType<SupplierImportResultDto>(okResult.Value);
+        Assert.Equal(3, importResult.ImportedCount);
+
+        var s1 = await _db.Suppliers.FirstAsync(s => s.SupplierName == "Công ty TNHH Thiết Bị Điện Á Châu");
+        Assert.False(string.IsNullOrWhiteSpace(s1.AttachmentNote));
+        var s1Attachments = await _db.SupplierAttachments
+            .Where(a => a.SupplierId == s1.Id)
+            .ToListAsync();
+        Assert.Equal(3, s1Attachments.Count);
+        Assert.All(s1Attachments, a =>
+        {
+            Assert.Equal("text/uri-list", a.ContentType);
+            Assert.Equal(0, a.FileSizeBytes);
+        });
+
+        var hsnl = Assert.Single(s1Attachments, a => a.DocType == SupplierAttachmentDocTypes.CompanyProfile);
+        Assert.Equal("https://drive.google.com/file/d/123/view", hsnl.StorageKey);
+        Assert.Equal("Hồ sơ năng lực", hsnl.FileName);
+
+        var gpkd = Assert.Single(s1Attachments, a => a.DocType == SupplierAttachmentDocTypes.BusinessLicense);
+        Assert.Equal("https://docs.example.com/gpkd.pdf", gpkd.StorageKey);
+        Assert.Equal("Giấy phép kinh doanh", gpkd.FileName);
+
+        var catalog = Assert.Single(s1Attachments, a => a.DocType == SupplierAttachmentDocTypes.CatalogPriceList);
+        Assert.Equal("https://cdn.example.com/catalog-2026.pdf", catalog.StorageKey);
+        Assert.Equal("Bảng giá", catalog.FileName);
+
+        var s2 = await _db.Suppliers.FirstAsync(s => s.SupplierName == "Công ty Cổ Phần Cơ Khí Đông Nam");
+        var s2Att = await _db.SupplierAttachments.SingleAsync(a => a.SupplierId == s2.Id);
+        Assert.Equal(SupplierAttachmentDocTypes.Other, s2Att.DocType);
+        Assert.Equal("company.vn/profile.pdf", s2Att.FileName);
+        Assert.Equal("https://company.vn/profile.pdf", s2Att.StorageKey);
+
+        var s3 = await _db.Suppliers.FirstAsync(s => s.SupplierName == "Công ty TNHH Vật Tư Miền Nam");
+        Assert.Equal("Đã nộp bản cứng tại phòng mua hàng", s3.AttachmentNote);
+        Assert.Empty(await _db.SupplierAttachments.Where(a => a.SupplierId == s3.Id).ToListAsync());
+    }
+
     private class FakeSupplierGroupService : ISupplierGroupService
     {
         public Task<SupplierGroupPagedResponse> ListAsync(string? search, int page, int pageSize, CancellationToken ct = default)

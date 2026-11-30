@@ -14,6 +14,10 @@ public class Supplier : BaseEntity
     public string? SupplierType { get; set; }
     public string? Scope { get; set; }
     public string? Website { get; set; }
+    public string? Classification { get; set; }
+    public string? HeadquartersAddress { get; set; }
+    public string? FactoryAddress { get; set; }
+    public string? AttachmentNote { get; set; }
     public int MaxDebtDays { get; set; } = 30;
     /// <summary>Hạn mức công nợ (tiền). Null hoặc 0 = không giới hạn. Cảnh báo khi còn nợ vượt mức, không chặn đặt hàng.</summary>
     public decimal? CreditLimit { get; set; }

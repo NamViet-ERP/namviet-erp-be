@@ -53,8 +53,9 @@ public class SuppliersControllerCharacterizationTests : IDisposable
         var ws = wb.Worksheet("DanhSachNCC");
         Assert.NotNull(ws);
         Assert.Equal("Mã NCC (để trống tự sinh)", ws.Cell(1, 1).GetString());
-        Assert.Equal("Tên nhà cung cấp", ws.Cell(1, 2).GetString());
-        Assert.Equal("Nhóm ngành hàng", ws.Cell(1, 11).GetString());
+        Assert.Equal("Hạng NCC", ws.Cell(1, 2).GetString());
+        Assert.Equal("Tên nhà cung cấp", ws.Cell(1, 3).GetString());
+        Assert.Equal("Nhóm ngành hàng", ws.Cell(1, 16).GetString());
     }
 
     [Fact]
@@ -224,6 +225,69 @@ public class SuppliersControllerCharacterizationTests : IDisposable
         var delRes = await _controller.Delete(s.Id, CancellationToken.None);
         Assert.IsType<NoContentResult>(delRes);
         Assert.Null(await _db.Suppliers.FirstOrDefaultAsync(x => x.Id == s.Id));
+    }
+
+    [Fact]
+    public async Task AddAttachmentLink_ValidatesUrlCreatesExternalLinkAndBlocksDownloadEndpoint()
+    {
+        var s = new Supplier { SupplierCode = "NCC-0010", SupplierName = "Công ty TNHH Liên Kết Hồ Sơ" };
+        _db.Suppliers.Add(s);
+        await _db.SaveChangesAsync();
+
+        // Invalid URLs
+        foreach (var badUrl in new[] { "", "   ", "javascript:alert(1)", "file:///C:/secret.txt", "/relative/path", "https://example.com/" + new string('x', 500) })
+        {
+            var badRes = await _controller.AddAttachmentLink(
+                s.Id,
+                new AddSupplierAttachmentLinkRequest(badUrl, "other"),
+                CancellationToken.None);
+            Assert.IsType<BadRequestObjectResult>(badRes.Result);
+        }
+
+        // Non-existent supplier
+        var notFoundRes = await _controller.AddAttachmentLink(
+            999999,
+            new AddSupplierAttachmentLinkRequest("https://example.com/doc.pdf", "other"),
+            CancellationToken.None);
+        Assert.IsType<NotFoundObjectResult>(notFoundRes.Result);
+
+        // Valid link with explicit title & docType
+        var okRes = await _controller.AddAttachmentLink(
+            s.Id,
+            new AddSupplierAttachmentLinkRequest("https://drive.google.com/file/d/abc/view", "company_profile", "Hồ sơ năng lực 2026"),
+            CancellationToken.None);
+        var okObj = Assert.IsType<OkObjectResult>(okRes.Result);
+        var dto = Assert.IsType<SupplierAttachmentDto>(okObj.Value);
+        Assert.Equal("company_profile", dto.DocType);
+        Assert.Equal("Hồ sơ năng lực 2026", dto.FileName);
+        Assert.Equal(0, dto.FileSizeBytes);
+        Assert.Equal("text/uri-list", dto.ContentType);
+        Assert.Equal("https://drive.google.com/file/d/abc/view", dto.DownloadUrl);
+
+        // Valid link without title -> host/path fallback
+        var okFallbackRes = await _controller.AddAttachmentLink(
+            s.Id,
+            new AddSupplierAttachmentLinkRequest("https://example.com/docs/catalog.pdf", "unknown_type"),
+            CancellationToken.None);
+        var fallbackDto = Assert.IsType<SupplierAttachmentDto>(Assert.IsType<OkObjectResult>(okFallbackRes.Result).Value);
+        Assert.Equal("other", fallbackDto.DocType);
+        Assert.Equal("example.com/docs/catalog.pdf", fallbackDto.FileName);
+        Assert.Equal("https://example.com/docs/catalog.pdf", fallbackDto.DownloadUrl);
+
+        // ListAttachments & GetById return external DownloadUrl directly
+        var listRes = await _controller.ListAttachments(s.Id, CancellationToken.None);
+        var listed = Assert.IsAssignableFrom<IReadOnlyList<SupplierAttachmentDto>>(Assert.IsType<OkObjectResult>(listRes.Result).Value);
+        Assert.Equal(2, listed.Count);
+        Assert.Contains(listed, x => x.Id == dto.Id && x.DownloadUrl == "https://drive.google.com/file/d/abc/view");
+
+        var detailRes = await _controller.GetById(s.Id, CancellationToken.None);
+        var detail = Assert.IsType<SupplierDto>(Assert.IsType<OkObjectResult>(detailRes.Result).Value);
+        Assert.NotNull(detail.Attachments);
+        Assert.Contains(detail.Attachments, x => x.Id == dto.Id && x.DownloadUrl == "https://drive.google.com/file/d/abc/view");
+
+        // Download endpoint rejects external links with BadRequest
+        var dlRes = await _controller.DownloadAttachment(s.Id, dto.Id, CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(dlRes);
     }
 
     private sealed class FakeSupplierGroupService : ISupplierGroupService

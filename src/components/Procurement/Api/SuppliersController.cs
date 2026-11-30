@@ -200,6 +200,14 @@ public class SuppliersController(
         CancellationToken ct = default) =>
         ToActionResult(await Directory.UploadAttachmentAsync(id, file, docType, ct), wrapMessage: true);
 
+    [HttpPost("{id:int}/attachments/link")]
+    [RequirePermission("wms.suppliers.update")]
+    public async Task<ActionResult<SupplierAttachmentDto>> AddAttachmentLink(
+        int id,
+        [FromBody] AddSupplierAttachmentLinkRequest req,
+        CancellationToken ct = default) =>
+        ToActionResult(await Directory.AddAttachmentLinkAsync(id, req, ct), wrapMessage: true);
+
     [HttpGet("{id:int}/attachments/{attachmentId:guid}/download")]
     [RequirePermission("wms.suppliers.view:all")]
     public async Task<IActionResult> DownloadAttachment(int id, Guid attachmentId, CancellationToken ct)

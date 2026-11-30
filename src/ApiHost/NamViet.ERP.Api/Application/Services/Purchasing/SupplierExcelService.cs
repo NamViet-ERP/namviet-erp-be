@@ -5,6 +5,7 @@ using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.SupplierEvaluation;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Common;
+using System.Text.RegularExpressions;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
@@ -37,10 +38,15 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
         string[] headers =
         [
             "Mã NCC (để trống tự sinh)",
+            "Hạng NCC",
             "Tên nhà cung cấp",
+            "Địa chỉ",
             "Mã số thuế",
             "Số điện thoại",
+            "Người phụ trách",
+            "Chức vụ",
             "Website",
+            "Hồ sơ đính kèm",
             "Loại hình (Nhà sản xuất / Nhà phân phối / Đại lý)",
             "Phạm vi (Trong nước / Nhập khẩu)",
             "Hạn nợ (ngày)",
@@ -59,29 +65,40 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
         }
 
         ws.Cell(2, 1).Value = "";
-        ws.Cell(2, 2).Value = "Công ty TNHH Thép Hòa Phát Hưng Yên";
-        ws.Cell(2, 3).Value = "0100123456";
-        ws.Cell(2, 4).Value = "0987654321";
-        ws.Cell(2, 5).Value = "https://hoaphat.com.vn";
-        ws.Cell(2, 6).Value = "Nhà sản xuất";
-        ws.Cell(2, 7).Value = "Trong nước";
-        ws.Cell(2, 8).Value = 45;
-        ws.Cell(2, 9).Value = 500000000;
-        ws.Cell(2, 10).Value = "Thanh toán trong vòng 45 ngày";
-        ws.Cell(2, 11).Value = "Hệ ống thép & phụ kiện hàn";
+        ws.Cell(2, 2).Value = "NCC chính";
+        ws.Cell(2, 3).Value = "Công ty TNHH Thép Hòa Phát Hưng Yên";
+        ws.Cell(2, 4).Value = "Số 66 Nguyễn Du, Hai Bà Trưng, Hà Nội\nKCN Phố Nối A, Văn Lâm, Hưng Yên";
+        ws.Cell(2, 5).Value = "0100123456";
+        ws.Cell(2, 6).Value = "0987654321";
+        ws.Cell(2, 7).Value = "Nguyễn Văn An";
+        ws.Cell(2, 8).Value = "Trưởng phòng Kinh doanh";
+        ws.Cell(2, 9).Value = "https://hoaphat.com.vn";
+        ws.Cell(2, 10).Value = "Hồ sơ năng lực, Giấy phép kinh doanh, Catalogue";
+        ws.Cell(2, 11).Value = "Nhà sản xuất";
+        ws.Cell(2, 12).Value = "Trong nước";
+        ws.Cell(2, 13).Value = 45;
+        ws.Cell(2, 14).Value = 500000000;
+        ws.Cell(2, 15).Value = "Thanh toán trong vòng 45 ngày";
+        ws.Cell(2, 16).Value = "Hệ ống thép & phụ kiện hàn";
 
         ws.Cell(3, 1).Value = "";
-        ws.Cell(3, 2).Value = "Công ty Cổ phần Van Kitz Nhật Bản";
-        ws.Cell(3, 3).Value = "0309988776";
-        ws.Cell(3, 4).Value = "0903123456";
-        ws.Cell(3, 5).Value = "https://kitz.co.jp";
-        ws.Cell(3, 6).Value = "Nhà phân phối";
-        ws.Cell(3, 7).Value = "Nhập khẩu";
-        ws.Cell(3, 8).Value = 30;
-        ws.Cell(3, 9).Value = 300000000;
-        ws.Cell(3, 10).Value = "Net 30 kể từ ngày giao hàng";
-        ws.Cell(3, 11).Value = "Hệ van công nghiệp & phụ kiện mặt bích";
+        ws.Cell(3, 2).Value = "NCC phụ";
+        ws.Cell(3, 3).Value = "Công ty Cổ phần Van Kitz Nhật Bản";
+        ws.Cell(3, 4).Value = "1-10-1 Hamamatsu-cho, Minato-ku, Tokyo";
+        ws.Cell(3, 5).Value = "0309988776";
+        ws.Cell(3, 6).Value = "0903123456";
+        ws.Cell(3, 7).Value = "Trần Thị Bình";
+        ws.Cell(3, 8).Value = "Giám đốc Kinh doanh";
+        ws.Cell(3, 9).Value = "https://kitz.co.jp";
+        ws.Cell(3, 10).Value = "Catalogue";
+        ws.Cell(3, 11).Value = "Nhà phân phối";
+        ws.Cell(3, 12).Value = "Nhập khẩu";
+        ws.Cell(3, 13).Value = 30;
+        ws.Cell(3, 14).Value = 300000000;
+        ws.Cell(3, 15).Value = "Net 30 kể từ ngày giao hàng";
+        ws.Cell(3, 16).Value = "Hệ van công nghiệp & phụ kiện mặt bích";
 
+        ws.Column(4).Style.Alignment.WrapText = true;
         ws.Columns().AdjustToContents();
 
         using var ms = new MemoryStream();
@@ -154,7 +171,14 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
                 PaymentTerms: string.IsNullOrWhiteSpace(raw.Terms) ? null : raw.Terms,
                 IndustryGroups: string.IsNullOrWhiteSpace(raw.Groups) ? null : raw.Groups,
                 IsValid: errorMsg.Count == 0,
-                Error: errorMsg.Count > 0 ? string.Join("; ", errorMsg) : null));
+                Error: errorMsg.Count > 0 ? string.Join("; ", errorMsg) : null,
+                Classification: raw.Classification,
+                Rating: raw.Rating,
+                HeadquartersAddress: raw.HeadquartersAddress,
+                FactoryAddress: raw.FactoryAddress,
+                ContactName: raw.ContactName,
+                ContactPosition: raw.ContactPosition,
+                AttachmentNote: raw.AttachmentNote));
         }
 
         var total = previewRows.Count;
@@ -218,7 +242,7 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
         var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seenCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seenTaxCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var stagedSuppliers = new List<(Supplier Entity, string? RawGroups)>(rawRows.Count);
+        var stagedSuppliers = new List<(Supplier Entity, RawSupplierRow Raw)>(rawRows.Count);
         var nowUtc = DateTime.UtcNow;
 
         foreach (var raw in rawRows)
@@ -299,12 +323,16 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
                 MaxDebtDays = raw.Debt,
                 CreditLimit = raw.CreditLimit,
                 PaymentTerms = string.IsNullOrWhiteSpace(raw.Terms) ? null : raw.Terms,
-                Rating = SupplierGrades.D,
+                Classification = TruncateOrNull(raw.Classification, 50),
+                HeadquartersAddress = TruncateOrNull(raw.HeadquartersAddress, 500),
+                FactoryAddress = TruncateOrNull(raw.FactoryAddress, 500),
+                AttachmentNote = TruncateOrNull(raw.AttachmentNote, 1000),
+                Rating = string.IsNullOrWhiteSpace(raw.Rating) ? SupplierGrades.D : raw.Rating,
                 ApprovalStatus = SupplierApprovalStatuses.New,
                 CreatedAt = nowUtc,
             };
 
-            stagedSuppliers.Add((supplier, raw.Groups));
+            stagedSuppliers.Add((supplier, raw));
         }
 
         await using var tx = db.Database.IsRelational()
@@ -318,8 +346,29 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
 
             var groupMembers = new List<SupplierGroupMember>();
             var addedPairs = new HashSet<(int SupplierId, int GroupId)>();
-            foreach (var (entity, rawGroups) in stagedSuppliers)
+            var contactsToAdd = new List<SupplierContact>();
+            var attachmentsToAdd = new List<SupplierAttachment>();
+            foreach (var (entity, raw) in stagedSuppliers)
             {
+                if (!string.IsNullOrWhiteSpace(raw.ContactName)
+                    || (!string.IsNullOrWhiteSpace(raw.ContactPosition) && !string.IsNullOrWhiteSpace(entity.ContactPhone)))
+                {
+                    contactsToAdd.Add(new SupplierContact
+                    {
+                        Supplier = entity,
+                        SupplierId = entity.Id,
+                        FullName = !string.IsNullOrWhiteSpace(raw.ContactName) ? raw.ContactName : raw.ContactPosition!,
+                        Position = TruncateOrNull(raw.ContactPosition, 150),
+                        Phone = entity.ContactPhone,
+                        Role = SupplierContactRoles.Primary,
+                        IsPrimary = true,
+                        CreatedAt = nowUtc,
+                    });
+                }
+
+                attachmentsToAdd.AddRange(ExtractAttachmentLinks(raw.AttachmentNote, entity, nowUtc));
+
+                var rawGroups = raw.Groups;
                 if (string.IsNullOrWhiteSpace(rawGroups))
                     continue;
 
@@ -341,11 +390,17 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
                 }
             }
 
+            if (contactsToAdd.Count > 0)
+                db.SupplierContacts.AddRange(contactsToAdd);
+
+            if (attachmentsToAdd.Count > 0)
+                db.SupplierAttachments.AddRange(attachmentsToAdd);
+
             if (groupMembers.Count > 0)
-            {
                 db.SupplierGroupMembers.AddRange(groupMembers);
+
+            if (contactsToAdd.Count > 0 || attachmentsToAdd.Count > 0 || groupMembers.Count > 0)
                 await db.SaveChangesAsync(ct);
-            }
         }
 
         if (tx is not null)
@@ -456,7 +511,14 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
         int Debt,
         decimal? CreditLimit,
         string? Terms,
-        string? Groups);
+        string? Groups,
+        string? Classification = null,
+        string Rating = SupplierGrades.D,
+        string? HeadquartersAddress = null,
+        string? FactoryAddress = null,
+        string? ContactName = null,
+        string? ContactPosition = null,
+        string? AttachmentNote = null);
 
     private static (List<RawSupplierRow> Rows, List<string> AvailableSheets, string SelectedSheet)
         ExtractSupplierRowsFromExcel(XLWorkbook workbook, string? requestedSheetName)
@@ -664,11 +726,16 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
             {
                 var txt = row.Cell(c).GetString().Trim().ToLowerInvariant();
                 if (string.IsNullOrWhiteSpace(txt)) continue;
-                if (txt.Contains("mã ncc") || txt.Contains("ma ncc") || txt.Contains("supplier code")) matches++;
+                if (txt.Contains("hạng ncc") || txt.Contains("hang ncc") || txt.Contains("phân loại ncc") || txt.Contains("phan loai ncc")) matches++;
+                else if (txt.Contains("mã ncc") || txt.Contains("ma ncc") || txt.Contains("supplier code")) matches++;
                 else if (txt.Contains("tên ncc") || txt.Contains("tên nhà cung cấp") || txt.Contains("ten nha cung cap") || txt.Contains("supplier name") || (txt.Contains("nhà cung cấp") && !txt.Contains("loại"))) matches++;
+                else if (txt.Contains("địa chỉ") || txt.Contains("dia chi") || txt.Contains("address")) matches++;
                 else if (txt.Contains("mã số thuế") || txt.Contains("mst") || txt.Contains("tax code")) matches++;
                 else if (txt.Contains("số điện thoại") || txt.Contains("sđt") || txt.Contains("sdt") || txt.Contains("phone")) matches++;
+                else if (txt.Contains("người phụ trách") || txt.Contains("nguoi phu trach") || txt.Contains("người liên hệ") || txt.Contains("nguoi lien he") || txt.Contains("contact")) matches++;
+                else if (txt.Contains("chức vụ") || txt.Contains("chuc vu") || txt.Contains("position")) matches++;
                 else if (txt.Contains("website") || txt == "web") matches++;
+                else if (txt.Contains("hồ sơ đính kèm") || txt.Contains("ho so dinh kem") || txt.Contains("hồ sơ") || txt.Contains("attachment")) matches++;
                 else if (txt.Contains("loại hình") || txt.Contains("loại ncc")) matches++;
                 else if (txt.Contains("phạm vi") || txt.Contains("scope")) matches++;
                 else if (txt.Contains("hạn nợ") || txt.Contains("ngày nợ")) matches++;
@@ -683,7 +750,8 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
             }
         }
 
-        int colCode = 0, colName = 0, colTax = 0, colPhone = 0, colWebsite = 0;
+        int colCode = 0, colGrade = 0, colName = 0, colAddress = 0, colTax = 0, colPhone = 0;
+        int colContactName = 0, colContactPosition = 0, colWebsite = 0, colAttachmentNote = 0;
         int colType = 0, colScope = 0, colDebt = 0, colLimit = 0, colTerms = 0, colGroups = 0;
 
         if (bestMatchCount > 0)
@@ -694,16 +762,26 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
                 var txt = hRow.Cell(c).GetString().Trim().ToLowerInvariant();
                 if (string.IsNullOrWhiteSpace(txt)) continue;
 
-                if (colCode == 0 && (txt.Contains("mã ncc") || txt.Contains("ma ncc") || txt.Contains("supplier code")) && !txt.Contains("thuế"))
+                if (colGrade == 0 && (txt.Contains("hạng ncc") || txt.Contains("hang ncc") || txt.Contains("phân loại ncc") || txt.Contains("phan loai ncc")))
+                    colGrade = c;
+                else if (colCode == 0 && (txt.Contains("mã ncc") || txt.Contains("ma ncc") || txt.Contains("supplier code")) && !txt.Contains("thuế"))
                     colCode = c;
                 else if (colName == 0 && (txt.Contains("tên nhà cung cấp") || txt.Contains("ten nha cung cap") || txt.Contains("tên ncc") || txt.Contains("ten ncc") || txt.Contains("supplier name") || (txt.Contains("nhà cung cấp") && !txt.Contains("loại")) || txt == "tên"))
                     colName = c;
+                else if (colAddress == 0 && (txt.Contains("địa chỉ") || txt.Contains("dia chi") || txt.Contains("address")))
+                    colAddress = c;
                 else if (colTax == 0 && (txt.Contains("mã số thuế") || txt.Contains("mst") || txt.Contains("tax code") || txt.Contains("tax")))
                     colTax = c;
                 else if (colPhone == 0 && (txt.Contains("số điện thoại") || txt.Contains("sđt") || txt.Contains("sdt") || txt.Contains("phone") || txt.Contains("điện thoại")))
                     colPhone = c;
+                else if (colContactName == 0 && (txt.Contains("người phụ trách") || txt.Contains("nguoi phu trach") || txt.Contains("người liên hệ") || txt.Contains("nguoi lien he") || txt.Contains("contact")))
+                    colContactName = c;
+                else if (colContactPosition == 0 && (txt.Contains("chức vụ") || txt.Contains("chuc vu") || txt.Contains("position")))
+                    colContactPosition = c;
                 else if (colWebsite == 0 && (txt.Contains("website") || txt == "web" || txt.Contains("url")))
                     colWebsite = c;
+                else if (colAttachmentNote == 0 && (txt.Contains("hồ sơ đính kèm") || txt.Contains("ho so dinh kem") || txt.Contains("hồ sơ") || txt.Contains("attachment")))
+                    colAttachmentNote = c;
                 else if (colType == 0 && (txt.Contains("loại hình") || txt.Contains("loại ncc") || txt.Contains("loại")))
                     colType = c;
                 else if (colScope == 0 && (txt.Contains("phạm vi") || txt.Contains("scope")))
@@ -741,9 +819,14 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
             var row = ws.Row(r);
             var name = colName > 0 ? row.Cell(colName).GetString().Trim() : "";
             var code = colCode > 0 ? row.Cell(colCode).GetString().Trim() : "";
+            var gradeStr = colGrade > 0 ? row.Cell(colGrade).GetString().Trim() : "";
+            var addressStr = colAddress > 0 ? row.Cell(colAddress).GetString().Trim() : "";
             var taxCode = colTax > 0 ? row.Cell(colTax).GetString().Trim() : "";
             var phone = colPhone > 0 ? row.Cell(colPhone).GetString().Trim() : "";
+            var contactName = colContactName > 0 ? row.Cell(colContactName).GetString().Trim() : "";
+            var contactPosition = colContactPosition > 0 ? row.Cell(colContactPosition).GetString().Trim() : "";
             var website = colWebsite > 0 ? row.Cell(colWebsite).GetString().Trim() : "";
+            var attachmentNoteStr = colAttachmentNote > 0 ? row.Cell(colAttachmentNote).GetString().Trim() : "";
             var supplierType = colType > 0 ? row.Cell(colType).GetString().Trim() : "";
             var scope = colScope > 0 ? row.Cell(colScope).GetString().Trim() : "";
             var debtStr = colDebt > 0 ? row.Cell(colDebt).GetString().Trim() : "";
@@ -761,6 +844,9 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
                 debt = 30;
 
             decimal? creditLimit = VietnameseDecimalParser.TryParse(limitStr, out var lim) && lim > 0 ? lim : null;
+            var (classification, rating) = ParseClassificationAndRating(gradeStr);
+            var (headquartersAddress, factoryAddress) = ParseAddresses(addressStr);
+            var attachmentNote = NormalizeAttachmentNote(attachmentNoteStr);
 
             rows.Add(new RawSupplierRow(
                 RowIndex: r,
@@ -774,7 +860,219 @@ public sealed class SupplierExcelService(WarehouseDbContext db) : ISupplierExcel
                 Debt: debt,
                 CreditLimit: creditLimit,
                 Terms: string.IsNullOrWhiteSpace(terms) ? null : terms,
-                Groups: string.IsNullOrWhiteSpace(groups) ? null : groups));
+                Groups: string.IsNullOrWhiteSpace(groups) ? null : groups,
+                Classification: classification,
+                Rating: rating,
+                HeadquartersAddress: headquartersAddress,
+                FactoryAddress: factoryAddress,
+                ContactName: string.IsNullOrWhiteSpace(contactName) ? null : contactName,
+                ContactPosition: string.IsNullOrWhiteSpace(contactPosition) ? null : contactPosition,
+                AttachmentNote: attachmentNote));
         }
+    }
+
+    private static (string? Classification, string Rating) ParseClassificationAndRating(string? rawGrade)
+    {
+        if (string.IsNullOrWhiteSpace(rawGrade))
+            return (null, SupplierGrades.D);
+
+        var cleaned = rawGrade.Trim().TrimStart('-', '•', '*').Trim();
+        if (cleaned.Length == 0)
+            return (null, SupplierGrades.D);
+
+        var lower = cleaned.ToLowerInvariant();
+        if (lower.Contains("ncc chính") || lower.Contains("ncc chinh") || lower == "chính" || lower == "chinh")
+            return ("NCC chính", SupplierGrades.D);
+        if (lower.Contains("ncc phụ") || lower.Contains("ncc phu") || lower == "phụ" || lower == "phu")
+            return ("NCC phụ", SupplierGrades.D);
+        if (lower.Contains("ncc dự phòng") || lower.Contains("ncc du phong") || lower == "dự phòng" || lower == "du phong")
+            return ("NCC dự phòng", SupplierGrades.D);
+
+        if (lower.Contains("hạng d") || lower.Contains("hang d") || lower.Contains("ncc mới") || lower.Contains("ncc moi"))
+            return (null, SupplierGrades.D);
+
+        string? gradeCandidate = null;
+        if (cleaned.Length == 1)
+            gradeCandidate = cleaned.ToUpperInvariant();
+        else if (lower.StartsWith("hạng ", StringComparison.Ordinal))
+            gradeCandidate = cleaned[5..].Trim().ToUpperInvariant();
+        else if (lower.StartsWith("hang ", StringComparison.Ordinal))
+            gradeCandidate = cleaned[5..].Trim().ToUpperInvariant();
+
+        if (gradeCandidate is not null && SupplierGrades.All.Contains(gradeCandidate))
+            return (null, gradeCandidate);
+
+        return (null, SupplierGrades.D);
+    }
+
+    private static (string? HeadquartersAddress, string? FactoryAddress) ParseAddresses(string? rawAddress)
+    {
+        if (string.IsNullOrWhiteSpace(rawAddress))
+            return (null, null);
+
+        var lines = rawAddress.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length == 0)
+            return (null, null);
+
+        string[] hqPrefixes = ["địa chỉ trụ sở:", "dia chi tru so:", "trụ sở:", "tru so:"];
+        string[] factoryPrefixes = ["địa chỉ nhà máy:", "dia chi nha may:", "nhà máy:", "nha may:"];
+
+        var hasPrefixes = lines.Any(l =>
+            hqPrefixes.Any(p => l.StartsWith(p, StringComparison.OrdinalIgnoreCase))
+            || factoryPrefixes.Any(p => l.StartsWith(p, StringComparison.OrdinalIgnoreCase)));
+
+        if (hasPrefixes)
+        {
+            var hqLines = new List<string>();
+            var factoryLines = new List<string>();
+            foreach (var line in lines)
+            {
+                var matchedHq = hqPrefixes.FirstOrDefault(p => line.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+                if (matchedHq is not null)
+                {
+                    var val = line[matchedHq.Length..].Trim();
+                    if (val.Length > 0) hqLines.Add(val);
+                    continue;
+                }
+
+                var matchedFactory = factoryPrefixes.FirstOrDefault(p => line.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+                if (matchedFactory is not null)
+                {
+                    var val = line[matchedFactory.Length..].Trim();
+                    if (val.Length > 0) factoryLines.Add(val);
+                    continue;
+                }
+
+                if (hqLines.Count == 0) hqLines.Add(line);
+                else factoryLines.Add(line);
+            }
+
+            return (
+                TruncateOrNull(hqLines.Count > 0 ? string.Join(", ", hqLines) : null, 500),
+                TruncateOrNull(factoryLines.Count > 0 ? string.Join(", ", factoryLines) : null, 500));
+        }
+
+        if (lines.Length >= 2)
+        {
+            return (
+                TruncateOrNull(lines[0], 500),
+                TruncateOrNull(string.Join(", ", lines.Skip(1)), 500));
+        }
+
+        return (TruncateOrNull(lines[0], 500), null);
+    }
+
+    private static string? NormalizeAttachmentNote(string? rawNote)
+    {
+        if (string.IsNullOrWhiteSpace(rawNote))
+            return null;
+
+        var parts = rawNote.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length == 0 ? null : TruncateOrNull(string.Join(", ", parts), 1000);
+    }
+
+    private static readonly Regex UrlTokenRegex = new(@"https?://[^\s,;""'<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static IReadOnlyList<SupplierAttachment> ExtractAttachmentLinks(
+        string? attachmentNote,
+        Supplier entity,
+        DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(attachmentNote))
+            return [];
+
+        var results = new List<SupplierAttachment>();
+        var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var segments = attachmentNote.Split(['\r', '\n', ';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var segment in segments)
+        {
+            var matches = UrlTokenRegex.Matches(segment);
+            if (matches.Count == 0)
+                continue;
+
+            var lastEnd = 0;
+            foreach (Match match in matches)
+            {
+                var rawUrl = match.Value.TrimEnd('.', ')', ']', '}', ',', ';');
+                var labelBefore = segment[lastEnd..match.Index];
+                lastEnd = match.Index + match.Length;
+
+                if (rawUrl.Length > 500
+                    || !Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri)
+                    || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+                    || string.IsNullOrWhiteSpace(uri.Host))
+                {
+                    continue;
+                }
+
+                if (!seenUrls.Add(uri.AbsoluteUri))
+                    continue;
+
+                var docType = InferDocTypeFromLabel(labelBefore);
+                var fileName = InferFileNameFromLabel(labelBefore, uri);
+
+                results.Add(new SupplierAttachment
+                {
+                    Id = Guid.NewGuid(),
+                    Supplier = entity,
+                    SupplierId = entity.Id,
+                    DocType = docType,
+                    FileName = fileName,
+                    StorageKey = uri.AbsoluteUri,
+                    FileSizeBytes = 0,
+                    ContentType = "text/uri-list",
+                    UploadedAt = nowUtc,
+                });
+            }
+        }
+
+        return results;
+    }
+
+    private static string InferDocTypeFromLabel(string labelBefore)
+    {
+        if (string.IsNullOrWhiteSpace(labelBefore))
+            return SupplierAttachmentDocTypes.Other;
+
+        var lower = labelBefore.ToLowerInvariant();
+        if (lower.Contains("gpkd") || lower.Contains("đkkd") || lower.Contains("dkkd")
+            || lower.Contains("giấy phép") || lower.Contains("kinh doanh"))
+        {
+            return SupplierAttachmentDocTypes.BusinessLicense;
+        }
+
+        if (lower.Contains("hsnl") || lower.Contains("hồ sơ năng lực")
+            || lower.Contains("năng lực") || lower.Contains("profile"))
+        {
+            return SupplierAttachmentDocTypes.CompanyProfile;
+        }
+
+        if (lower.Contains("catalog") || lower.Contains("catalogue") || lower.Contains("bảng giá"))
+        {
+            return SupplierAttachmentDocTypes.CatalogPriceList;
+        }
+
+        return SupplierAttachmentDocTypes.Other;
+    }
+
+    private static string InferFileNameFromLabel(string labelBefore, Uri uri)
+    {
+        var cleaned = labelBefore.Trim().TrimEnd(':', '-', '–', '|', '/').Trim();
+        if (!string.IsNullOrWhiteSpace(cleaned))
+        {
+            if (string.Equals(cleaned, "HSNL", StringComparison.OrdinalIgnoreCase))
+                return "Hồ sơ năng lực";
+            if (string.Equals(cleaned, "GPKD", StringComparison.OrdinalIgnoreCase))
+                return "Giấy phép kinh doanh";
+            if (string.Equals(cleaned, "ĐKKD", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(cleaned, "DKKD", StringComparison.OrdinalIgnoreCase))
+                return "Đăng ký kinh doanh";
+
+            return cleaned.Length > 255 ? cleaned[..255] : cleaned;
+        }
+
+        var fallback = uri.Host + (uri.AbsolutePath != "/" ? uri.AbsolutePath : string.Empty);
+        return fallback.Length > 255 ? fallback[..255] : fallback;
     }
 }

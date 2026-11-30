@@ -68,6 +68,9 @@ public interface ISupplierDirectoryService
     Task<SupplierServiceOutcome<SupplierAttachmentDto>> UploadAttachmentAsync(
         int id, IFormFile? file, string docType, CancellationToken ct = default);
 
+    Task<SupplierServiceOutcome<SupplierAttachmentDto>> AddAttachmentLinkAsync(
+        int id, AddSupplierAttachmentLinkRequest req, CancellationToken ct = default);
+
     Task<SupplierServiceOutcome<SupplierAttachmentDownload>> DownloadAttachmentAsync(
         int id, Guid attachmentId, CancellationToken ct = default);
 
@@ -135,6 +138,10 @@ public sealed class SupplierDirectoryService(
                 s.SupplierType,
                 s.Scope,
                 s.Website,
+                s.Classification,
+                s.HeadquartersAddress,
+                s.FactoryAddress,
+                s.AttachmentNote,
                 s.ContactPhone,
                 s.MaxDebtDays,
                 s.CreditLimit,
@@ -259,7 +266,11 @@ public sealed class SupplierDirectoryService(
             s.Website,
             primaryContactMap.GetValueOrDefault(s.Id),
             null,
-            contactCountMap.GetValueOrDefault(s.Id, 0))).ToList();
+            contactCountMap.GetValueOrDefault(s.Id, 0),
+            s.Classification,
+            s.HeadquartersAddress,
+            s.FactoryAddress,
+            s.AttachmentNote)).ToList();
 
         return PagedResult<SupplierDto>.Create(items, total, page, pageSize);
     }
@@ -361,21 +372,14 @@ public sealed class SupplierDirectoryService(
                 primaryContactEntity.Email,
                 primaryContactEntity.Role);
 
-        var attachments = await db.SupplierAttachments.AsNoTracking()
+        var attachmentEntities = await db.SupplierAttachments.AsNoTracking()
             .Where(a => a.SupplierId == id)
             .OrderByDescending(a => a.UploadedAt)
-            .Select(a => new SupplierAttachmentDto(
-                a.Id,
-                a.SupplierId,
-                a.DocType,
-                SupplierAttachmentDocTypes.ToClientLabel(a.DocType),
-                a.FileName,
-                a.FileSizeBytes,
-                a.ContentType,
-                a.UploadedAt,
-                a.UploadedByName,
-                $"/api/warehouse/suppliers/{id}/attachments/{a.Id}/download"))
             .ToListAsync(ct);
+
+        var attachments = attachmentEntities
+            .Select(a => ToAttachmentDto(a, id))
+            .ToList();
 
         return new SupplierDto(
             s.Id,
@@ -400,7 +404,11 @@ public sealed class SupplierDirectoryService(
             s.Website,
             primaryContact,
             attachments,
-            contacts.Count);
+            contacts.Count,
+            s.Classification,
+            s.HeadquartersAddress,
+            s.FactoryAddress,
+            s.AttachmentNote);
     }
 
     public async Task<SupplierServiceOutcome<SupplierDto>> CreateAsync(
@@ -441,6 +449,10 @@ public sealed class SupplierDirectoryService(
             SupplierType = string.IsNullOrWhiteSpace(req.SupplierType) ? null : req.SupplierType.Trim(),
             Scope = string.IsNullOrWhiteSpace(req.Scope) ? null : req.Scope.Trim(),
             Website = string.IsNullOrWhiteSpace(req.Website) ? null : req.Website.Trim(),
+            Classification = NormalizeClassification(req.Classification),
+            HeadquartersAddress = TrimOrNull(req.HeadquartersAddress),
+            FactoryAddress = TrimOrNull(req.FactoryAddress),
+            AttachmentNote = TrimOrNull(req.AttachmentNote),
             ContactPhone = phone,
             MaxDebtDays = req.MaxDebtDays,
             CreditLimit = NormalizeCreditLimit(req.CreditLimit),
@@ -523,6 +535,10 @@ public sealed class SupplierDirectoryService(
         s.SupplierType = string.IsNullOrWhiteSpace(req.SupplierType) ? null : req.SupplierType.Trim();
         s.Scope = string.IsNullOrWhiteSpace(req.Scope) ? null : req.Scope.Trim();
         s.Website = string.IsNullOrWhiteSpace(req.Website) ? null : req.Website.Trim();
+        s.Classification = NormalizeClassification(req.Classification);
+        s.HeadquartersAddress = TrimOrNull(req.HeadquartersAddress);
+        s.FactoryAddress = TrimOrNull(req.FactoryAddress);
+        s.AttachmentNote = TrimOrNull(req.AttachmentNote);
         s.ContactPhone = phone;
         s.MaxDebtDays = req.MaxDebtDays;
         s.CreditLimit = NormalizeCreditLimit(req.CreditLimit);
@@ -658,21 +674,14 @@ public sealed class SupplierDirectoryService(
         if (supplier is null)
             return new SupplierServiceOutcome<IReadOnlyList<SupplierAttachmentDto>>(null, SupplierServiceErrorKind.NotFound, $"Không tìm thấy nhà cung cấp #{id}.");
 
-        var list = await db.SupplierAttachments.AsNoTracking()
+        var entities = await db.SupplierAttachments.AsNoTracking()
             .Where(a => a.SupplierId == id)
             .OrderByDescending(a => a.UploadedAt)
-            .Select(a => new SupplierAttachmentDto(
-                a.Id,
-                a.SupplierId,
-                a.DocType,
-                SupplierAttachmentDocTypes.ToClientLabel(a.DocType),
-                a.FileName,
-                a.FileSizeBytes,
-                a.ContentType,
-                a.UploadedAt,
-                a.UploadedByName,
-                $"/api/warehouse/suppliers/{id}/attachments/{a.Id}/download"))
             .ToListAsync(ct);
+
+        var list = entities
+            .Select(a => ToAttachmentDto(a, id))
+            .ToList();
 
         return new SupplierServiceOutcome<IReadOnlyList<SupplierAttachmentDto>>(list);
     }
@@ -729,19 +738,71 @@ public sealed class SupplierDirectoryService(
         supplier.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
 
-        var dto = new SupplierAttachmentDto(
-            attachment.Id,
-            attachment.SupplierId,
-            attachment.DocType,
-            SupplierAttachmentDocTypes.ToClientLabel(attachment.DocType),
-            attachment.FileName,
-            attachment.FileSizeBytes,
-            attachment.ContentType,
-            attachment.UploadedAt,
-            attachment.UploadedByName,
-            $"/api/warehouse/suppliers/{id}/attachments/{attachment.Id}/download");
+        return new SupplierServiceOutcome<SupplierAttachmentDto>(ToAttachmentDto(attachment, id));
+    }
 
-        return new SupplierServiceOutcome<SupplierAttachmentDto>(dto);
+    public async Task<SupplierServiceOutcome<SupplierAttachmentDto>> AddAttachmentLinkAsync(
+        int id,
+        AddSupplierAttachmentLinkRequest req,
+        CancellationToken ct = default)
+    {
+        var rawUrl = req?.Url?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(rawUrl))
+            return new SupplierServiceOutcome<SupplierAttachmentDto>(
+                null, SupplierServiceErrorKind.BadRequest, "Đường dẫn liên kết không được để trống.");
+
+        if (rawUrl.Length > 500)
+            return new SupplierServiceOutcome<SupplierAttachmentDto>(
+                null, SupplierServiceErrorKind.BadRequest, "Đường dẫn liên kết tối đa 500 ký tự.");
+
+        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return new SupplierServiceOutcome<SupplierAttachmentDto>(
+                null, SupplierServiceErrorKind.BadRequest, "Đường dẫn liên kết không hợp lệ. Chỉ chấp nhận http:// hoặc https://.");
+        }
+
+        var supplier = await db.Suppliers.FirstOrDefaultAsync(s => s.Id == id, ct);
+        if (supplier is null)
+            return new SupplierServiceOutcome<SupplierAttachmentDto>(
+                null, SupplierServiceErrorKind.NotFound, $"Không tìm thấy nhà cung cấp #{id}.");
+
+        var rawDocType = (req?.DocType ?? string.Empty).Trim();
+        var normalizedDocType = SupplierAttachmentDocTypes.Allowed.Contains(rawDocType)
+            ? rawDocType.ToLowerInvariant()
+            : SupplierAttachmentDocTypes.Other;
+
+        var trimmedTitle = req?.Title?.Trim();
+        string fileName;
+        if (!string.IsNullOrWhiteSpace(trimmedTitle))
+        {
+            fileName = trimmedTitle.Length > 255 ? trimmedTitle[..255] : trimmedTitle;
+        }
+        else
+        {
+            var fallback = uri.Host + (uri.AbsolutePath != "/" ? uri.AbsolutePath : string.Empty);
+            fileName = fallback.Length > 255 ? fallback[..255] : fallback;
+        }
+
+        var attachment = new SupplierAttachment
+        {
+            Id = Guid.NewGuid(),
+            SupplierId = id,
+            DocType = normalizedDocType,
+            FileName = fileName,
+            StorageKey = uri.AbsoluteUri,
+            FileSizeBytes = 0,
+            ContentType = "text/uri-list",
+            UploadedAt = DateTime.UtcNow,
+            UploadedByName = currentUser.IsAuthenticated ? currentUser.Name : null,
+        };
+
+        db.SupplierAttachments.Add(attachment);
+        supplier.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        return new SupplierServiceOutcome<SupplierAttachmentDto>(ToAttachmentDto(attachment, id));
     }
 
     public async Task<SupplierServiceOutcome<SupplierAttachmentDownload>> DownloadAttachmentAsync(
@@ -754,6 +815,12 @@ public sealed class SupplierDirectoryService(
         if (att is null)
             return new SupplierServiceOutcome<SupplierAttachmentDownload>(null, SupplierServiceErrorKind.NotFound, "Không tìm thấy hồ sơ đính kèm.");
 
+        if (IsExternalLink(att.ContentType, att.StorageKey))
+            return new SupplierServiceOutcome<SupplierAttachmentDownload>(
+                null,
+                SupplierServiceErrorKind.BadRequest,
+                "Hồ sơ này là liên kết ngoài, vui lòng mở trực tiếp đường dẫn.");
+
         if (fileStorage is null)
             return new SupplierServiceOutcome<SupplierAttachmentDownload>(null, SupplierServiceErrorKind.StorageUnavailable, "Dịch vụ lưu trữ tệp chưa được cấu hình.");
 
@@ -764,6 +831,27 @@ public sealed class SupplierDirectoryService(
         return new SupplierServiceOutcome<SupplierAttachmentDownload>(
             new SupplierAttachmentDownload(stored.Stream, stored.ResolveContentType(att.FileName), att.FileName));
     }
+
+    internal static bool IsExternalLink(string? contentType, string? storageKey) =>
+        string.Equals(contentType, "text/uri-list", StringComparison.OrdinalIgnoreCase)
+        || (!string.IsNullOrWhiteSpace(storageKey)
+            && (storageKey.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || storageKey.StartsWith("https://", StringComparison.OrdinalIgnoreCase)));
+
+    private static SupplierAttachmentDto ToAttachmentDto(SupplierAttachment a, int supplierId) =>
+        new(
+            a.Id,
+            a.SupplierId,
+            a.DocType,
+            SupplierAttachmentDocTypes.ToClientLabel(a.DocType),
+            a.FileName,
+            a.FileSizeBytes,
+            a.ContentType,
+            a.UploadedAt,
+            a.UploadedByName,
+            IsExternalLink(a.ContentType, a.StorageKey)
+                ? a.StorageKey
+                : $"/api/warehouse/suppliers/{supplierId}/attachments/{a.Id}/download");
 
     public async Task<SupplierServiceOutcome<bool>> DeleteAttachmentAsync(
         int id,
@@ -837,6 +925,21 @@ public sealed class SupplierDirectoryService(
         if ((req.Website?.Trim().Length ?? 0) > 255)
             errors["website"] = ["Website tối đa 255 ký tự."];
 
+        var rawClassification = req.Classification?.Trim() ?? string.Empty;
+        if (rawClassification.Length > 50)
+            errors["classification"] = ["Phân loại NCC tối đa 50 ký tự."];
+        else if (rawClassification.Length > 0 && NormalizeClassification(rawClassification) is null)
+            errors["classification"] = ["Phân loại NCC chỉ chấp nhận: NCC chính, NCC phụ, NCC dự phòng."];
+
+        if ((req.HeadquartersAddress?.Trim().Length ?? 0) > 500)
+            errors["headquartersAddress"] = ["Địa chỉ trụ sở tối đa 500 ký tự."];
+
+        if ((req.FactoryAddress?.Trim().Length ?? 0) > 500)
+            errors["factoryAddress"] = ["Địa chỉ nhà máy tối đa 500 ký tự."];
+
+        if ((req.AttachmentNote?.Trim().Length ?? 0) > 1000)
+            errors["attachmentNote"] = ["Ghi chú hồ sơ đính kèm tối đa 1000 ký tự."];
+
         try
         {
             phone = VietnamPhoneRules.NormalizeOptional(req.ContactPhone);
@@ -864,4 +967,24 @@ public sealed class SupplierDirectoryService(
 
     private static decimal? NormalizeCreditLimit(decimal? value) =>
         value is > 0 ? Math.Round(value.Value, 2) : null;
+
+    private static string? TrimOrNull(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    internal static string? NormalizeClassification(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var trimmed = value.Trim().TrimStart('-', '•', '*').Trim();
+        var lower = trimmed.ToLowerInvariant();
+        if (lower == "ncc chính" || lower == "ncc chinh" || lower == "chính" || lower == "chinh")
+            return "NCC chính";
+        if (lower == "ncc phụ" || lower == "ncc phu" || lower == "phụ" || lower == "phu")
+            return "NCC phụ";
+        if (lower == "ncc dự phòng" || lower == "ncc du phong" || lower == "dự phòng" || lower == "du phong")
+            return "NCC dự phòng";
+
+        return null;
+    }
 }

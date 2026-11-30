@@ -230,6 +230,10 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(s => s.SupplierType).HasMaxLength(50);
             e.Property(s => s.Scope).HasMaxLength(50);
             e.Property(s => s.Website).HasMaxLength(255);
+            e.Property(s => s.Classification).HasMaxLength(50);
+            e.Property(s => s.HeadquartersAddress).HasMaxLength(500);
+            e.Property(s => s.FactoryAddress).HasMaxLength(500);
+            e.Property(s => s.AttachmentNote).HasMaxLength(1000);
             e.Property(s => s.PaymentTerms).HasMaxLength(500);
             e.Property(s => s.CreditLimit).HasColumnType("numeric(18,2)");
             e.Property(s => s.Rating).HasMaxLength(10).HasDefaultValue("D");
