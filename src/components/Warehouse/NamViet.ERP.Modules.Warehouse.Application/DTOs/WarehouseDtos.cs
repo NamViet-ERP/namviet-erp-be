@@ -72,7 +72,8 @@ public record SupplierDto(
     string? Classification = null,
     string? HeadquartersAddress = null,
     string? FactoryAddress = null,
-    string? AttachmentNote = null);
+    string? AttachmentNote = null,
+    IReadOnlyList<SupplierPrimaryContactDto>? AdditionalContacts = null);
 
 public record SupplierLatestEvaluationDto(
     string Period,
@@ -80,6 +81,12 @@ public record SupplierLatestEvaluationDto(
     string Grade,
     string GradeLabel,
     DateOnly EvaluatedAt);
+
+public record UpsertSupplierAdditionalContactItem(
+    string? FullName,
+    string? Position,
+    string? Phone,
+    string? Email);
 
 public record UpsertSupplierRequest(
     string? SupplierCode, string SupplierName,
@@ -98,7 +105,8 @@ public record UpsertSupplierRequest(
     string? Classification = null,
     string? HeadquartersAddress = null,
     string? FactoryAddress = null,
-    string? AttachmentNote = null)
+    string? AttachmentNote = null,
+    IReadOnlyList<UpsertSupplierAdditionalContactItem>? AdditionalContacts = null)
 {
     public string? ResolvedContactName => !string.IsNullOrWhiteSpace(ContactName) ? ContactName.Trim() : (!string.IsNullOrWhiteSpace(PrimaryContactName) ? PrimaryContactName.Trim() : null);
     public string? ResolvedContactEmail => !string.IsNullOrWhiteSpace(ContactEmail) ? ContactEmail.Trim() : (!string.IsNullOrWhiteSpace(PrimaryContactEmail) ? PrimaryContactEmail.Trim() : null);

@@ -243,6 +243,21 @@ public sealed class SupplierDirectoryService(
                         pc.Role);
                 });
 
+        var additionalContactsMap = supplierContacts
+            .Where(c => c.Role == SupplierContactRoles.Secondary)
+            .GroupBy(c => c.SupplierId)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<SupplierPrimaryContactDto>)g
+                    .Select(c => new SupplierPrimaryContactDto(
+                        c.Id,
+                        c.FullName,
+                        c.Position,
+                        c.Phone,
+                        c.Email,
+                        c.Role))
+                    .ToList());
+
         var items = suppliers.Select(s => new SupplierDto(
             s.Id,
             s.SupplierCode,
@@ -270,7 +285,8 @@ public sealed class SupplierDirectoryService(
             s.Classification,
             s.HeadquartersAddress,
             s.FactoryAddress,
-            s.AttachmentNote)).ToList();
+            s.AttachmentNote,
+            additionalContactsMap.GetValueOrDefault(s.Id))).ToList();
 
         return PagedResult<SupplierDto>.Create(items, total, page, pageSize);
     }
@@ -372,6 +388,17 @@ public sealed class SupplierDirectoryService(
                 primaryContactEntity.Email,
                 primaryContactEntity.Role);
 
+        var additionalContacts = contacts
+            .Where(c => c.Role == SupplierContactRoles.Secondary)
+            .Select(c => new SupplierPrimaryContactDto(
+                c.Id,
+                c.FullName,
+                c.Position,
+                c.Phone,
+                c.Email,
+                c.Role))
+            .ToList();
+
         var attachmentEntities = await db.SupplierAttachments.AsNoTracking()
             .Where(a => a.SupplierId == id)
             .OrderByDescending(a => a.UploadedAt)
@@ -408,14 +435,15 @@ public sealed class SupplierDirectoryService(
             s.Classification,
             s.HeadquartersAddress,
             s.FactoryAddress,
-            s.AttachmentNote);
+            s.AttachmentNote,
+            additionalContacts);
     }
 
     public async Task<SupplierServiceOutcome<SupplierDto>> CreateAsync(
         UpsertSupplierRequest req,
         CancellationToken ct = default)
     {
-        if (!TryValidateUpsert(req, requireCode: false, out var phone, out var errors))
+        if (!TryValidateUpsert(req, requireCode: false, out var phone, out var additionalContacts, out var errors))
             return new SupplierServiceOutcome<SupplierDto>(null, SupplierServiceErrorKind.ValidationFields, FieldErrors: errors);
 
         var name = req.SupplierName.Trim();
@@ -480,8 +508,24 @@ public sealed class SupplierDirectoryService(
                 IsPrimary = true
             };
             db.SupplierContacts.Add(primaryContact);
-            await db.SaveChangesAsync(ct);
         }
+
+        foreach (var item in additionalContacts)
+        {
+            db.SupplierContacts.Add(new SupplierContact
+            {
+                SupplierId = s.Id,
+                FullName = ResolveSecondaryContactFullName(item.FullName, item.Position, item.Phone, s.SupplierName),
+                Position = item.Position,
+                Phone = item.Phone,
+                Email = item.Email,
+                Role = SupplierContactRoles.Secondary,
+                IsPrimary = false,
+            });
+        }
+
+        if (db.ChangeTracker.HasChanges())
+            await db.SaveChangesAsync(ct);
 
         var dto = await GetByIdAsync(s.Id, ct);
         return new SupplierServiceOutcome<SupplierDto>(dto);
@@ -492,7 +536,7 @@ public sealed class SupplierDirectoryService(
         UpsertSupplierRequest req,
         CancellationToken ct = default)
     {
-        if (!TryValidateUpsert(req, requireCode: false, out var phone, out var errors))
+        if (!TryValidateUpsert(req, requireCode: false, out var phone, out var additionalContacts, out var errors))
             return new SupplierServiceOutcome<bool>(false, SupplierServiceErrorKind.ValidationFields, FieldErrors: errors);
 
         var s = await db.Suppliers.FindAsync([id], ct);
@@ -578,6 +622,47 @@ public sealed class SupplierDirectoryService(
                 IsPrimary = true
             };
             db.SupplierContacts.Add(primaryContact);
+        }
+
+        if (req.AdditionalContacts is not null)
+        {
+            var existingSecondaries = await db.SupplierContacts
+                .Where(c => c.SupplierId == id && c.Role == SupplierContactRoles.Secondary)
+                .OrderBy(c => c.Id)
+                .ToListAsync(ct);
+
+            for (var i = 0; i < additionalContacts.Count; i++)
+            {
+                var item = additionalContacts[i];
+                var resolvedName = ResolveSecondaryContactFullName(item.FullName, item.Position, item.Phone, s.SupplierName);
+
+                if (i < existingSecondaries.Count)
+                {
+                    var existing = existingSecondaries[i];
+                    existing.FullName = resolvedName;
+                    existing.Position = item.Position;
+                    existing.Phone = item.Phone;
+                    existing.Email = item.Email;
+                    existing.IsPrimary = false;
+                    existing.UpdatedAt = DateTime.UtcNow;
+                }
+                else
+                {
+                    db.SupplierContacts.Add(new SupplierContact
+                    {
+                        SupplierId = s.Id,
+                        FullName = resolvedName,
+                        Position = item.Position,
+                        Phone = item.Phone,
+                        Email = item.Email,
+                        Role = SupplierContactRoles.Secondary,
+                        IsPrimary = false,
+                    });
+                }
+            }
+
+            for (var i = additionalContacts.Count; i < existingSecondaries.Count; i++)
+                existingSecondaries[i].DeletedAt = DateTime.UtcNow;
         }
 
         await db.SaveChangesAsync(ct);
@@ -876,10 +961,12 @@ public sealed class SupplierDirectoryService(
         UpsertSupplierRequest req,
         bool requireCode,
         out string? phone,
+        out List<UpsertSupplierAdditionalContactItem> normalizedAdditionalContacts,
         out Dictionary<string, string[]> errors)
     {
         errors = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         phone = null;
+        normalizedAdditionalContacts = [];
 
         var code = req.SupplierCode?.Trim() ?? string.Empty;
         if (requireCode)
@@ -949,8 +1036,57 @@ public sealed class SupplierDirectoryService(
             errors["contactPhone"] = [ex.Message];
         }
 
+        if (req.AdditionalContacts is { Count: > 0 })
+        {
+            var nonEmptyItems = req.AdditionalContacts
+                .Where(c => c is not null && (
+                    !string.IsNullOrWhiteSpace(c.FullName)
+                    || !string.IsNullOrWhiteSpace(c.Position)
+                    || !string.IsNullOrWhiteSpace(c.Phone)
+                    || !string.IsNullOrWhiteSpace(c.Email)))
+                .ToList();
+
+            if (nonEmptyItems.Count > 2)
+                errors["additionalContacts"] = ["Tối đa 3 số điện thoại / người liên hệ (1 chính + 2 phụ)."];
+
+            var seenPhones = new HashSet<string>(StringComparer.Ordinal);
+            if (!string.IsNullOrWhiteSpace(phone))
+                seenPhones.Add(phone);
+
+            for (var i = 0; i < nonEmptyItems.Count; i++)
+            {
+                var item = nonEmptyItems[i];
+                string? normalizedItemPhone = null;
+                try
+                {
+                    normalizedItemPhone = VietnamPhoneRules.NormalizeOptional(item.Phone);
+                }
+                catch (ArgumentException ex)
+                {
+                    errors[$"additionalContacts[{i}].phone"] = [ex.Message];
+                }
+
+                if (!string.IsNullOrWhiteSpace(normalizedItemPhone) && !seenPhones.Add(normalizedItemPhone))
+                    errors[$"additionalContacts[{i}].phone"] = [$"Số điện thoại '{normalizedItemPhone}' bị trùng lặp giữa các người liên hệ."];
+
+                normalizedAdditionalContacts.Add(new UpsertSupplierAdditionalContactItem(
+                    TrimOrNull(item.FullName),
+                    TrimOrNull(item.Position),
+                    normalizedItemPhone,
+                    TrimOrNull(item.Email)));
+            }
+        }
+
         return errors.Count == 0;
     }
+
+    private static string ResolveSecondaryContactFullName(
+        string? fullName, string? position, string? phone, string supplierName) =>
+        !string.IsNullOrWhiteSpace(fullName)
+            ? fullName
+            : (!string.IsNullOrWhiteSpace(position)
+                ? position
+                : (!string.IsNullOrWhiteSpace(phone) ? $"Liên hệ {phone}" : supplierName));
 
     private async Task<bool> SupplierNameTakenAsync(
         string name, int? exceptId, string? currentName, CancellationToken ct)

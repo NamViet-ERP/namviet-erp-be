@@ -157,6 +157,7 @@ builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Hr.IRecruitmentA
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IWmsNotificationService, NamViet.ERP.Api.Application.Services.Wms.WmsNotificationService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IWmsLowStockAlertService, NamViet.ERP.Api.Application.Services.Wms.WmsLowStockAlertService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IProjectBudgetService, NamViet.ERP.Api.Application.Services.Wms.ProjectBudgetService>();
+builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IProjectImportExcelService, NamViet.ERP.Api.Application.Services.Wms.ProjectImportExcelService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.ProjectWarehouseAccessService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IStocktakeFreezeGuard, NamViet.ERP.Api.Application.Services.Wms.StocktakeFreezeGuard>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IImportApplicationService, NamViet.ERP.Api.Application.Services.Wms.ImportApplicationService>();

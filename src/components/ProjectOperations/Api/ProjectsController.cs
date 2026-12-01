@@ -2,6 +2,7 @@ using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Application.Services.Wms;
@@ -151,6 +152,46 @@ public class ProjectsController(
         var items = await MapProjectsWithStockAsync(pageProjects, ct);
 
         return Ok(PagedResult<ProjectDto>.Create(items, total, page, pageSize));
+    }
+
+    [HttpGet("template-excel")]
+    [RequirePermission("wms.projects.view:all")]
+    public IActionResult DownloadExcelTemplate(
+        [FromServices] IProjectImportExcelService importService) =>
+        File(
+            importService.BuildExcelTemplate(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Mau_Nhap_DuAn.xlsx");
+
+    [HttpPost("preview-excel")]
+    [RequirePermission("wms.projects.create")]
+    public async Task<ActionResult<ProjectImportPreviewResponseDto>> PreviewExcel(
+        [FromServices] IProjectImportExcelService importService,
+        IFormFile file,
+        [FromQuery] string? sheetName = null,
+        CancellationToken ct = default)
+    {
+        if (file == null || file.Length == 0)
+            return BadRequest("Vui lòng chọn file Excel danh sách dự án.");
+
+        await using var stream = file.OpenReadStream();
+        return Ok(await importService.PreviewExcelAsync(stream, sheetName, ct));
+    }
+
+    [HttpPost("import-excel")]
+    [RequirePermission("wms.projects.create")]
+    public async Task<ActionResult<ProjectImportResultDto>> ImportExcel(
+        [FromServices] IProjectImportExcelService importService,
+        IFormFile file,
+        [FromQuery] string? sheetName = null,
+        [FromQuery] bool overwriteExisting = false,
+        CancellationToken ct = default)
+    {
+        if (file == null || file.Length == 0)
+            return BadRequest("Vui lòng chọn file Excel danh sách dự án.");
+
+        await using var stream = file.OpenReadStream();
+        return Ok(await importService.ImportExcelAsync(stream, sheetName, overwriteExisting, ct));
     }
 
     /// <summary>Danh sách nhân sự công ty gợi ý cho PIC / Quản lý và Thành viên SC của dự án (loại trừ tài khoản hệ thống/vai trò).</summary>

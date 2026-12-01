@@ -290,6 +290,118 @@ public class SupplierAttachmentsAndContactsTests : IDisposable
         Assert.IsType<BadRequestObjectResult>(uploadResult.Result);
     }
 
+    [Fact]
+    public async Task CreateAndUpdateSupplier_WithThreeContacts_SyncsPrimaryAndSecondaryContacts()
+    {
+        var createReq = new UpsertSupplierRequest(
+            SupplierCode: null,
+            SupplierName: "Công ty TNHH Thiết Bị Cơ Điện Minh Long",
+            ContactPhone: "+84912345678",
+            ContactName: "Nguyễn Văn Hùng",
+            ContactPosition: "Sale",
+            ContactEmail: "hung.nv@minhlong.vn",
+            AdditionalContacts:
+            [
+                new UpsertSupplierAdditionalContactItem("Trần Quốc Bảo", "Giám đốc", "0988111222", "bao.tq@minhlong.vn"),
+                new UpsertSupplierAdditionalContactItem(null, "Kỹ thuật", "0909333444", "kythuat@minhlong.vn"),
+            ]);
+
+        var createResult = await _controller.Create(createReq, CancellationToken.None);
+        var created = Assert.IsType<SupplierDto>(Assert.IsType<OkObjectResult>(createResult.Result).Value);
+
+        Assert.Equal("0912345678", created.ContactPhone);
+        Assert.Equal(3, created.ContactCount);
+        Assert.NotNull(created.PrimaryContact);
+        Assert.Equal("Sale", created.PrimaryContact.Position);
+        Assert.NotNull(created.AdditionalContacts);
+        Assert.Equal(2, created.AdditionalContacts.Count);
+        Assert.Equal("Trần Quốc Bảo", created.AdditionalContacts[0].FullName);
+        Assert.Equal("Giám đốc", created.AdditionalContacts[0].Position);
+        Assert.Equal("0988111222", created.AdditionalContacts[0].Phone);
+        Assert.Equal("Kỹ thuật", created.AdditionalContacts[1].FullName);
+        Assert.Equal("Kỹ thuật", created.AdditionalContacts[1].Position);
+        Assert.Equal("0909333444", created.AdditionalContacts[1].Phone);
+
+        var dbContacts = await _db.SupplierContacts
+            .Where(c => c.SupplierId == created.Id)
+            .OrderBy(c => c.Id)
+            .ToListAsync();
+        Assert.Equal(3, dbContacts.Count);
+        Assert.Single(dbContacts, c => c.Role == SupplierContactRoles.Primary && c.IsPrimary);
+        Assert.Equal(2, dbContacts.Count(c => c.Role == SupplierContactRoles.Secondary && !c.IsPrimary));
+
+        // Update with 1 secondary contact (without name, falls back to "Liên hệ {phone}")
+        var updateReq = new UpsertSupplierRequest(
+            SupplierCode: created.SupplierCode,
+            SupplierName: created.SupplierName,
+            ContactPhone: "0912345678",
+            ContactName: "Nguyễn Văn Hùng",
+            ContactPosition: "Sale",
+            AdditionalContacts:
+            [
+                new UpsertSupplierAdditionalContactItem(null, null, "0977555666", null),
+            ]);
+
+        var updateResult = await _controller.Update(created.Id, updateReq, CancellationToken.None);
+        Assert.IsType<NoContentResult>(updateResult);
+
+        var fetched = Assert.IsType<SupplierDto>(
+            Assert.IsType<OkObjectResult>((await _controller.GetById(created.Id, CancellationToken.None)).Result).Value);
+
+        Assert.Equal(2, fetched.ContactCount);
+        Assert.NotNull(fetched.AdditionalContacts);
+        var onlyAdditional = Assert.Single(fetched.AdditionalContacts);
+        Assert.Equal("Liên hệ 0977555666", onlyAdditional.FullName);
+        Assert.Equal("0977555666", onlyAdditional.Phone);
+    }
+
+    [Fact]
+    public async Task CreateSupplier_WithDuplicatePhoneAcrossContacts_ReturnsValidationError()
+    {
+        var req = new UpsertSupplierRequest(
+            SupplierCode: null,
+            SupplierName: "Công ty TNHH Vật Tư Đông Á",
+            ContactPhone: "0912345678",
+            ContactName: "Lê Minh",
+            ContactPosition: "Sale",
+            AdditionalContacts:
+            [
+                new UpsertSupplierAdditionalContactItem("Phạm Tuấn", "Giám đốc", "+84912345678", null),
+            ]);
+
+        var service = new SupplierDirectoryService(_db, _currentUser, _fileStorage);
+        var outcome = await service.CreateAsync(req, CancellationToken.None);
+
+        Assert.Equal(SupplierServiceErrorKind.ValidationFields, outcome.ErrorKind);
+        Assert.NotNull(outcome.FieldErrors);
+        Assert.True(outcome.FieldErrors.ContainsKey("additionalContacts[0].phone"));
+    }
+
+    [Fact]
+    public async Task CreateSupplier_WithMoreThanThreeContacts_ReturnsValidationError()
+    {
+        var req = new UpsertSupplierRequest(
+            SupplierCode: null,
+            SupplierName: "Công ty Cổ phần Thép Việt Nhật",
+            ContactPhone: "0912345678",
+            ContactName: "Nguyễn A",
+            ContactPosition: "Sale",
+            AdditionalContacts:
+            [
+                new UpsertSupplierAdditionalContactItem("Trần B", "Giám đốc", "0988111222", null),
+                new UpsertSupplierAdditionalContactItem("Lê C", "Kỹ thuật", "0909333444", null),
+                new UpsertSupplierAdditionalContactItem("Phạm D", "Kế toán", "0977555666", null),
+            ]);
+
+        var service = new SupplierDirectoryService(_db, _currentUser, _fileStorage);
+        var outcome = await service.CreateAsync(req, CancellationToken.None);
+
+        Assert.Equal(SupplierServiceErrorKind.ValidationFields, outcome.ErrorKind);
+        Assert.NotNull(outcome.FieldErrors);
+        Assert.True(outcome.FieldErrors.TryGetValue("additionalContacts", out var msgs));
+        Assert.Contains("Tối đa 3 số điện thoại / người liên hệ (1 chính + 2 phụ).", msgs);
+    }
+
     private class FakeFileStorage : IFileStorage
     {
         private readonly Dictionary<string, byte[]> _files = new();
