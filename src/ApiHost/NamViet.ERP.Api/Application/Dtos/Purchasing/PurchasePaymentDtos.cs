@@ -14,7 +14,10 @@ public record PurchasePaymentDto(
     DateTime CreatedAt,
     string? CreatedByName,
     DateTime? PaidAt,
-    string? PaidByName);
+    string? PaidByName,
+    decimal PreVatAmount = 0m,
+    decimal? VatPercent = null,
+    decimal VatAmount = 0m);
 
 public record PurchasePaymentPagedResponse(
     IReadOnlyList<PurchasePaymentDto> Items,
@@ -28,4 +31,6 @@ public record CreatePurchasePaymentRequest(
     string? InvoiceNo,
     decimal? Amount,
     DateOnly DueDate,
-    string? Note);
+    string? Note,
+    decimal? VatPercent = null,
+    decimal? VatAmount = null);

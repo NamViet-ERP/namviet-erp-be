@@ -2445,6 +2445,9 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<decimal>("PreVatAmount")
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<int>("StageNumber")
                         .HasColumnType("integer");
 
@@ -2462,6 +2465,12 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("VatAmount")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal?>("VatPercent")
+                        .HasColumnType("numeric(5,2)");
 
                     b.HasKey("Code");
 

@@ -656,16 +656,7 @@ public class MaterialsController(
         return await DeleteInternal(code, ct);
     }
 
-    private bool CheckIsAdmin()
-    {
-        return (currentUser != null && (currentUser.IsInRole("Admin")
-                || currentUser.IsInRole(RolePermissionTemplates.AdminRole)
-                || currentUser.Roles.Any(r => r.Equals("admin", StringComparison.OrdinalIgnoreCase))
-                || currentUser.Roles.Any(r => r.Equals("administrator", StringComparison.OrdinalIgnoreCase))))
-            || (User != null && (User.IsInRole("Admin")
-                || User.IsInRole(RolePermissionTemplates.AdminRole)
-                || User.FindAll(ClaimTypes.Role).Any(c => c.Value.Equals("admin", StringComparison.OrdinalIgnoreCase) || c.Value.Equals("administrator", StringComparison.OrdinalIgnoreCase))));
-    }
+    private bool CheckIsAdmin() => AdminRoleCheck.IsAdmin(currentUser, User);
 
     private async Task<IActionResult> DeleteInternal(string? code, CancellationToken ct)
     {

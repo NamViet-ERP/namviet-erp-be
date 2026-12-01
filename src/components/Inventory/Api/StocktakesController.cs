@@ -5,6 +5,7 @@ using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
@@ -303,6 +304,58 @@ public class StocktakesController(
             return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         return await WmsVoucherControllerResponses.ExecuteAsync(() => stocktakes.ApproveAsync(id, ct), ct);
+    }
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("wms.stocktakes.create")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+
+        var all = await db.Stocktakes
+            .IgnoreQueryFilters()
+            .Where(s => s.DeletedAt == null)
+            .ToListAsync(ct);
+
+        if (all.Count == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Danh sách phiếu kiểm kê hiện tại đang trống."));
+
+        var deletable = new List<Stocktake>();
+        var skippedCount = 0;
+
+        foreach (var s in all)
+        {
+            var isProtected = string.Equals(s.Status, "completed", StringComparison.OrdinalIgnoreCase)
+                              || string.Equals(s.Status, "approved", StringComparison.OrdinalIgnoreCase);
+            if (isProtected)
+                skippedCount++;
+            else
+                deletable.Add(s);
+        }
+
+        if (deletable.Count > 0)
+        {
+            var ids = deletable.Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var items = await db.StocktakeItems
+                .Where(i => ids.Contains(i.StocktakeId))
+                .ToListAsync(ct);
+            if (items.Count > 0)
+                db.StocktakeItems.RemoveRange(items);
+
+            db.Stocktakes.RemoveRange(deletable);
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (tx is not null)
+            await tx.CommitAsync(ct);
+
+        var hardDeleted = deletable.Count;
+        var total = hardDeleted + skippedCount;
+        return Ok(new AdminClearResultDto(total, hardDeleted, skippedCount,
+            $"Đã xóa {hardDeleted} phiếu kiểm kê chưa hoàn thành (giữ lại {skippedCount} phiếu đã duyệt/hoàn thành)."));
     }
 
     [HttpDelete("{id}")]

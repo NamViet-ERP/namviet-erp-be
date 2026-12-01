@@ -7,8 +7,12 @@ using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Api.Services.Storage;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
+using NamViet.ERP.Modules.Warehouse.Domain.Enums;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Authorization;
 using NamViet.ERP.SharedKernel.Common;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
@@ -21,7 +25,9 @@ public class ImportsController(
     IWmsVoucherExcelExportService voucherExport,
     IValidator<CreateImportDto> createValidator,
     IFileStorage fileStorage,
-    ProjectWarehouseAccessService projectAccess) : ControllerBase
+    ProjectWarehouseAccessService projectAccess,
+    WarehouseDbContext? db = null,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
     [RequirePermission("wms.imports.view:all")]
@@ -347,6 +353,17 @@ public class ImportsController(
                 return submitted is null ? null : MaskImportPrices(submitted);
             },
             ct);
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("wms.imports.update")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        ArgumentNullException.ThrowIfNull(db);
+        return await WmsVoucherControllerResponses.ClearTransactionsByTypeAsync(
+            db, TransactionType.Import, "phiếu nhập kho", ct);
+    }
 
     [HttpDelete("{id}")]
     [RequirePermission("wms.imports.create")]

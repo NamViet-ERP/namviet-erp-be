@@ -12,6 +12,9 @@ public class PurchasePayment : BaseEntity
     public int? SupplierId { get; set; }
     public string? SupplierNameSnapshot { get; set; }
     public string? InvoiceNo { get; set; }
+    public decimal PreVatAmount { get; set; }
+    public decimal? VatPercent { get; set; }
+    public decimal VatAmount { get; set; }
     public decimal Amount { get; set; }
     public DateOnly DueDate { get; set; }
     public string Status { get; set; } = PurchasePaymentStatuses.Draft;

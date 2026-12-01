@@ -21,6 +21,7 @@ using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Hr.Domain.Entities;
 using System.Text.Json;
 using NamViet.ERP.SharedKernel.Authorization;
+using NamViet.ERP.SharedKernel.Interfaces;
 using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Api.Controllers;
@@ -33,7 +34,8 @@ public class ProjectsController(
     IInventoryDomainService inventory,
     IProjectBudgetService projectBudget,
     IValidator<CreateProjectRequest> createValidator,
-    IValidator<UpdateProjectRequest> updateValidator) : ControllerBase
+    IValidator<UpdateProjectRequest> updateValidator,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     private static IReadOnlyList<ProjectWarehouseKeeperDto> NormalizeKeepers(
         IReadOnlyList<ProjectWarehouseKeeperDto>? keepers) =>
@@ -541,6 +543,42 @@ public class ProjectsController(
 
         var p = await db.Projects.FirstOrDefaultAsync(x => x.ProjectCode == code, ct);
         if (p is null) return NotFound();
+
+        var newCode = string.IsNullOrWhiteSpace(request.NewProjectCode)
+            ? code
+            : request.NewProjectCode.Trim();
+
+        if (!string.Equals(newCode, code, StringComparison.Ordinal))
+        {
+            if (newCode.Length > 50)
+                return BadRequest("Mã dự án tối đa 50 ký tự.");
+
+            var normalizedNew = newCode.ToLowerInvariant();
+            var projectExists = await db.Projects.IgnoreQueryFilters()
+                .AnyAsync(x => x.ProjectCode == newCode || x.ProjectCode.ToLower() == normalizedNew, ct);
+            var warehouseExists = await db.WmsWarehouses.IgnoreQueryFilters()
+                .AnyAsync(w => w.Id == newCode || w.Code == newCode || w.Id.ToLower() == normalizedNew || w.Code.ToLower() == normalizedNew, ct);
+            if (projectExists || warehouseExists)
+                return Conflict($"Mã dự án '{newCode}' đã tồn tại trong hệ thống.");
+
+            var isInUse =
+                await db.WarehouseTransactions.AnyAsync(t => t.ProjectCode == code, ct) ||
+                await db.PurchasePlans.AnyAsync(x => x.ProjectCode == code, ct) ||
+                await db.PurchaseOrders.AnyAsync(x => x.ProjectCode == code, ct) ||
+                await db.PurchaseEstimates.AnyAsync(x => x.ProjectCode == code, ct) ||
+                await db.Stocktakes.AnyAsync(x => x.WarehouseId == code, ct) ||
+                await db.ProjectInventories.AnyAsync(pi =>
+                    pi.ProjectCode == code &&
+                    (pi.ActualImportQty != 0 || pi.ActualExportQty != 0 ||
+                     pi.PlannedImportQty != 0 || pi.PlannedExportQty != 0 || pi.ReservedQty != 0), ct);
+
+            if (isInUse)
+                return Conflict("Không thể đổi mã dự án đã phát sinh giao dịch.");
+
+            await RenameProjectAsync(p, newCode, request, ct);
+            return NoContent();
+        }
+
         p.ProjectName = request.ProjectName;
         p.PmId = request.PmId;
         p.PmName = request.PmName;
@@ -570,6 +608,111 @@ public class ProjectsController(
 
         await db.SaveChangesAsync(ct);
         return NoContent();
+    }
+
+    private async Task RenameProjectAsync(
+        Project existing, string newCode, UpdateProjectRequest request, CancellationToken ct)
+    {
+        var oldCode = existing.ProjectCode;
+        var now = DateTime.UtcNow;
+        var startDate = request.StartDate ?? existing.StartDate;
+        var clientName = NormalizeOptional(request.ClientName);
+        var scMembers = NormalizeOptional(request.ScMembers);
+        var stage = request.Stage != null ? NormalizeOptional(request.Stage) : existing.Stage;
+
+        if (db.Database.IsRelational())
+        {
+            db.Entry(existing).State = EntityState.Detached;
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+            await db.ProjectWarehouseKeepers
+                .Where(k => k.ProjectCode == oldCode)
+                .ExecuteDeleteAsync(ct);
+
+            await db.ProjectInventories
+                .Where(pi => pi.ProjectCode == oldCode)
+                .ExecuteDeleteAsync(ct);
+
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE warehouse.projects
+                SET "ProjectCode" = {newCode},
+                    "ProjectName" = {request.ProjectName},
+                    "PmId" = {request.PmId},
+                    "PmName" = {request.PmName},
+                    "StartDate" = {startDate},
+                    "EndDate" = {request.EndDate},
+                    "MaterialBudget" = {request.MaterialBudget},
+                    "Status" = {request.Status.ToString()},
+                    "ClientName" = {clientName},
+                    "ScMembers" = {scMembers},
+                    "Stage" = {stage},
+                    "UpdatedAt" = {now}
+                WHERE "ProjectCode" = {oldCode} AND "DeletedAt" IS NULL
+                """, ct);
+
+            await ReplaceKeepersAsync(newCode, request.WarehouseKeepers, ct);
+
+            var warehouseAffected = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE warehouse.warehouses
+                SET "Id" = {newCode},
+                    "Code" = {newCode},
+                    "Name" = {request.ProjectName},
+                    "UpdatedAt" = {now}
+                WHERE "Id" = {oldCode} AND "DeletedAt" IS NULL
+                """, ct);
+
+            await db.SaveChangesAsync(ct);
+            if (warehouseAffected == 0)
+                await EnsureProjectWarehouseAsync(newCode, request.ProjectName, ct);
+
+            await tx.CommitAsync(ct);
+            return;
+        }
+
+        // InMemory path for unit tests
+        var projectType = existing.ProjectType;
+        var createdAt = existing.CreatedAt;
+        var clientProjectId = existing.ClientProjectId;
+
+        var oldKeepers = await db.ProjectWarehouseKeepers
+            .Where(k => k.ProjectCode == oldCode)
+            .ToListAsync(ct);
+        db.ProjectWarehouseKeepers.RemoveRange(oldKeepers);
+
+        var oldZeroInv = await db.ProjectInventories
+            .Where(pi => pi.ProjectCode == oldCode)
+            .ToListAsync(ct);
+        db.ProjectInventories.RemoveRange(oldZeroInv);
+
+        var oldWarehouse = await db.WmsWarehouses.FirstOrDefaultAsync(w => w.Id == oldCode, ct);
+        if (oldWarehouse is not null)
+            db.WmsWarehouses.Remove(oldWarehouse);
+
+        db.Projects.Remove(existing);
+        await db.SaveChangesAsync(ct);
+
+        db.Projects.Add(new Project
+        {
+            ProjectCode = newCode,
+            ProjectName = request.ProjectName,
+            ProjectType = projectType,
+            PmId = request.PmId,
+            PmName = request.PmName,
+            StartDate = startDate,
+            EndDate = request.EndDate,
+            MaterialBudget = request.MaterialBudget,
+            Status = request.Status,
+            ClientProjectId = clientProjectId,
+            ClientName = clientName,
+            ScMembers = scMembers,
+            Stage = stage,
+            CreatedAt = createdAt,
+            UpdatedAt = now,
+        });
+
+        await ReplaceKeepersAsync(newCode, request.WarehouseKeepers, ct);
+        await EnsureProjectWarehouseAsync(newCode, request.ProjectName, ct);
+        await db.SaveChangesAsync(ct);
     }
 
     [HttpPatch("{code}/warehouse-config")]
@@ -649,6 +792,167 @@ public class ProjectsController(
         project.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return Ok(new { success = true, stage = project.Stage });
+    }
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("wms.projects.delete")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+
+        var projects = await db.Projects
+            .IgnoreQueryFilters()
+            .Where(p => p.DeletedAt == null
+                        && p.ProjectCode != "KhoTong"
+                        && p.ProjectType != ProjectType.GeneralWarehouse)
+            .ToListAsync(ct);
+
+        if (projects.Count == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Danh sách dự án hiện tại đang trống."));
+
+        var warehouses = await db.WmsWarehouses
+            .IgnoreQueryFilters()
+            .Where(w => w.Id != "KhoTong" && w.Code != "KhoTong")
+            .ToListAsync(ct);
+
+        var usedCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var txRows = await db.WarehouseTransactions
+            .IgnoreQueryFilters()
+            .Select(t => new { t.ProjectCode, t.BeneficiaryProjectCode, t.WarehouseId, t.FromWarehouseId, t.ToWarehouseId })
+            .ToListAsync(ct);
+        foreach (var t in txRows)
+        {
+            if (!string.IsNullOrWhiteSpace(t.ProjectCode)) usedCodes.Add(t.ProjectCode);
+            if (!string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode)) usedCodes.Add(t.BeneficiaryProjectCode);
+            if (!string.IsNullOrWhiteSpace(t.WarehouseId)) usedCodes.Add(t.WarehouseId);
+            if (!string.IsNullOrWhiteSpace(t.FromWarehouseId)) usedCodes.Add(t.FromWarehouseId);
+            if (!string.IsNullOrWhiteSpace(t.ToWarehouseId)) usedCodes.Add(t.ToWarehouseId);
+        }
+
+        usedCodes.UnionWith(await db.PurchasePlans.IgnoreQueryFilters().Where(x => x.ProjectCode != null).Select(x => x.ProjectCode!).Distinct().ToListAsync(ct));
+        usedCodes.UnionWith(await db.PurchaseOrders.IgnoreQueryFilters().Where(x => x.ProjectCode != null).Select(x => x.ProjectCode!).Distinct().ToListAsync(ct));
+        usedCodes.UnionWith(await db.PurchaseEstimates.IgnoreQueryFilters().Where(x => x.ProjectCode != null).Select(x => x.ProjectCode!).Distinct().ToListAsync(ct));
+        usedCodes.UnionWith(await db.PurchaseContracts.IgnoreQueryFilters().Where(x => x.ProjectCode != null).Select(x => x.ProjectCode!).Distinct().ToListAsync(ct));
+        usedCodes.UnionWith(await db.PurchaseDefects.IgnoreQueryFilters().Where(x => x.ProjectCode != null).Select(x => x.ProjectCode!).Distinct().ToListAsync(ct));
+
+        var loanRows = await db.ProjectMaterialLoans
+            .IgnoreQueryFilters()
+            .Select(l => new { l.BorrowingProjectCode, l.LendingProjectCode })
+            .ToListAsync(ct);
+        foreach (var l in loanRows)
+        {
+            if (!string.IsNullOrWhiteSpace(l.BorrowingProjectCode)) usedCodes.Add(l.BorrowingProjectCode);
+            if (!string.IsNullOrWhiteSpace(l.LendingProjectCode)) usedCodes.Add(l.LendingProjectCode);
+        }
+
+        usedCodes.UnionWith(await db.Stocktakes.IgnoreQueryFilters().Where(s => s.WarehouseId != null).Select(s => s.WarehouseId).Distinct().ToListAsync(ct));
+        usedCodes.UnionWith(await db.ProjectInventories
+            .Where(pi => (pi.ActualImportQty - pi.ActualExportQty) != 0
+                         || pi.ActualImportQty != 0
+                         || pi.ActualExportQty != 0
+                         || pi.PlannedImportQty != 0
+                         || pi.PlannedExportQty != 0
+                         || pi.ReservedQty != 0)
+            .Select(pi => pi.ProjectCode)
+            .Distinct()
+            .ToListAsync(ct));
+        usedCodes.UnionWith(await db.WarehouseInventories
+            .Where(wi => wi.Qty != 0)
+            .Select(wi => wi.WarehouseId)
+            .Distinct()
+            .ToListAsync(ct));
+
+        var unusedProjects = new List<Project>();
+        var keptCount = 0;
+
+        foreach (var p in projects)
+        {
+            var matchingWhIds = warehouses
+                .Where(w => string.Equals(w.Id, p.ProjectCode, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(w.Code, p.ProjectCode, StringComparison.OrdinalIgnoreCase))
+                .Select(w => w.Id)
+                .ToList();
+
+            var isInUse = usedCodes.Contains(p.ProjectCode)
+                          || matchingWhIds.Any(id => usedCodes.Contains(id));
+
+            if (isInUse)
+                keptCount++;
+            else
+                unusedProjects.Add(p);
+        }
+
+        if (unusedProjects.Count > 0)
+        {
+            var unusedCodes = unusedProjects.Select(p => p.ProjectCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var unusedWhIds = warehouses
+                .Where(w => unusedCodes.Contains(w.Id) || unusedCodes.Contains(w.Code))
+                .Select(w => w.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var keepers = await db.ProjectWarehouseKeepers.Where(k => unusedCodes.Contains(k.ProjectCode)).ToListAsync(ct);
+            if (keepers.Count > 0) db.ProjectWarehouseKeepers.RemoveRange(keepers);
+
+            var tasks = await db.ProjectConstructionTasks.IgnoreQueryFilters().Where(t => unusedCodes.Contains(t.ProjectCode)).ToListAsync(ct);
+            if (tasks.Count > 0) db.ProjectConstructionTasks.RemoveRange(tasks);
+
+            var bottlenecks = await db.ProjectBottlenecks.IgnoreQueryFilters().Where(b => unusedCodes.Contains(b.ProjectCode)).ToListAsync(ct);
+            if (bottlenecks.Count > 0) db.ProjectBottlenecks.RemoveRange(bottlenecks);
+
+            var docs = await db.ProjectDocuments.IgnoreQueryFilters().Where(d => unusedCodes.Contains(d.ProjectCode)).ToListAsync(ct);
+            if (docs.Count > 0) db.ProjectDocuments.RemoveRange(docs);
+
+            var reqs = await db.ProjectRequests.IgnoreQueryFilters().Where(r => unusedCodes.Contains(r.ProjectCode)).ToListAsync(ct);
+            if (reqs.Count > 0) db.ProjectRequests.RemoveRange(reqs);
+
+            var meetings = await db.ProjectMeetings.IgnoreQueryFilters().Where(m => unusedCodes.Contains(m.ProjectCode)).ToListAsync(ct);
+            if (meetings.Count > 0)
+            {
+                var meetingIds = meetings.Select(m => m.Id).ToList();
+                var actions = await db.ProjectMeetingActions.Where(a => meetingIds.Contains(a.MeetingId)).ToListAsync(ct);
+                if (actions.Count > 0) db.ProjectMeetingActions.RemoveRange(actions);
+                db.ProjectMeetings.RemoveRange(meetings);
+            }
+
+            var snapshots = await db.ProjectGanttSnapshots.Where(s => unusedCodes.Contains(s.ProjectCode)).ToListAsync(ct);
+            if (snapshots.Count > 0)
+            {
+                var snapIds = snapshots.Select(s => s.Id).ToList();
+                var snapItems = await db.ProjectGanttSnapshotItems.Where(i => snapIds.Contains(i.SnapshotId)).ToListAsync(ct);
+                if (snapItems.Count > 0) db.ProjectGanttSnapshotItems.RemoveRange(snapItems);
+                db.ProjectGanttSnapshots.RemoveRange(snapshots);
+            }
+
+            var boms = await db.ProjectBoms.Where(b => unusedCodes.Contains(b.ProjectCode)).ToListAsync(ct);
+            if (boms.Count > 0) db.ProjectBoms.RemoveRange(boms);
+
+            var projInvs = await db.ProjectInventories.Where(pi => unusedCodes.Contains(pi.ProjectCode)).ToListAsync(ct);
+            if (projInvs.Count > 0) db.ProjectInventories.RemoveRange(projInvs);
+
+            if (unusedWhIds.Count > 0)
+            {
+                var whInvs = await db.WarehouseInventories.Where(wi => unusedWhIds.Contains(wi.WarehouseId)).ToListAsync(ct);
+                if (whInvs.Count > 0) db.WarehouseInventories.RemoveRange(whInvs);
+
+                var whToDelete = warehouses.Where(w => unusedWhIds.Contains(w.Id)).ToList();
+                if (whToDelete.Count > 0) db.WmsWarehouses.RemoveRange(whToDelete);
+            }
+
+            db.Projects.RemoveRange(unusedProjects);
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (tx is not null)
+            await tx.CommitAsync(ct);
+
+        var hardDeletedCount = unusedProjects.Count;
+        var totalProcessed = hardDeletedCount + keptCount;
+        var message = $"Đã dọn sạch {hardDeletedCount} dự án chưa phát sinh giao dịch (giữ lại {keptCount} dự án đã có dữ liệu liên kết).";
+        return Ok(new AdminClearResultDto(totalProcessed, hardDeletedCount, keptCount, message));
     }
 
     [HttpDelete("{code}")]

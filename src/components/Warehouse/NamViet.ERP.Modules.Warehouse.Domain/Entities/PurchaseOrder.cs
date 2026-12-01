@@ -89,6 +89,7 @@ public static class PurchaseOrderApprovalStatuses
 {
     public const string Draft = "draft";
     public const string Approved = "approved";
+    public const string Cancelled = "cancelled";
 }
 
 public static class PurchaseOrderPlacementStatuses

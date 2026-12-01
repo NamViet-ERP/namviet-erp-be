@@ -4,7 +4,10 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
+using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Purchasing;
 
@@ -15,7 +18,8 @@ public class PurchasePlansController(
     IPurchasePlanService plans,
     IPurchasePlanImportService importService,
     ISupplierMaterialRiskService supplierMaterialRisks,
-    WarehouseDbContext db) : ControllerBase
+    WarehouseDbContext db,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
     [RequirePermission("purchasing.plans.view")]
@@ -78,6 +82,77 @@ public class PurchasePlansController(
     {
         var updated = await plans.UpdateAsync(code, request, ct);
         return updated is null ? NotFound() : Ok(updated);
+    }
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("purchasing.plans.update")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+
+        var allPlans = await db.PurchasePlans
+            .IgnoreQueryFilters()
+            .Where(p => p.DeletedAt == null)
+            .ToListAsync(ct);
+
+        if (allPlans.Count == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Danh sách kế hoạch mua hàng hiện tại đang trống."));
+
+        var poLinkedPlanCodes = (await db.PurchaseOrders
+            .IgnoreQueryFilters()
+            .Where(po => po.PlanCode != null)
+            .Select(po => po.PlanCode!)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var deletable = new List<PurchasePlan>();
+        var skippedCount = 0;
+
+        foreach (var plan in allPlans)
+        {
+            var isDeletableStatus = string.Equals(plan.Status, PurchasePlanStatuses.Draft, StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(plan.Status, PurchasePlanStatuses.Rejected, StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(plan.Status, "cancelled", StringComparison.OrdinalIgnoreCase);
+
+            if (isDeletableStatus && !poLinkedPlanCodes.Contains(plan.Code))
+                deletable.Add(plan);
+            else
+                skippedCount++;
+        }
+
+        if (deletable.Count > 0)
+        {
+            var deletableCodes = deletable.Select(p => p.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var lines = await db.PurchasePlanLines
+                .Where(l => deletableCodes.Contains(l.PlanCode))
+                .ToListAsync(ct);
+            if (lines.Count > 0)
+            {
+                var lineIds = lines.Select(l => l.Id).ToHashSet();
+                var quotes = await db.PurchasePlanLineQuotes
+                    .Where(q => lineIds.Contains(q.PlanLineId))
+                    .ToListAsync(ct);
+                if (quotes.Count > 0)
+                    db.PurchasePlanLineQuotes.RemoveRange(quotes);
+
+                db.PurchasePlanLines.RemoveRange(lines);
+            }
+
+            db.PurchasePlans.RemoveRange(deletable);
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (tx is not null)
+            await tx.CommitAsync(ct);
+
+        var hardDeleted = deletable.Count;
+        var total = hardDeleted + skippedCount;
+        return Ok(new AdminClearResultDto(total, hardDeleted, skippedCount,
+            $"Đã xóa {hardDeleted} kế hoạch mua hàng nháp/từ chối (giữ lại {skippedCount} kế hoạch đã duyệt/chờ duyệt/đã tạo PO)."));
     }
 
     [HttpDelete("{code}")]

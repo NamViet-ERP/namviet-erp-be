@@ -4,6 +4,10 @@ using Microsoft.AspNetCore.Mvc;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
+using NamViet.ERP.Modules.Warehouse.Domain.Enums;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
@@ -14,7 +18,9 @@ public class ExportsController(
     IExportApplicationService exports,
     IWmsVoucherExcelExportService voucherExport,
     IValidator<CreateExportDto> createValidator,
-    ProjectWarehouseAccessService projectAccess) : ControllerBase
+    ProjectWarehouseAccessService projectAccess,
+    WarehouseDbContext? db = null,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
     [RequirePermission("wms.exports.view:all")]
@@ -105,6 +111,17 @@ public class ExportsController(
     [RequirePermission("wms.exports.update")]
     public Task<ActionResult<ExportDto>> Submit(string id, CancellationToken ct) =>
         WmsVoucherControllerResponses.ExecuteAsync(() => exports.SubmitAsync(id, ct), ct);
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("wms.exports.update")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        ArgumentNullException.ThrowIfNull(db);
+        return await WmsVoucherControllerResponses.ClearTransactionsByTypeAsync(
+            db, TransactionType.Export, "phiếu xuất kho", ct);
+    }
 
     [HttpDelete("{id}")]
     [RequirePermission("wms.exports.update")]

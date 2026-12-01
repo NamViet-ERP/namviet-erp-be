@@ -259,7 +259,10 @@ public static class PurchasingMapper
         payment.CreatedAt,
         payment.CreatedByName,
         payment.PaidAt,
-        payment.PaidByName);
+        payment.PaidByName,
+        payment.PreVatAmount,
+        payment.VatPercent,
+        payment.VatAmount);
 
     private static List<string> DeserializeDocTypes(string json)
     {

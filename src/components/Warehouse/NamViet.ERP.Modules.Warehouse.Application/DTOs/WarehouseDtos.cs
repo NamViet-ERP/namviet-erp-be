@@ -2,6 +2,8 @@ using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 
 namespace NamViet.ERP.Modules.Warehouse.Application.DTOs;
 
+public record AdminClearResultDto(int TotalProcessed, int HardDeletedCount, int SoftDeletedCount, string Message);
+
 // ── Materials ─────────────────────────────────────────────────────────────
 public record MaterialDto(
     string MaterialCode, string MaterialName, int CategoryId, string? CategoryName,
@@ -185,7 +187,8 @@ public record UpdateProjectRequest(
     string? ClientName = null,
     string? ScMembers = null,
     string? Stage = null,
-    DateOnly? StartDate = null);
+    DateOnly? StartDate = null,
+    string? NewProjectCode = null);
 
 public record UpdateProjectStageRequest(string? Stage);
 

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Infrastructure.Authorization;
@@ -178,6 +179,96 @@ public class SuppliersController(
     [RequirePermission("wms.suppliers.update")]
     public async Task<ActionResult<SupplierDto>> RemoveFromBlacklist(int id, CancellationToken ct) =>
         ToActionResult(await Directory.RemoveFromBlacklistAsync(id, ct));
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("wms.suppliers.delete")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        var suppliers = await db.Suppliers
+            .IgnoreQueryFilters()
+            .Where(s => s.DeletedAt == null)
+            .ToListAsync(ct);
+
+        if (suppliers.Count == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Danh mục nhà cung cấp hiện tại đang trống."));
+
+        var usedIds = new HashSet<int>();
+        usedIds.UnionWith(await db.PurchaseOrders.IgnoreQueryFilters().Where(x => x.SupplierId != null).Select(x => x.SupplierId!.Value).Distinct().ToListAsync(ct));
+        usedIds.UnionWith(await db.PurchaseContracts.IgnoreQueryFilters().Where(x => x.SupplierId != null).Select(x => x.SupplierId!.Value).Distinct().ToListAsync(ct));
+        usedIds.UnionWith(await db.PurchasePayments.IgnoreQueryFilters().Where(x => x.SupplierId != null).Select(x => x.SupplierId!.Value).Distinct().ToListAsync(ct));
+        usedIds.UnionWith(await db.WarehouseTransactions.IgnoreQueryFilters().Where(x => x.SupplierId != null).Select(x => x.SupplierId!.Value).Distinct().ToListAsync(ct));
+        usedIds.UnionWith(await db.PurchaseRfqQuotes.IgnoreQueryFilters().Select(x => x.SupplierId).Distinct().ToListAsync(ct));
+        usedIds.UnionWith(await db.PurchaseWarranties.IgnoreQueryFilters().Where(x => x.SupplierId != null).Select(x => x.SupplierId!.Value).Distinct().ToListAsync(ct));
+
+        var unused = new List<Modules.Warehouse.Domain.Entities.Supplier>();
+        var archivedCount = 0;
+        var now = DateTime.UtcNow;
+
+        foreach (var s in suppliers)
+        {
+            if (usedIds.Contains(s.Id))
+            {
+                s.DeletedAt = now;
+                s.UpdatedAt = now;
+                archivedCount++;
+            }
+            else
+            {
+                unused.Add(s);
+            }
+        }
+
+        try
+        {
+            if (unused.Count > 0)
+            {
+                var unusedIds = unused.Select(s => s.Id).ToHashSet();
+
+                var contacts = await db.SupplierContacts.IgnoreQueryFilters().Where(c => unusedIds.Contains(c.SupplierId)).ToListAsync(ct);
+                if (contacts.Count > 0) db.SupplierContacts.RemoveRange(contacts);
+
+                var members = await db.SupplierGroupMembers.Where(m => unusedIds.Contains(m.SupplierId)).ToListAsync(ct);
+                if (members.Count > 0) db.SupplierGroupMembers.RemoveRange(members);
+
+                var attachments = await db.SupplierAttachments.IgnoreQueryFilters().Where(a => unusedIds.Contains(a.SupplierId)).ToListAsync(ct);
+                if (attachments.Count > 0) db.SupplierAttachments.RemoveRange(attachments);
+
+                var evals = await db.SupplierEvaluations.IgnoreQueryFilters().Where(e => unusedIds.Contains(e.SupplierId)).ToListAsync(ct);
+                if (evals.Count > 0) db.SupplierEvaluations.RemoveRange(evals);
+
+                var delivEvals = await db.SupplierDeliveryEvaluations.IgnoreQueryFilters().Where(e => unusedIds.Contains(e.SupplierId)).ToListAsync(ct);
+                if (delivEvals.Count > 0) db.SupplierDeliveryEvaluations.RemoveRange(delivEvals);
+
+                var tierEvals = await db.SupplierTierEvaluations.IgnoreQueryFilters().Where(e => unusedIds.Contains(e.SupplierId)).ToListAsync(ct);
+                if (tierEvals.Count > 0) db.SupplierTierEvaluations.RemoveRange(tierEvals);
+
+                db.Suppliers.RemoveRange(unused);
+            }
+
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            var remaining = await db.Suppliers.IgnoreQueryFilters().Where(s => s.DeletedAt == null).ToListAsync(ct);
+            foreach (var s in remaining)
+            {
+                s.DeletedAt = now;
+                s.UpdatedAt = now;
+            }
+            await db.SaveChangesAsync(ct);
+            return Ok(new AdminClearResultDto(suppliers.Count, 0, suppliers.Count,
+                $"Đã lưu trữ toàn bộ {suppliers.Count} nhà cung cấp do có ràng buộc dữ liệu liên kết."));
+        }
+
+        var hardDeleted = unused.Count;
+        var total = hardDeleted + archivedCount;
+        return Ok(new AdminClearResultDto(total, hardDeleted, archivedCount,
+            $"Đã dọn sạch {total} nhà cung cấp ({hardDeleted} xóa vĩnh viễn, {archivedCount} lưu trữ do có dữ liệu liên kết)."));
+    }
 
     [HttpDelete("{id:int}")]
     [RequirePermission("wms.suppliers.delete")]

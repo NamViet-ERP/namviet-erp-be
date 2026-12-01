@@ -6,13 +6,14 @@ using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
 [ApiController]
 [Route("api/material-brands")]
 [Authorize]
-public class MaterialBrandsController(WarehouseDbContext db) : ControllerBase
+public class MaterialBrandsController(WarehouseDbContext db, ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
     [RequireAnyPermission("wms.material_origins.view:all", "wms.materials.view:all")]
@@ -87,6 +88,54 @@ public class MaterialBrandsController(WarehouseDbContext db) : ControllerBase
 
         await db.SaveChangesAsync(ct);
         return Ok(new MaterialBrandDto(entity.Id, entity.Name, entity.Country, entity.Description, entity.SortOrder, entity.IsActive));
+    }
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("wms.material_origins.delete")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        var brands = await db.MaterialBrands.ToListAsync(ct);
+        if (brands.Count == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Danh mục nhãn hiệu/hãng hiện tại đang trống."));
+
+        var activeOrigins = await db.Materials
+            .IgnoreQueryFilters()
+            .Where(m => m.DeletedAt == null && m.Origin != null)
+            .Select(m => m.Origin!)
+            .Distinct()
+            .ToListAsync(ct);
+
+        var unused = new List<MaterialBrand>();
+        var archivedCount = 0;
+        var now = DateTime.UtcNow;
+
+        foreach (var brand in brands)
+        {
+            var inUse = activeOrigins.Any(o => o.Contains(brand.Name, StringComparison.OrdinalIgnoreCase));
+            if (inUse)
+            {
+                brand.IsActive = false;
+                brand.UpdatedAt = now;
+                archivedCount++;
+            }
+            else
+            {
+                unused.Add(brand);
+            }
+        }
+
+        if (unused.Count > 0)
+            db.MaterialBrands.RemoveRange(unused);
+
+        await db.SaveChangesAsync(ct);
+
+        var hardDeleted = unused.Count;
+        var total = hardDeleted + archivedCount;
+        return Ok(new AdminClearResultDto(total, hardDeleted, archivedCount,
+            $"Đã dọn sạch {total} nhãn hiệu/hãng ({hardDeleted} xóa vĩnh viễn, {archivedCount} ngừng kích hoạt do có vật tư đang sử dụng)."));
     }
 
     [HttpDelete("{id:int}")]

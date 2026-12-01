@@ -5,9 +5,11 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Common;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Purchasing;
 
@@ -54,7 +56,10 @@ public record ServiceExpenseItemPagedResponse(
 [ApiController]
 [Route("api/purchasing/service-items")]
 [Authorize]
-public class ServiceExpenseItemsController(WarehouseDbContext db, IServiceExpenseImportExcelService? excelService = null) : ControllerBase
+public class ServiceExpenseItemsController(
+    WarehouseDbContext db,
+    IServiceExpenseImportExcelService? excelService = null,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     private IServiceExpenseImportExcelService ExcelService => excelService ?? new ServiceExpenseImportExcelService(db);
     [HttpGet]
@@ -300,6 +305,55 @@ public class ServiceExpenseItemsController(WarehouseDbContext db, IServiceExpens
             entity.SortOrder,
             entity.CreatedAt,
             entity.UpdatedAt));
+    }
+
+    [HttpDelete("clear-all")]
+    [RequireAnyPermission("wms.materials.delete", "wms.projects.update", "purchasing.plans.update")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        var items = await db.ServiceExpenseItems
+            .IgnoreQueryFilters()
+            .Where(s => s.DeletedAt == null)
+            .ToListAsync(ct);
+
+        if (items.Count == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Danh mục dịch vụ/chi phí hiện tại đang trống."));
+
+        var usedCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        usedCodes.UnionWith(await db.PurchasePlanLines.Where(l => l.MaterialCode != null).Select(l => l.MaterialCode!).Distinct().ToListAsync(ct));
+        usedCodes.UnionWith(await db.PurchaseOrderItems.Where(i => i.MaterialCode != null).Select(i => i.MaterialCode!).Distinct().ToListAsync(ct));
+        usedCodes.UnionWith(await db.PurchaseEstimateLines.Where(l => l.MaterialCode != null).Select(l => l.MaterialCode!).Distinct().ToListAsync(ct));
+
+        var unused = new List<ServiceExpenseItem>();
+        var archivedCount = 0;
+        var now = DateTime.UtcNow;
+
+        foreach (var item in items)
+        {
+            if (usedCodes.Contains(item.Code))
+            {
+                item.IsActive = false;
+                item.UpdatedAt = now;
+                archivedCount++;
+            }
+            else
+            {
+                unused.Add(item);
+            }
+        }
+
+        if (unused.Count > 0)
+            db.ServiceExpenseItems.RemoveRange(unused);
+
+        await db.SaveChangesAsync(ct);
+
+        var hardDeleted = unused.Count;
+        var total = hardDeleted + archivedCount;
+        return Ok(new AdminClearResultDto(total, hardDeleted, archivedCount,
+            $"Đã dọn sạch {total} dịch vụ/chi phí ({hardDeleted} xóa vĩnh viễn, {archivedCount} ngừng kích hoạt do có dữ liệu liên kết)."));
     }
 
     [HttpDelete("{id:int}")]

@@ -1,9 +1,13 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Common;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Purchasing;
 
@@ -12,7 +16,9 @@ namespace NamViet.ERP.Api.Controllers.Purchasing;
 [Authorize]
 public class PurchasePriceBookController(
     IPurchasePriceBookService priceBook,
-    IPriceBookMarkupSettingsService markupSettings) : ControllerBase
+    IPriceBookMarkupSettingsService markupSettings,
+    WarehouseDbContext? db = null,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet("items")]
     [RequirePermission("purchasing.pricebook.view")]
@@ -110,5 +116,33 @@ public class PurchasePriceBookController(
         {
             return BadRequest(ex.Message);
         }
+    }
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("purchasing.pricebook.update")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        if (db is null)
+            return StatusCode(500, "WarehouseDbContext is not configured.");
+
+        var sellPrices = await db.PurchaseSellPrices.ToListAsync(ct);
+        var estimatePrices = await db.PurchaseItemEstimatePrices.ToListAsync(ct);
+        var total = sellPrices.Count + estimatePrices.Count;
+
+        if (total == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Sổ giá mua hàng hiện tại đang trống."));
+
+        if (sellPrices.Count > 0)
+            db.PurchaseSellPrices.RemoveRange(sellPrices);
+        if (estimatePrices.Count > 0)
+            db.PurchaseItemEstimatePrices.RemoveRange(estimatePrices);
+
+        await db.SaveChangesAsync(ct);
+
+        return Ok(new AdminClearResultDto(total, total, 0,
+            $"Đã dọn sạch {total} dòng giá bán / giá dự toán trong sổ giá."));
     }
 }

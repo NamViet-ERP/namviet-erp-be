@@ -100,14 +100,16 @@ public sealed class PurchasePaymentService(
         if (next is null)
             return null;
 
+        var preVat = StageAmount(order.TotalAmount, next.Percent);
         return new PurchasePaymentNextStageDto(
             order.Code,
             next.StageNumber,
             order.Installments.Count,
             next.Percent,
-            StageAmount(order.TotalAmount, next.Percent),
+            preVat,
             order.TotalAmount,
-            GetMissingRequiredDocs(next));
+            GetMissingRequiredDocs(next),
+            PreVatAmount: preVat);
     }
 
     public async Task<PurchasePaymentDto> CreateFromPoAsync(
@@ -119,6 +121,10 @@ public sealed class PurchasePaymentService(
             throw new PurchasingConflictException("PoCode là bắt buộc.");
         if (request.DueDate == default)
             throw new PurchasingConflictException("Hạn thanh toán là bắt buộc.");
+        if (request.VatPercent is < 0m or > 100m)
+            throw new PurchasingConflictException("Thuế suất VAT phải từ 0% đến 100%.");
+        if (request.VatAmount is < 0m)
+            throw new PurchasingConflictException("Tiền thuế VAT không được âm.");
 
         var poCode = request.PoCode.Trim();
         var order = await db.PurchaseOrders
@@ -143,11 +149,16 @@ public sealed class PurchasePaymentService(
             throw new PurchasingConflictException(
                 $"Chưa đủ chứng từ bắt buộc cho đợt {stage.StageNumber}: {string.Join(", ", missingDocs)}.");
 
-        var stageAmount = StageAmount(order.TotalAmount, stage.Percent);
-        if (stageAmount <= 0)
+        var preVat = StageAmount(order.TotalAmount, stage.Percent);
+        if (preVat <= 0)
             throw new PurchasingConflictException("Số tiền đợt thanh toán phải > 0.");
-        // Luôn theo % đợt × tổng PO (không cho nhập lệch tổng PO).
-        var amount = stageAmount;
+
+        var vatAmount = request.VatAmount.HasValue
+            ? Math.Round(request.VatAmount.Value, 2)
+            : request.VatPercent.HasValue
+                ? Math.Round(preVat * request.VatPercent.Value / 100m, 2)
+                : 0m;
+        var amount = Math.Round(preVat + vatAmount, 2);
 
         return await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
         {
@@ -177,7 +188,10 @@ public sealed class PurchasePaymentService(
                 SupplierId = reloadedOrder.SupplierId,
                 SupplierNameSnapshot = reloadedOrder.SupplierNameSnapshot ?? reloadedOrder.Supplier?.SupplierName,
                 InvoiceNo = string.IsNullOrWhiteSpace(request.InvoiceNo) ? null : request.InvoiceNo.Trim(),
-                Amount = Math.Round(amount, 2),
+                PreVatAmount = preVat,
+                VatPercent = request.VatPercent.HasValue ? Math.Round(request.VatPercent.Value, 2) : null,
+                VatAmount = vatAmount,
+                Amount = amount,
                 DueDate = request.DueDate,
                 Status = PurchasePaymentStatuses.Draft,
                 Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
@@ -353,7 +367,7 @@ public sealed class PurchasePaymentService(
             .Distinct()
             .Count();
 
-        var paidAmount = payments.Sum(p => p.Amount);
+        var paidAmount = payments.Sum(p => p.PreVatAmount > 0 ? p.PreVatAmount : p.Amount);
 
         if (paidStages <= 0 && paidAmount <= 0)
         {

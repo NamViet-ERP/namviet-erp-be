@@ -34,4 +34,7 @@ public record PurchasePaymentNextStageDto(
     decimal Percent,
     decimal Amount,
     decimal PoTotalAmount,
-    IReadOnlyList<string> MissingDocTypes);
+    IReadOnlyList<string> MissingDocTypes,
+    decimal PreVatAmount = 0m,
+    decimal? VatPercent = null,
+    decimal VatAmount = 0m);

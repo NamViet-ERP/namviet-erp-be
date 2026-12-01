@@ -56,7 +56,8 @@ public sealed partial class PurchaseOrderService
 
         var pendingByLineId = await db.PurchaseOrderItems.AsNoTracking()
             .Where(i => i.PlanLineId.HasValue && lineIds.Contains(i.PlanLineId.Value))
-            .Where(i => i.PurchaseOrder.OrderPlacementStatus != PurchaseOrderPlacementStatuses.Placed)
+            .Where(i => i.PurchaseOrder.OrderPlacementStatus != PurchaseOrderPlacementStatuses.Placed
+                        && i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled)
             .GroupBy(i => i.PlanLineId!.Value)
             .Select(g => new { LineId = g.Key, Qty = g.Sum(x => x.Ordered) })
             .ToDictionaryAsync(x => x.LineId, x => x.Qty, ct);
@@ -222,11 +223,21 @@ public sealed partial class PurchaseOrderService
             throw new PurchasingConflictException(
                 "Không thể thay đổi lịch thanh toán đã có tài liệu hoặc đợt đã hoàn tất.");
 
-        var supplier = order.SupplierId is int sid
+        var targetSupplierId = request.SupplierId ?? order.SupplierId;
+        var supplier = targetSupplierId is int sid
             ? await db.Suppliers.FirstOrDefaultAsync(s => s.Id == sid, ct)
             : null;
         if (supplier is null)
             throw new PurchasingConflictException("PO thiếu nhà cung cấp.");
+        if (request.SupplierId is int newSid && newSid != order.SupplierId)
+        {
+            EnsureSupplierCanPlaceOrder(supplier);
+            var terms = supplier.MaxDebtDays > 0 ? supplier.MaxDebtDays : 30;
+            order.SupplierId = supplier.Id;
+            order.SupplierNameSnapshot = supplier.SupplierName;
+            order.SupplierPaymentTermsDays = terms;
+            order.PaymentDueDate = (request.OrderDate ?? order.OrderDate).AddDays(terms);
+        }
 
         var plan = order.Plan ?? await RequirePlanAsync(order.PlanCode, ct);
         var planLines = plan.Lines.ToDictionary(l => l.Id);
@@ -235,7 +246,8 @@ public sealed partial class PurchaseOrderService
         var pendingByLineId = await db.PurchaseOrderItems.AsNoTracking()
             .Where(i => i.PlanLineId.HasValue && reqLineIds.Contains(i.PlanLineId.Value))
             .Where(i => i.PoCode != order.Code)
-            .Where(i => i.PurchaseOrder.OrderPlacementStatus != PurchaseOrderPlacementStatuses.Placed)
+            .Where(i => i.PurchaseOrder.OrderPlacementStatus != PurchaseOrderPlacementStatuses.Placed
+                        && i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled)
             .GroupBy(i => i.PlanLineId!.Value)
             .Select(g => new { LineId = g.Key, Qty = g.Sum(x => x.Ordered) })
             .ToDictionaryAsync(x => x.LineId, x => x.Qty, ct);
@@ -361,12 +373,17 @@ public sealed partial class PurchaseOrderService
         var order = await db.PurchaseOrders.FirstOrDefaultAsync(o => o.Code == code, ct);
         if (order is null) return null;
 
+        if (string.Equals(order.ApprovalStatus, PurchaseOrderApprovalStatuses.Cancelled, StringComparison.OrdinalIgnoreCase))
+            throw new PurchasingConflictException("Không thể duyệt PO đã hủy.");
+
         if (string.Equals(order.ApprovalStatus, PurchaseOrderApprovalStatuses.Approved, StringComparison.OrdinalIgnoreCase))
             return await GetByCodeAsync(code, ct);
 
         order.ApprovalStatus = PurchaseOrderApprovalStatuses.Approved;
         order.ApprovedById = currentUser.IsAuthenticated ? currentUser.Id : null;
-        order.ApprovedByName = currentUser.IsAuthenticated ? currentUser.Name : null;
+        order.ApprovedByName = currentUser.IsAuthenticated
+            ? (string.IsNullOrWhiteSpace(currentUser.Name) ? currentUser.Email : currentUser.Name)
+            : null;
         order.ApprovedAt = DateTime.UtcNow;
         order.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
@@ -391,6 +408,9 @@ public sealed partial class PurchaseOrderService
             .Include(o => o.Items)
             .FirstOrDefaultAsync(o => o.Code == code, ct);
         if (order is null) return null;
+
+        if (string.Equals(order.ApprovalStatus, PurchaseOrderApprovalStatuses.Cancelled, StringComparison.OrdinalIgnoreCase))
+            throw new PurchasingConflictException("Không thể bỏ duyệt PO đã hủy.");
 
         if (order.Items.Any(i => i.Received > 0))
             throw new PurchasingConflictException("Không thể bỏ duyệt PO đã có số lượng nhận.");
@@ -485,7 +505,9 @@ public sealed partial class PurchaseOrderService
 
         order.OrderPlacementStatus = PurchaseOrderPlacementStatuses.Placed;
         order.PlacedById = currentUser.IsAuthenticated ? currentUser.Id : null;
-        order.PlacedByName = currentUser.IsAuthenticated ? currentUser.Name : null;
+        order.PlacedByName = currentUser.IsAuthenticated
+            ? (string.IsNullOrWhiteSpace(currentUser.Name) ? currentUser.Email : currentUser.Name)
+            : null;
         order.PlacedAt = DateTime.UtcNow;
         order.UpdatedAt = DateTime.UtcNow;
 
@@ -496,6 +518,83 @@ public sealed partial class PurchaseOrderService
             ActivityModules.Purchasing,
             ActivityActions.PoPlaced,
             $"Đặt hàng NCC đơn đặt hàng [{code}]",
+            ActivityCategories.Order,
+            EntityType: "purchase_order",
+            EntityCode: code), ct);
+
+        return await GetByCodeAsync(code, ct);
+    }
+
+    public async Task<PurchaseOrderDetailDto?> CancelAsync(
+        string code, string? reason, CancellationToken ct = default)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await LockOrderPlanAsync(code, ct)) return null;
+
+        var order = await db.PurchaseOrders
+            .Include(o => o.Items)
+            .Include(o => o.Plan)
+                .ThenInclude(p => p!.Lines)
+            .FirstOrDefaultAsync(o => o.Code == code, ct);
+        if (order is null) return null;
+
+        if (string.Equals(order.ApprovalStatus, PurchaseOrderApprovalStatuses.Cancelled, StringComparison.OrdinalIgnoreCase))
+            throw new PurchasingConflictException("PO đã hủy trước đó.");
+
+        if (!string.Equals(order.DeliveryStatus, PurchaseOrderDeliveryStatuses.None, StringComparison.OrdinalIgnoreCase))
+            throw new PurchasingConflictException("Không thể hủy PO đã phát sinh giao nhận hàng.");
+
+        if (!string.Equals(order.PaymentStatus, PurchaseOrderPaymentStatuses.Unpaid, StringComparison.OrdinalIgnoreCase))
+            throw new PurchasingConflictException("Không thể hủy PO đã phát sinh thanh toán.");
+
+        var hasActivePayment = await db.PurchasePayments.AsNoTracking()
+            .AnyAsync(p => p.PoCode == order.Code && p.Status != PurchasePaymentStatuses.Cancelled, ct);
+        if (hasActivePayment)
+            throw new PurchasingConflictException("Không thể hủy PO đang có đề nghị thanh toán chưa hủy.");
+
+        if (string.Equals(order.OrderPlacementStatus, PurchaseOrderPlacementStatuses.Placed, StringComparison.OrdinalIgnoreCase))
+        {
+            var planLineIds = order.Items
+                .Where(i => i.PlanLineId.HasValue)
+                .Select(i => i.PlanLineId!.Value)
+                .Distinct()
+                .ToList();
+
+            var planLines = await db.PurchasePlanLines
+                .Where(l => planLineIds.Contains(l.Id))
+                .ToDictionaryAsync(l => l.Id, ct);
+
+            foreach (var item in order.Items)
+            {
+                if (item.PlanLineId is int lineId && planLines.TryGetValue(lineId, out var planLine))
+                {
+                    planLine.OrderedQty = Math.Max(0m, planLine.OrderedQty - item.Ordered);
+                    planLine.PurchaseStatus = ResolvePurchaseStatus(planLine);
+                }
+            }
+
+            if (order.Plan is not null)
+                planService.RecalcTotals(order.Plan);
+        }
+
+        order.ApprovalStatus = PurchaseOrderApprovalStatuses.Cancelled;
+        order.OrderPlacementStatus = PurchaseOrderPlacementStatuses.NotPlaced;
+        if (!string.IsNullOrWhiteSpace(reason))
+        {
+            var cancelNote = $"[Hủy PO] {reason.Trim()}";
+            order.Note = string.IsNullOrWhiteSpace(order.Note)
+                ? cancelNote
+                : $"{order.Note}\n{cancelNote}";
+        }
+        order.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Purchasing,
+            ActivityActions.PoCancelled,
+            $"Hủy đơn đặt hàng [{code}]",
             ActivityCategories.Order,
             EntityType: "purchase_order",
             EntityCode: code), ct);

@@ -1095,6 +1095,12 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(p => p.StageNumber).IsRequired();
             e.Property(p => p.SupplierNameSnapshot).HasMaxLength(300);
             e.Property(p => p.InvoiceNo).HasMaxLength(100);
+            e.Property(p => p.PreVatAmount).HasColumnType("numeric(18,2)");
+            e.Property(p => p.VatPercent).HasColumnType("numeric(5,2)");
+            e.Property(p => p.VatAmount).HasColumnType("numeric(18,2)");
+            e.Property(p => p.PreVatAmount).HasColumnType("numeric(18,2)");
+            e.Property(p => p.VatPercent).HasColumnType("numeric(5,2)");
+            e.Property(p => p.VatAmount).HasColumnType("numeric(18,2)");
             e.Property(p => p.Amount).HasColumnType("numeric(18,2)");
             e.Property(p => p.Status).HasMaxLength(30).IsRequired();
             e.Property(p => p.Note).HasMaxLength(2000);

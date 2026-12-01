@@ -6,13 +6,14 @@ using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
 [ApiController]
 [Route("api/categories")]
 [Authorize]
-public class CategoriesController(WarehouseDbContext db) : ControllerBase
+public class CategoriesController(WarehouseDbContext db, ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet("tree")]
     [RequirePermission("wms.categories.view:all")]
@@ -85,6 +86,74 @@ public class CategoriesController(WarehouseDbContext db) : ControllerBase
         entity.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return NoContent();
+    }
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("wms.categories.delete")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        var allCategories = await db.MaterialCategories
+            .Where(c => c.Code != MaterialCategoryCodes.Uncategorized)
+            .ToListAsync(ct);
+
+        if (allCategories.Count == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Danh mục phân loại vật tư hiện tại đang trống."));
+
+        var usedCatIds = (await db.Materials
+            .IgnoreQueryFilters()
+            .Where(m => m.DeletedAt == null)
+            .Select(m => m.CategoryId)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet();
+
+        // Keep ancestors of used categories so parent-child FK stays valid
+        var byId = allCategories.ToDictionary(c => c.Id);
+        var protectedIds = new HashSet<int>(usedCatIds);
+        foreach (var usedId in usedCatIds)
+        {
+            var cur = usedId;
+            while (byId.TryGetValue(cur, out var node) && node.ParentId is int pid && protectedIds.Add(pid))
+            {
+                cur = pid;
+            }
+        }
+
+        var unused = allCategories.Where(c => !protectedIds.Contains(c.Id)).ToList();
+        var archivedCount = 0;
+        var now = DateTime.UtcNow;
+
+        foreach (var cat in allCategories.Where(c => protectedIds.Contains(c.Id)))
+        {
+            if (usedCatIds.Contains(cat.Id))
+            {
+                cat.IsActive = false;
+                cat.UpdatedAt = now;
+            }
+            archivedCount++;
+        }
+
+        // Delete leaf-to-root (highest Level first)
+        if (unused.Count > 0)
+        {
+            foreach (var group in unused.OrderByDescending(c => c.Level).ThenByDescending(c => c.Id).GroupBy(c => c.Level))
+            {
+                db.MaterialCategories.RemoveRange(group);
+                await db.SaveChangesAsync(ct);
+            }
+        }
+        else
+        {
+            await db.SaveChangesAsync(ct);
+        }
+
+        var hardDeleted = unused.Count;
+        var total = hardDeleted + archivedCount;
+        return Ok(new AdminClearResultDto(total, hardDeleted, archivedCount,
+            $"Đã dọn sạch {total} danh mục vật tư ({hardDeleted} xóa vĩnh viễn, {archivedCount} giữ lại do có vật tư liên kết)."));
     }
 
     [HttpDelete("{id:int}")]

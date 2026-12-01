@@ -100,7 +100,10 @@ public record UpdatePurchaseOrderRequest(
     DateOnly? OrderDate,
     List<CreatePurchaseOrderLineRequest> Lines,
     int? InstallmentCount = null,
-    List<PurchaseOrderInstallmentRequest>? Installments = null);
+    List<PurchaseOrderInstallmentRequest>? Installments = null,
+    int? SupplierId = null);
+
+public record CancelPurchaseOrderRequest(string? Reason = null);
 
 public record PurchaseOrderInstallmentRequest(
     int StageNumber,

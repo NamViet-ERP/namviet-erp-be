@@ -6,13 +6,14 @@ using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
 [ApiController]
 [Route("api/material-origins")]
 [Authorize]
-public class MaterialOriginsController(WarehouseDbContext db) : ControllerBase
+public class MaterialOriginsController(WarehouseDbContext db, ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
     [RequireAnyPermission("wms.material_origins.view:all", "wms.materials.view:all")]
@@ -95,6 +96,54 @@ public class MaterialOriginsController(WarehouseDbContext db) : ControllerBase
 
         await db.SaveChangesAsync(ct);
         return Ok(new MaterialOriginDto(entity.Id, entity.Name, entity.Region, entity.SortOrder, entity.IsActive));
+    }
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("wms.material_origins.delete")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        var origins = await db.MaterialOrigins.ToListAsync(ct);
+        if (origins.Count == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Danh mục xuất xứ hiện tại đang trống."));
+
+        var usedOrigins = (await db.Materials
+            .IgnoreQueryFilters()
+            .Where(m => m.DeletedAt == null && m.Origin != null)
+            .Select(m => m.Origin!)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var unused = new List<MaterialOrigin>();
+        var archivedCount = 0;
+        var now = DateTime.UtcNow;
+
+        foreach (var origin in origins)
+        {
+            if (usedOrigins.Contains(origin.Name))
+            {
+                origin.IsActive = false;
+                origin.UpdatedAt = now;
+                archivedCount++;
+            }
+            else
+            {
+                unused.Add(origin);
+            }
+        }
+
+        if (unused.Count > 0)
+            db.MaterialOrigins.RemoveRange(unused);
+
+        await db.SaveChangesAsync(ct);
+
+        var hardDeleted = unused.Count;
+        var total = hardDeleted + archivedCount;
+        return Ok(new AdminClearResultDto(total, hardDeleted, archivedCount,
+            $"Đã dọn sạch {total} xuất xứ ({hardDeleted} xóa vĩnh viễn, {archivedCount} ngừng kích hoạt do có vật tư đang sử dụng)."));
     }
 
     [HttpDelete("{id:int}")]

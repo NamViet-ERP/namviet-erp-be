@@ -98,7 +98,7 @@ public sealed partial class PurchaseOrderService(
 
         var stageCount = order.Installments.Count;
         var paidStages = payments.Select(p => p.StageNumber).Distinct().Count();
-        var paidAmount = payments.Sum(p => p.Amount);
+        var paidAmount = payments.Sum(p => p.PreVatAmount > 0 ? p.PreVatAmount : p.Amount);
 
         string expected;
         if (paidStages <= 0 && paidAmount <= 0)
@@ -311,6 +311,7 @@ public sealed partial class PurchaseOrderService(
     private static void ValidateSupplierMatch(PurchasePlanLine planLine, Supplier supplier)
     {
         var supplierName = NormalizeName(supplier.SupplierName);
+        var supplierCode = NormalizeName(supplier.SupplierCode);
         var candidates = new[]
         {
             planLine.SelectedSupplierName,
@@ -324,8 +325,13 @@ public sealed partial class PurchaseOrderService(
                 $"Dòng {planLine.LineNo} chưa có tên NCC (đề xuất/mua/chọn) để đối chiếu.");
 
         var match = candidates.Any(n =>
-            !string.IsNullOrWhiteSpace(n) &&
-            string.Equals(NormalizeName(n), supplierName, StringComparison.Ordinal));
+        {
+            if (string.IsNullOrWhiteSpace(n)) return false;
+            var norm = NormalizeName(n);
+            return string.Equals(norm, supplierName, StringComparison.Ordinal)
+                   || (!string.IsNullOrEmpty(supplierCode)
+                       && string.Equals(norm, supplierCode, StringComparison.Ordinal));
+        });
 
         if (!match)
             throw new PurchasingConflictException(
@@ -342,6 +348,8 @@ public sealed partial class PurchaseOrderService(
 
     private static string ResolvePurchaseStatus(PurchasePlanLine line)
     {
+        if (line.ReceivedQty <= 0 && line.OrderedQty <= 0)
+            return PurchaseLineStatuses.NotPurchased;
         if (line.ReceivedQty <= 0 && line.OrderedQty > 0)
             return PurchaseLineStatuses.Ordered;
         if (line.ReceivedQty > 0 && line.ReceivedQty < line.Quantity)

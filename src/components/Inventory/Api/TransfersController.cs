@@ -4,6 +4,10 @@ using Microsoft.AspNetCore.Mvc;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
+using NamViet.ERP.Modules.Warehouse.Domain.Enums;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
@@ -14,7 +18,9 @@ public class TransfersController(
     ITransferApplicationService transfers,
     IWmsVoucherExcelExportService voucherExport,
     IValidator<CreateTransferDto> createValidator,
-    ProjectWarehouseAccessService projectAccess) : ControllerBase
+    ProjectWarehouseAccessService projectAccess,
+    WarehouseDbContext? db = null,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     /// <summary>Thủ kho chỉ thao tác trên dự án được gán: kiểm tra cả kho nguồn lẫn kho đích.</summary>
     private async Task EnsureCanOperateAsync(string? project, string? toProject, CancellationToken ct)
@@ -125,6 +131,17 @@ public class TransfersController(
     [RequirePermission("wms.transfers.create")]
     public Task<ActionResult<TransferDto>> Submit(string id, CancellationToken ct) =>
         WmsVoucherControllerResponses.ExecuteAsync(() => transfers.SubmitAsync(id, ct), ct);
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("wms.transfers.create")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        ArgumentNullException.ThrowIfNull(db);
+        return await WmsVoucherControllerResponses.ClearTransactionsByTypeAsync(
+            db, TransactionType.Transfer, "phiếu chuyển kho", ct);
+    }
 
     [HttpDelete("{id}")]
     [RequirePermission("wms.transfers.create")]

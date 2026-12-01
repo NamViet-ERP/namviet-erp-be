@@ -1,9 +1,15 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Api.Services.Storage;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
+using NamViet.ERP.Modules.Warehouse.Domain.Entities;
+using NamViet.ERP.Modules.Warehouse.Domain.Enums;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Purchasing;
 
@@ -12,7 +18,9 @@ namespace NamViet.ERP.Api.Controllers.Purchasing;
 [Authorize]
 public class PurchaseOrdersController(
     IPurchaseOrderService orders,
-    IFileStorage fileStorage) : ControllerBase
+    IFileStorage fileStorage,
+    WarehouseDbContext? db = null,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
     [RequirePermission("purchasing.orders.view")]
@@ -79,6 +87,15 @@ public class PurchaseOrdersController(
     public async Task<ActionResult<PurchaseOrderDetailDto>> Place(string code, CancellationToken ct)
     {
         var item = await orders.PlaceAsync(code, ct);
+        return item is null ? NotFound() : Ok(item);
+    }
+
+    [HttpPost("{code}/cancel")]
+    [RequirePermission("purchasing.orders.update")]
+    public async Task<ActionResult<PurchaseOrderDetailDto>> Cancel(
+        string code, [FromBody] CancelPurchaseOrderRequest? request, CancellationToken ct)
+    {
+        var item = await orders.CancelAsync(code, request?.Reason, ct);
         return item is null ? NotFound() : Ok(item);
     }
 
@@ -260,6 +277,117 @@ public class PurchaseOrdersController(
     {
         var dto = await orders.CompleteInstallmentAsync(code, stageNumber, ct);
         return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("purchasing.orders.update")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        ArgumentNullException.ThrowIfNull(db);
+
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+
+        var allPos = await db.PurchaseOrders
+            .IgnoreQueryFilters()
+            .Where(po => po.DeletedAt == null)
+            .ToListAsync(ct);
+
+        if (allPos.Count == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Danh sách đơn mua hàng hiện tại đang trống."));
+
+        var importPoCodes = (await db.WarehouseTransactions
+            .IgnoreQueryFilters()
+            .Where(t => t.DeletedAt == null && t.TransactionType == TransactionType.Import && t.ReferenceCode != null)
+            .Select(t => t.ReferenceCode!)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var paymentPoCodes = (await db.PurchasePayments
+            .IgnoreQueryFilters()
+            .Where(p => p.DeletedAt == null)
+            .Select(p => p.PoCode)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var contractPoCodes = (await db.PurchaseContracts
+            .IgnoreQueryFilters()
+            .Where(c => c.DeletedAt == null && c.PoCode != null)
+            .Select(c => c.PoCode!)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var deletable = new List<PurchaseOrder>();
+        var skippedCount = 0;
+
+        foreach (var po in allPos)
+        {
+            var isDeletableStatus = string.Equals(po.ApprovalStatus, PurchaseOrderApprovalStatuses.Draft, StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(po.ApprovalStatus, "cancelled", StringComparison.OrdinalIgnoreCase);
+            var isUntouched = string.Equals(po.DeliveryStatus, PurchaseOrderDeliveryStatuses.None, StringComparison.OrdinalIgnoreCase)
+                              && string.Equals(po.PaymentStatus, PurchaseOrderPaymentStatuses.Unpaid, StringComparison.OrdinalIgnoreCase);
+            var hasNoLinks = !importPoCodes.Contains(po.Code)
+                             && !paymentPoCodes.Contains(po.Code)
+                             && !contractPoCodes.Contains(po.Code);
+
+            if (isDeletableStatus && isUntouched && hasNoLinks)
+                deletable.Add(po);
+            else
+                skippedCount++;
+        }
+
+        if (deletable.Count > 0)
+        {
+            var poCodes = deletable.Select(p => p.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var items = await db.PurchaseOrderItems
+                .Where(i => poCodes.Contains(i.PoCode))
+                .ToListAsync(ct);
+            if (items.Count > 0)
+                db.PurchaseOrderItems.RemoveRange(items);
+
+            var attachments = await db.PurchaseOrderAttachments
+                .Where(a => poCodes.Contains(a.PoCode))
+                .ToListAsync(ct);
+            if (attachments.Count > 0)
+                db.PurchaseOrderAttachments.RemoveRange(attachments);
+
+            var comments = await db.PurchaseOrderComments
+                .IgnoreQueryFilters()
+                .Where(c => poCodes.Contains(c.PoCode))
+                .ToListAsync(ct);
+            if (comments.Count > 0)
+                db.PurchaseOrderComments.RemoveRange(comments);
+
+            var installments = await db.PurchaseOrderInstallments
+                .Where(inst => poCodes.Contains(inst.PoCode))
+                .ToListAsync(ct);
+            if (installments.Count > 0)
+            {
+                var instIds = installments.Select(i => i.Id).ToHashSet();
+                var instDocs = await db.PurchaseOrderInstallmentDocuments
+                    .Where(d => instIds.Contains(d.InstallmentId))
+                    .ToListAsync(ct);
+                if (instDocs.Count > 0)
+                    db.PurchaseOrderInstallmentDocuments.RemoveRange(instDocs);
+                db.PurchaseOrderInstallments.RemoveRange(installments);
+            }
+
+            db.PurchaseOrders.RemoveRange(deletable);
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (tx is not null)
+            await tx.CommitAsync(ct);
+
+        var hardDeleted = deletable.Count;
+        var total = hardDeleted + skippedCount;
+        return Ok(new AdminClearResultDto(total, hardDeleted, skippedCount,
+            $"Đã xóa {hardDeleted} đơn mua hàng nháp/hủy (giữ lại {skippedCount} đơn đang hoạt động/đã nhận/đã thanh toán)."));
     }
 
     private static string GuessContentType(string fileName)

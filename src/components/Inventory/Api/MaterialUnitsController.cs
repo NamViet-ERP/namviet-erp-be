@@ -12,13 +12,17 @@ using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Common;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
 [ApiController]
 [Route("api/material-units")]
 [Authorize]
-public class MaterialUnitsController(WarehouseDbContext db, IMaterialUnitImportExcelService? excelService = null) : ControllerBase
+public class MaterialUnitsController(
+    WarehouseDbContext db,
+    IMaterialUnitImportExcelService? excelService = null,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     private IMaterialUnitImportExcelService ExcelService => excelService ?? new MaterialUnitImportExcelService(db);
     [HttpGet]
@@ -99,6 +103,54 @@ public class MaterialUnitsController(WarehouseDbContext db, IMaterialUnitImportE
 
         await db.SaveChangesAsync(ct);
         return Ok(new MaterialUnitDto(entity.Id, entity.Name, entity.SortOrder, entity.IsActive));
+    }
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("wms.material_units.delete")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        var units = await db.MaterialUnits.ToListAsync(ct);
+        if (units.Count == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Danh mục đơn vị tính hiện tại đang trống."));
+
+        var usedUnits = (await db.Materials
+            .IgnoreQueryFilters()
+            .Where(m => m.DeletedAt == null && m.Unit != null)
+            .Select(m => m.Unit)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var unused = new List<MaterialUnit>();
+        var archivedCount = 0;
+        var now = DateTime.UtcNow;
+
+        foreach (var unit in units)
+        {
+            if (usedUnits.Contains(unit.Name))
+            {
+                unit.IsActive = false;
+                unit.UpdatedAt = now;
+                archivedCount++;
+            }
+            else
+            {
+                unused.Add(unit);
+            }
+        }
+
+        if (unused.Count > 0)
+            db.MaterialUnits.RemoveRange(unused);
+
+        await db.SaveChangesAsync(ct);
+
+        var hardDeleted = unused.Count;
+        var total = hardDeleted + archivedCount;
+        return Ok(new AdminClearResultDto(total, hardDeleted, archivedCount,
+            $"Đã dọn sạch {total} đơn vị tính ({hardDeleted} xóa vĩnh viễn, {archivedCount} ngừng kích hoạt do có vật tư đang sử dụng)."));
     }
 
     [HttpDelete("{id:int}")]
