@@ -483,5 +483,69 @@ public class PurchasePlanRevisionTests : IDisposable
         Assert.Equal(["KHMH-0001", rev2.Code], rev2Detail.Revisions.Select(r => r.Code).ToArray());
     }
 
+    [Fact]
+    public async Task UnitPriceColumns_UseNumeric28_10_AndPreserve10DecimalScale()
+    {
+        const decimal unitPrice10 = 18454.5454545455m;
+
+        var lineType = _db.Model.FindEntityType(typeof(PurchasePlanLine))!;
+        Assert.Equal("numeric(28,10)", lineType.FindProperty(nameof(PurchasePlanLine.BudgetUnitPrice))!.FindAnnotation("Relational:ColumnType")?.Value);
+        Assert.Equal("numeric(28,10)", lineType.FindProperty(nameof(PurchasePlanLine.ProposalUnitPrice))!.FindAnnotation("Relational:ColumnType")?.Value);
+        Assert.Equal("numeric(28,10)", lineType.FindProperty(nameof(PurchasePlanLine.PurchaseUnitPrice))!.FindAnnotation("Relational:ColumnType")?.Value);
+        Assert.Equal("numeric(28,10)", lineType.FindProperty(nameof(PurchasePlanLine.SelectedUnitPrice))!.FindAnnotation("Relational:ColumnType")?.Value);
+
+        var quoteType = _db.Model.FindEntityType(typeof(PurchasePlanLineQuote))!;
+        Assert.Equal("numeric(28,10)", quoteType.FindProperty(nameof(PurchasePlanLineQuote.UnitPrice))!.FindAnnotation("Relational:ColumnType")?.Value);
+
+        _db.Projects.Add(new Project { ProjectCode = "DA-PREC-01", ProjectName = "Dự án Precision" });
+        _db.MaterialCategories.Add(new MaterialCategory { Id = 99, Name = "Thép", Code = "CAT-99", IsActive = true, Level = 1 });
+        _db.Materials.Add(new Material { MaterialCode = "MAT-PREC-01", MaterialName = "Thép hình", Unit = "kg", CategoryId = 99, IsActive = true });
+        await _db.SaveChangesAsync();
+
+        var created = await _planService.CreateAsync(new CreatePurchasePlanRequest(
+            ProjectCode: "DA-PREC-01",
+            Note: "Precision 10 test",
+            Kind: PurchasePlanKinds.Plan,
+            Lines:
+            [
+                new CreatePurchasePlanLineRequest(
+                    MaterialCode: "MAT-PREC-01",
+                    ProductName: "Thép hình",
+                    Unit: "kg",
+                    Quantity: 9m,
+                    KgPerUnit: 169.57m,
+                    BudgetUnitPrice: unitPrice10,
+                    BudgetAmount: 28164035.45m,
+                    ProposalUnitPrice: unitPrice10,
+                    ProposalAmount: 28164035.45m,
+                    PurchaseUnitPrice: unitPrice10,
+                    PurchaseAmount: 28164035.45m,
+                    SelectedUnitPrice: unitPrice10,
+                    SelectedAmount: 28164035.45m,
+                    Quotes:
+                    [
+                        new CreatePurchasePlanLineQuoteRequest(
+                            SortOrder: 1,
+                            UnitPrice: unitPrice10,
+                            Amount: 28164035.45m,
+                            SupplierName: "NCC Test")
+                    ])
+            ]));
+
+        _db.ChangeTracker.Clear();
+        var reloaded = await _planService.GetByCodeAsync(created.Code);
+        Assert.NotNull(reloaded);
+        var line = Assert.Single(reloaded.Lines);
+        Assert.Equal(unitPrice10, line.BudgetUnitPrice);
+        Assert.Equal(unitPrice10, line.ProposalUnitPrice);
+        Assert.Equal(unitPrice10, line.PurchaseUnitPrice);
+        Assert.Equal(unitPrice10, line.SelectedUnitPrice);
+        var quote = Assert.Single(line.Quotes);
+        Assert.Equal(unitPrice10, quote.UnitPrice);
+
+        var computed = Math.Round(9m * 169.57m * line.PurchaseUnitPrice!.Value, 2, MidpointRounding.AwayFromZero);
+        Assert.Equal(28164035.45m, computed);
+    }
+
     public void Dispose() => _db.Dispose();
 }
