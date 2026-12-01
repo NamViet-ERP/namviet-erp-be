@@ -395,5 +395,93 @@ public class PurchasePlanRevisionTests : IDisposable
         Assert.Contains(orderable.Items, p => p.Code == rev.Code);
     }
 
+    [Fact]
+    public async Task ListAsync_GroupByRoot_ReturnsRepresentativePerFamilyWithPendingMetadata_AndFlatWhenDisabled()
+    {
+        await SeedApprovedPlanAsync();
+        var rev2 = await _planService.ReviseAsync("KHMH-0001");
+
+        // Second family with no approved version: rev1 rejected, rev2 draft
+        var fam2Rev1 = new PurchasePlan
+        {
+            Code = "KHMH-0010",
+            ProjectCode = "DA-REV-01",
+            Kind = PurchasePlanKinds.Plan,
+            Status = PurchasePlanStatuses.Rejected,
+            IsLatestRevision = false,
+            RevisionNumber = 1,
+            CreatedAt = DateTime.UtcNow.AddMinutes(-10),
+            UpdatedAt = DateTime.UtcNow.AddMinutes(-10),
+        };
+        var fam2Rev2 = new PurchasePlan
+        {
+            Code = "KHMH-0011",
+            ProjectCode = "DA-REV-01",
+            Kind = PurchasePlanKinds.Plan,
+            Status = PurchasePlanStatuses.Draft,
+            RootPlanCode = "KHMH-0010",
+            SupersedesPlanCode = "KHMH-0010",
+            IsLatestRevision = false,
+            RevisionNumber = 2,
+            CreatedAt = DateTime.UtcNow.AddMinutes(-5),
+            UpdatedAt = DateTime.UtcNow.AddMinutes(-5),
+        };
+        _db.PurchasePlans.AddRange(fam2Rev1, fam2Rev2);
+        await _db.SaveChangesAsync();
+
+        // groupByRoot: true -> 2 families
+        var grouped = await _planService.ListAsync(
+            1, 20, null, null, null, null, null, null, kind: PurchasePlanKinds.Plan, orderableOnly: false, groupByRoot: true);
+
+        Assert.Equal(2, grouped.TotalCount);
+        Assert.Equal(2, grouped.Items.Count);
+
+        // Family 1: active approved KHMH-0001 is representative, exposes pending draft rev2
+        var fam1Dto = Assert.Single(grouped.Items, i => i.Code == "KHMH-0001");
+        Assert.Equal(2, fam1Dto.RevisionCount);
+        Assert.Equal(rev2.Code, fam1Dto.PendingRevisionCode);
+        Assert.Equal(PurchasePlanStatuses.Draft, fam1Dto.PendingRevisionStatus);
+
+        // Family 2: no approved version -> highest RevisionNumber (KHMH-0011) is representative
+        var fam2Dto = Assert.Single(grouped.Items, i => i.Code == "KHMH-0011");
+        Assert.Equal(2, fam2Dto.RevisionCount);
+        Assert.Null(fam2Dto.PendingRevisionCode);
+        Assert.Null(fam2Dto.PendingRevisionStatus);
+
+        // groupByRoot: false -> flat 4 rows (backward-compatible)
+        var flat = await _planService.ListAsync(
+            1, 20, null, null, null, null, null, null, kind: PurchasePlanKinds.Plan, orderableOnly: false, groupByRoot: false);
+
+        Assert.Equal(4, flat.TotalCount);
+        Assert.Equal(4, flat.Items.Count);
+        Assert.All(flat.Items, i => Assert.Equal(1, i.RevisionCount));
+    }
+
+    [Fact]
+    public async Task GetByCodeAsync_ReturnsRevisionsOrderedByRevisionNumber()
+    {
+        await SeedApprovedPlanAsync();
+        var rev2 = await _planService.ReviseAsync("KHMH-0001");
+
+        var rootDetail = await _planService.GetByCodeAsync("KHMH-0001");
+        Assert.NotNull(rootDetail);
+        Assert.NotNull(rootDetail.Revisions);
+        Assert.Equal(2, rootDetail.Revisions.Count);
+        Assert.Equal("KHMH-0001", rootDetail.Revisions[0].Code);
+        Assert.Equal(1, rootDetail.Revisions[0].RevisionNumber);
+        Assert.Equal(PurchasePlanStatuses.Approved, rootDetail.Revisions[0].Status);
+        Assert.True(rootDetail.Revisions[0].IsLatestRevision);
+        Assert.Equal(rev2.Code, rootDetail.Revisions[1].Code);
+        Assert.Equal(2, rootDetail.Revisions[1].RevisionNumber);
+        Assert.Equal(PurchasePlanStatuses.Draft, rootDetail.Revisions[1].Status);
+        Assert.Equal("KHMH-0001", rootDetail.Revisions[1].SupersedesPlanCode);
+
+        var rev2Detail = await _planService.GetByCodeAsync(rev2.Code);
+        Assert.NotNull(rev2Detail);
+        Assert.NotNull(rev2Detail.Revisions);
+        Assert.Equal(2, rev2Detail.Revisions.Count);
+        Assert.Equal(["KHMH-0001", rev2.Code], rev2Detail.Revisions.Select(r => r.Code).ToArray());
+    }
+
     public void Dispose() => _db.Dispose();
 }

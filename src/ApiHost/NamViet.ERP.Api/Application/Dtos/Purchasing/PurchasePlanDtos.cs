@@ -26,7 +26,22 @@ public record PurchasePlanDto(
     string? RootPlanCode = null,
     string? SupersedesPlanCode = null,
     string? SupersededByPlanCode = null,
-    bool IsLatestRevision = true);
+    bool IsLatestRevision = true,
+    int RevisionCount = 1,
+    string? PendingRevisionCode = null,
+    string? PendingRevisionStatus = null);
+
+public record PurchasePlanRevisionSummaryDto(
+    string Code,
+    int RevisionNumber,
+    string Status,
+    bool IsLatestRevision,
+    DateTime CreatedAt,
+    string? CreatedByName,
+    decimal PurchaseTotal,
+    string? SupersedesPlanCode = null,
+    string? SupersededByPlanCode = null,
+    string? RejectReason = null);
 
 public record PurchasePlanDetailDto(
     string Code,
@@ -58,7 +73,8 @@ public record PurchasePlanDetailDto(
     string? RootPlanCode = null,
     string? SupersedesPlanCode = null,
     string? SupersededByPlanCode = null,
-    bool IsLatestRevision = true);
+    bool IsLatestRevision = true,
+    List<PurchasePlanRevisionSummaryDto>? Revisions = null);
 
 public record PurchasePlanRelatedPoDto(
     string Code,

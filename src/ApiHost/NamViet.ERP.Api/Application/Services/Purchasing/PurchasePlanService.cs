@@ -24,6 +24,7 @@ public interface IPurchasePlanService
         DateOnly? dateTo,
         string? kind = null,
         bool orderableOnly = false,
+        bool groupByRoot = false,
         CancellationToken ct = default);
 
     Task<PurchasePlanDetailDto?> GetByCodeAsync(string code, CancellationToken ct = default);
@@ -66,6 +67,7 @@ public sealed partial class PurchasePlanService(
         DateOnly? dateTo,
         string? kind = null,
         bool orderableOnly = false,
+        bool groupByRoot = false,
         CancellationToken ct = default)
     {
         (page, pageSize) = Paging.Normalize(page, pageSize);
@@ -113,6 +115,108 @@ public sealed partial class PurchasePlanService(
             q = q.Where(p =>
                 (p.Status == PurchasePlanStatuses.Approved || p.Status == PurchasePlanStatuses.ActiveLegacy)
                 && p.Lines.Any(l => l.Quantity > l.OrderedQty));
+
+        if (groupByRoot && string.IsNullOrWhiteSpace(status) && !orderableOnly)
+        {
+            var candidates = await q
+                .Select(p => new
+                {
+                    p.Code,
+                    RootKey = p.RootPlanCode ?? p.Code,
+                    p.Kind,
+                    p.RevisionNumber,
+                    p.Status,
+                    p.IsLatestRevision,
+                    p.CreatedAt,
+                })
+                .ToListAsync(ct);
+
+            var representatives = candidates
+                .GroupBy(p => p.RootKey)
+                .Select(g => g
+                    .OrderByDescending(p =>
+                        p.IsLatestRevision &&
+                        (p.Status == PurchasePlanStatuses.Approved ||
+                         p.Status == PurchasePlanStatuses.ActiveLegacy ||
+                         p.Status == PurchasePlanStatuses.Closed))
+                    .ThenByDescending(p => p.RevisionNumber)
+                    .ThenByDescending(p => p.CreatedAt)
+                    .First())
+                .OrderByDescending(p => p.CreatedAt)
+                .ToList();
+
+            var groupedTotal = representatives.Count;
+            var groupedTotalPages = Math.Max(1, (int)Math.Ceiling(groupedTotal / (double)pageSize));
+            var pagedReps = representatives
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+
+            if (pagedReps.Count == 0)
+            {
+                return new PurchasePlanPagedResponse([], groupedTotal, page, pageSize, groupedTotalPages);
+            }
+
+            var repCodes = pagedReps.Select(r => r.Code).ToList();
+            var pagedRootKeys = pagedReps.Select(r => r.RootKey).Distinct().ToList();
+
+            var plansByCode = await db.PurchasePlans.AsNoTracking()
+                .Include(p => p.Project)
+                .Where(p => repCodes.Contains(p.Code))
+                .ToDictionaryAsync(p => p.Code, ct);
+
+            var groupedPaidByPlan = await LoadPaidTotalsByPlanCodesAsync(repCodes, ct);
+
+            var familyMembers = await db.PurchasePlans.AsNoTracking()
+                .Where(p =>
+                    (p.RootPlanCode != null && pagedRootKeys.Contains(p.RootPlanCode)) ||
+                    pagedRootKeys.Contains(p.Code))
+                .Select(p => new
+                {
+                    p.Code,
+                    RootKey = p.RootPlanCode ?? p.Code,
+                    p.Kind,
+                    p.RevisionNumber,
+                    p.Status,
+                    p.CreatedAt,
+                })
+                .ToListAsync(ct);
+
+            var familyByRootKey = familyMembers
+                .GroupBy(m => m.RootKey)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var groupedDtos = new List<PurchasePlanDto>(pagedReps.Count);
+            foreach (var rep in pagedReps)
+            {
+                if (!plansByCode.TryGetValue(rep.Code, out var plan)) continue;
+
+                var sameKindFamily = familyByRootKey.TryGetValue(rep.RootKey, out var members)
+                    ? members.Where(m => m.Kind == rep.Kind).ToList()
+                    : [];
+
+                var revisionCount = Math.Max(1, sameKindFamily.Count);
+                var pendingRev = sameKindFamily
+                    .Where(m => m.Code != rep.Code &&
+                        (m.RevisionNumber > rep.RevisionNumber ||
+                         m.Status == PurchasePlanStatuses.Draft ||
+                         m.Status == PurchasePlanStatuses.PendingL1 ||
+                         m.Status == PurchasePlanStatuses.PendingL2))
+                    .OrderByDescending(m => m.RevisionNumber)
+                    .ThenByDescending(m => m.CreatedAt)
+                    .FirstOrDefault();
+
+                var paid = groupedPaidByPlan.TryGetValue(plan.Code, out var pAmt) ? pAmt : 0m;
+                groupedDtos.Add(PurchasingMapper.ToPlanDto(plan, paid) with
+                {
+                    RevisionCount = revisionCount,
+                    PendingRevisionCode = pendingRev?.Code,
+                    PendingRevisionStatus = pendingRev?.Status,
+                });
+            }
+
+            return new PurchasePlanPagedResponse(groupedDtos, groupedTotal, page, pageSize, groupedTotalPages);
+        }
 
         var total = await q.CountAsync(ct);
         var items = await q
@@ -171,7 +275,28 @@ public sealed partial class PurchasePlanService(
                 g => g.Key,
                 g => g.Select(x => new PurchasePlanLinePoDto(x.PoCode, x.Ordered, x.Received)).ToList());
 
-        return PurchasingMapper.ToPlanDetailDto(plan, paid, pendingByLineId, posByLineId, relatedOrders);
+        var rootCode = plan.RootPlanCode ?? plan.Code;
+        var revisions = await db.PurchasePlans.AsNoTracking()
+            .Where(p => p.Code == rootCode || p.RootPlanCode == rootCode)
+            .OrderBy(p => p.RevisionNumber)
+            .ThenBy(p => p.CreatedAt)
+            .Select(p => new PurchasePlanRevisionSummaryDto(
+                p.Code,
+                p.RevisionNumber,
+                p.Status,
+                p.IsLatestRevision,
+                p.CreatedAt,
+                p.CreatedByName,
+                p.PurchaseTotal,
+                p.SupersedesPlanCode,
+                p.SupersededByPlanCode,
+                p.RejectReason))
+            .ToListAsync(ct);
+
+        return PurchasingMapper.ToPlanDetailDto(plan, paid, pendingByLineId, posByLineId, relatedOrders) with
+        {
+            Revisions = revisions,
+        };
     }
 
     public async Task<PurchasePlanDetailDto> CreateAsync(CreatePurchasePlanRequest request, CancellationToken ct = default)
