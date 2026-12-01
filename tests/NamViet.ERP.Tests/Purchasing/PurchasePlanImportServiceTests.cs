@@ -1029,6 +1029,57 @@ public class PurchasePlanImportServiceTests
         Assert.Equal(224_001_300m, created.PurchaseTotal);
     }
 
+    [Fact]
+    public async Task CreateAsync_Preserves6DecimalUnitPricePrecision_ForVatExcludedPrices()
+    {
+        await using var db = CreateInMemoryDb();
+        db.Projects.Add(new Project { ProjectCode = "DA-TEST", ProjectName = "Dự án Test" });
+        db.Materials.Add(new Material
+        {
+            MaterialCode = "VT-VAT-01",
+            MaterialName = "Thép tấm SS400",
+            CategoryId = 1,
+            Unit = "Kg",
+            IsActive = true,
+        });
+        await db.SaveChangesAsync();
+
+        var planService = CreatePlanService(db);
+        var created = await planService.CreateAsync(
+            new CreatePurchasePlanRequest(
+                ProjectCode: "DA-TEST",
+                Note: "VAT-excluded unit price precision",
+                Lines:
+                [
+                    new CreatePurchasePlanLineRequest(
+                        MaterialCode: "VT-VAT-01",
+                        ProductName: "Thép tấm SS400",
+                        Unit: "Kg",
+                        Quantity: 2_434m,
+                        ProposalUnitPrice: 26_818.181818m,
+                        ProposalAmount: 65_275_454.55m,
+                        SelectedUnitPrice: 26_818.181818m,
+                        SelectedAmount: 65_275_454.55m,
+                        Quotes:
+                        [
+                            new CreatePurchasePlanLineQuoteRequest(
+                                SortOrder: 1,
+                                UnitPrice: 26_818.181818m,
+                                Amount: 65_275_454.55m,
+                                SupplierName: "NCC Thép")
+                        ])
+                ]),
+            CancellationToken.None);
+
+        var reloaded = await planService.GetByCodeAsync(created.Code);
+        Assert.NotNull(reloaded);
+        var line = Assert.Single(reloaded.Lines);
+        Assert.Equal(26_818.181818m, line.ProposalUnitPrice);
+        Assert.Equal(26_818.181818m, line.SelectedUnitPrice);
+        var quote = Assert.Single(line.Quotes);
+        Assert.Equal(26_818.181818m, quote.UnitPrice);
+    }
+
     private static WarehouseDbContext CreateInMemoryDb()
     {
         var options = new DbContextOptionsBuilder<WarehouseDbContext>()

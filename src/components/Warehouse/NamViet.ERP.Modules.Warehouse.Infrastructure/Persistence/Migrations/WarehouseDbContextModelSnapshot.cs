@@ -2621,7 +2621,7 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric(18,2)");
 
                     b.Property<decimal?>("BudgetUnitPrice")
-                        .HasColumnType("numeric(18,2)");
+                        .HasColumnType("numeric(24,6)");
 
                     b.Property<string>("Category")
                         .HasMaxLength(200)
@@ -2697,7 +2697,7 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(300)");
 
                     b.Property<decimal?>("ProposalUnitPrice")
-                        .HasColumnType("numeric(18,2)");
+                        .HasColumnType("numeric(24,6)");
 
                     b.Property<decimal?>("PurchaseAmount")
                         .HasColumnType("numeric(18,2)");
@@ -2718,7 +2718,7 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(300)");
 
                     b.Property<decimal?>("PurchaseUnitPrice")
-                        .HasColumnType("numeric(18,2)");
+                        .HasColumnType("numeric(24,6)");
 
                     b.Property<decimal>("Quantity")
                         .HasColumnType("numeric(18,4)");
@@ -2740,7 +2740,7 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(300)");
 
                     b.Property<decimal?>("SelectedUnitPrice")
-                        .HasColumnType("numeric(18,2)");
+                        .HasColumnType("numeric(24,6)");
 
                     b.Property<string>("SelectionReason")
                         .HasMaxLength(1000)
@@ -2809,7 +2809,7 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(300)");
 
                     b.Property<decimal?>("UnitPrice")
-                        .HasColumnType("numeric(18,2)");
+                        .HasColumnType("numeric(24,6)");
 
                     b.HasKey("Id");
 
