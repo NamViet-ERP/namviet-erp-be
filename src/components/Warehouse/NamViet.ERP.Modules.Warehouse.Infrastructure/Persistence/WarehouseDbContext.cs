@@ -87,6 +87,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
     public DbSet<PurchaseOrderComment> PurchaseOrderComments => Set<PurchaseOrderComment>();
     public DbSet<PurchaseOrderInstallment> PurchaseOrderInstallments => Set<PurchaseOrderInstallment>();
     public DbSet<PurchaseOrderInstallmentDocument> PurchaseOrderInstallmentDocuments => Set<PurchaseOrderInstallmentDocument>();
+    public DbSet<PurchasePaymentDocType> PurchasePaymentDocTypes => Set<PurchasePaymentDocType>();
     public DbSet<PurchaseDefect> PurchaseDefects => Set<PurchaseDefect>();
     public DbSet<PurchaseDefectItem> PurchaseDefectItems => Set<PurchaseDefectItem>();
     public DbSet<PurchaseDefectAttachment> PurchaseDefectAttachments => Set<PurchaseDefectAttachment>();
@@ -1201,6 +1202,118 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(c => c.IsActive).HasDefaultValue(true);
             e.Property(c => c.SortOrder).HasDefaultValue(0);
             e.HasIndex(c => c.Code).IsUnique();
+        });
+
+        model.Entity<PurchasePaymentDocType>(e =>
+        {
+            e.ToTable("purchasing_payment_doc_types");
+            e.HasKey(d => d.Id);
+            e.Property(d => d.Code).HasMaxLength(50).IsRequired();
+            e.HasIndex(d => d.Code).IsUnique();
+            e.Property(d => d.Name).HasMaxLength(150).IsRequired();
+            e.Property(d => d.Description).HasMaxLength(500);
+            e.Property(d => d.SortOrder).HasDefaultValue(0);
+            e.Property(d => d.IsActive).HasDefaultValue(true);
+            e.Property(d => d.IsSystem).HasDefaultValue(false);
+
+            var seededAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            e.HasData(
+                new PurchasePaymentDocType
+                {
+                    Id = 1,
+                    Code = "CO",
+                    Name = "C/O",
+                    Description = "Giấy chứng nhận xuất xứ (Certificate of Origin)",
+                    SortOrder = 1,
+                    IsActive = true,
+                    IsSystem = true,
+                    CreatedAt = seededAt,
+                    UpdatedAt = seededAt,
+                },
+                new PurchasePaymentDocType
+                {
+                    Id = 2,
+                    Code = "CQ",
+                    Name = "C/Q",
+                    Description = "Giấy chứng nhận chất lượng (Certificate of Quality)",
+                    SortOrder = 2,
+                    IsActive = true,
+                    IsSystem = true,
+                    CreatedAt = seededAt,
+                    UpdatedAt = seededAt,
+                },
+                new PurchasePaymentDocType
+                {
+                    Id = 3,
+                    Code = "DNTT",
+                    Name = "Đề nghị thanh toán",
+                    Description = "Phiếu đề nghị thanh toán",
+                    SortOrder = 3,
+                    IsActive = true,
+                    IsSystem = true,
+                    CreatedAt = seededAt,
+                    UpdatedAt = seededAt,
+                },
+                new PurchasePaymentDocType
+                {
+                    Id = 4,
+                    Code = "CONTRACT",
+                    Name = "Hợp đồng",
+                    Description = "Hợp đồng mua bán / nguyên tắc",
+                    SortOrder = 4,
+                    IsActive = true,
+                    IsSystem = true,
+                    CreatedAt = seededAt,
+                    UpdatedAt = seededAt,
+                },
+                new PurchasePaymentDocType
+                {
+                    Id = 5,
+                    Code = "INVOICE",
+                    Name = "Hóa đơn",
+                    Description = "Hóa đơn tài chính / VAT",
+                    SortOrder = 5,
+                    IsActive = true,
+                    IsSystem = true,
+                    CreatedAt = seededAt,
+                    UpdatedAt = seededAt,
+                },
+                new PurchasePaymentDocType
+                {
+                    Id = 6,
+                    Code = "BBNT",
+                    Name = "Biên bản nghiệm thu",
+                    Description = "Biên bản nghiệm thu hoàn thành / chất lượng",
+                    SortOrder = 6,
+                    IsActive = true,
+                    IsSystem = true,
+                    CreatedAt = seededAt,
+                    UpdatedAt = seededAt,
+                },
+                new PurchasePaymentDocType
+                {
+                    Id = 7,
+                    Code = "BBGH",
+                    Name = "Biên bản giao hàng",
+                    Description = "Biên bản giao nhận hàng hóa",
+                    SortOrder = 7,
+                    IsActive = true,
+                    IsSystem = true,
+                    CreatedAt = seededAt,
+                    UpdatedAt = seededAt,
+                },
+                new PurchasePaymentDocType
+                {
+                    Id = 8,
+                    Code = "OTHER",
+                    Name = "Khác",
+                    Description = "Chứng từ khác",
+                    SortOrder = 8,
+                    IsActive = true,
+                    IsSystem = true,
+                    CreatedAt = seededAt,
+                    UpdatedAt = seededAt,
+                });
         });
     }
 }

@@ -171,6 +171,7 @@ public static class RolePermissionTemplates
         "purchasing.pricebook.view",
         "purchasing.pricebook.update",
         "purchasing.settings.view",
+        "purchasing.settings.update",
         "wms.suppliers.view:all",
         "wms.projects.view:all",
     ];

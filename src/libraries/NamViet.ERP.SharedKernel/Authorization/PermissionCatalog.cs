@@ -173,6 +173,7 @@ public static class PermissionCatalog
         new("purchasing.pricebook.view", "Purchasing", "PriceBook", "Xem sổ giá và phân tích"),
         new("purchasing.pricebook.update", "Purchasing", "PriceBook", "Cập nhật giá bán / giá chào dự án"),
         new("purchasing.settings.view", "Purchasing", "Settings", "Xem thiết lập mua hàng"),
+        new("purchasing.settings.update", "Purchasing", "Settings", "Cập nhật thiết lập mua hàng"),
     ];
 
     public static IReadOnlySet<string> All { get; } =
