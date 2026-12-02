@@ -3,6 +3,7 @@ using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Common;
 using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
@@ -43,11 +44,12 @@ public sealed class PurchasePriceBookService(
         var materialsQuery = db.Materials.AsNoTracking().Where(m => m.IsActive);
         if (categoryIds is not null)
             materialsQuery = materialsQuery.Where(m => categoryIds.Contains(m.CategoryId));
-        if (!string.IsNullOrWhiteSpace(search))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
-            var q = search.Trim().ToLowerInvariant();
             materialsQuery = materialsQuery.Where(m =>
-                m.MaterialCode.ToLower().Contains(q) || m.MaterialName.ToLower().Contains(q));
+                VietnameseTextSearch.Fold(m.MaterialCode).Contains(q)
+                || VietnameseTextSearch.Fold(m.MaterialName).Contains(q));
         }
 
         var materials = await materialsQuery

@@ -12,4 +12,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\..\libraries\EfCore\VietnameseTextSearchModelBuilderExtensions.cs" Link="Persistence\VietnameseTextSearchModelBuilderExtensions.cs" />
+  </ItemGroup>
 </Project>

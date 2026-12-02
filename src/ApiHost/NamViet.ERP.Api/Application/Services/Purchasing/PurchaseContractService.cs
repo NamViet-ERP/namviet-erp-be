@@ -74,15 +74,15 @@ public sealed class PurchaseContractService(
         if (!string.IsNullOrWhiteSpace(status))
             query = query.Where(c => c.Status.ToLower() == status.Trim().ToLower());
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
-            var q = search.Trim().ToLowerInvariant();
             query = query.Where(c =>
-                c.Code.ToLower().Contains(q)
-                || c.ContractNo.ToLower().Contains(q)
-                || c.Title.ToLower().Contains(q)
-                || (c.SupplierName != null && c.SupplierName.ToLower().Contains(q))
-                || (c.PoCode != null && c.PoCode.ToLower().Contains(q)));
+                VietnameseTextSearch.Fold(c.Code).Contains(q)
+                || VietnameseTextSearch.Fold(c.ContractNo).Contains(q)
+                || VietnameseTextSearch.Fold(c.Title).Contains(q)
+                || VietnameseTextSearch.Fold(c.SupplierName).Contains(q)
+                || VietnameseTextSearch.Fold(c.PoCode).Contains(q));
         }
 
         var total = await query.CountAsync(ct);

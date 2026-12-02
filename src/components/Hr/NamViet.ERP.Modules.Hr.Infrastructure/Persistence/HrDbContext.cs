@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Modules.Hr.Domain.Entities;
+using NamViet.ERP.SharedKernel.Persistence;
 
 namespace NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
 
@@ -37,6 +38,7 @@ public class HrDbContext(DbContextOptions<HrDbContext> options) : DbContext(opti
     {
         base.OnModelCreating(model);
         model.HasDefaultSchema("hr");
+        model.RegisterVietnameseTextSearch(Database);
 
         model.Entity<Branch>(e =>
         {

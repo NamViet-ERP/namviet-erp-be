@@ -140,8 +140,13 @@ public class ProjectsController(
     {
         (page, pageSize) = Paging.Normalize(page, pageSize);
         var query = db.Projects.AsQueryable();
-        if (!string.IsNullOrWhiteSpace(search))
-            query = query.Where(p => p.ProjectName.Contains(search) || p.ProjectCode.Contains(search));
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
+        {
+            query = query.Where(p =>
+                VietnameseTextSearch.Fold(p.ProjectName).Contains(q)
+                || VietnameseTextSearch.Fold(p.ProjectCode).Contains(q));
+        }
         if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ProjectStatus>(status, out var s))
             query = query.Where(p => p.Status == s);
 

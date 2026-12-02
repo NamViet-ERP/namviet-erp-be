@@ -45,14 +45,14 @@ public sealed class SupplierEvaluationService(
             query = query.Where(v => v.Period == p);
         }
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
-            var q = search.Trim();
             query = query.Where(v =>
-                EF.Functions.ILike(v.Supplier!.SupplierName, $"%{q}%")
-                || EF.Functions.ILike(v.Period, $"%{q}%")
-                || EF.Functions.ILike(v.Grade, $"%{q}%")
-                || (v.Note != null && EF.Functions.ILike(v.Note, $"%{q}%")));
+                (v.Supplier != null && VietnameseTextSearch.Fold(v.Supplier.SupplierName).Contains(q))
+                || VietnameseTextSearch.Fold(v.Period).Contains(q)
+                || VietnameseTextSearch.Fold(v.Grade).Contains(q)
+                || VietnameseTextSearch.Fold(v.Note).Contains(q));
         }
 
         var total = await query.CountAsync(ct);

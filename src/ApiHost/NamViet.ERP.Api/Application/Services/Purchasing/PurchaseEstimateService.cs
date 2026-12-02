@@ -64,11 +64,12 @@ public sealed partial class PurchaseEstimateService(
         var query = db.PurchaseEstimates.AsNoTracking().AsQueryable();
         if (!string.IsNullOrWhiteSpace(projectCode))
             query = query.Where(e => e.ProjectCode == projectCode.Trim());
-        if (!string.IsNullOrWhiteSpace(search))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
-            var q = search.Trim().ToLowerInvariant();
             query = query.Where(e =>
-                e.Code.ToLower().Contains(q) || e.Title.ToLower().Contains(q));
+                VietnameseTextSearch.Fold(e.Code).Contains(q)
+                || VietnameseTextSearch.Fold(e.Title).Contains(q));
         }
 
         var total = await query.CountAsync(ct);

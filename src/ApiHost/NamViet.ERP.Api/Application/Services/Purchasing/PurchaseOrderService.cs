@@ -56,14 +56,14 @@ public sealed partial class PurchaseOrderService(
             q = q.Where(o => o.PaymentStatus == paymentStatus.Trim());
         if (paymentWarning is not null)
             q = q.Where(o => o.PaymentWarning == paymentWarning.Value);
-        if (!string.IsNullOrWhiteSpace(search))
+        var s = VietnameseTextSearch.Fold(search);
+        if (s.Length > 0)
         {
-            var s = search.Trim();
             q = q.Where(o =>
-                o.Code.Contains(s) ||
-                o.PlanCode.Contains(s) ||
-                (o.SupplierNameSnapshot != null && o.SupplierNameSnapshot.Contains(s)) ||
-                (o.Note != null && o.Note.Contains(s)));
+                VietnameseTextSearch.Fold(o.Code).Contains(s) ||
+                VietnameseTextSearch.Fold(o.PlanCode).Contains(s) ||
+                VietnameseTextSearch.Fold(o.SupplierNameSnapshot).Contains(s) ||
+                VietnameseTextSearch.Fold(o.Note).Contains(s));
         }
 
         var total = await q.CountAsync(ct);

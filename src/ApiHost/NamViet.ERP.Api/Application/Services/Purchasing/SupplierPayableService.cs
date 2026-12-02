@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Common;
 using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
@@ -303,15 +304,15 @@ public sealed class SupplierPayableService(WarehouseDbContext db) : ISupplierPay
             }
         }
 
-        var q = search?.Trim();
-        if (!string.IsNullOrWhiteSpace(q))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
             lines = lines.Where(l =>
-                (l.PoCode?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (l.PaymentCode?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (l.SupplierName?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (l.SupplierCode?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (l.ProjectCode?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false));
+                VietnameseTextSearch.Fold(l.PoCode).Contains(q, StringComparison.Ordinal)
+                || VietnameseTextSearch.Fold(l.PaymentCode).Contains(q, StringComparison.Ordinal)
+                || VietnameseTextSearch.Fold(l.SupplierName).Contains(q, StringComparison.Ordinal)
+                || VietnameseTextSearch.Fold(l.SupplierCode).Contains(q, StringComparison.Ordinal)
+                || VietnameseTextSearch.Fold(l.ProjectCode).Contains(q, StringComparison.Ordinal));
         }
 
         return lines.ToList();

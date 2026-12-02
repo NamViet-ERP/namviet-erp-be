@@ -28,15 +28,15 @@ public sealed class SupplierContactService(WarehouseDbContext db) : ISupplierCon
         if (supplierId is int sid)
             query = query.Where(c => c.SupplierId == sid);
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
-            var q = search.Trim();
             query = query.Where(c =>
-                EF.Functions.ILike(c.FullName, $"%{q}%")
-                || (c.Phone != null && EF.Functions.ILike(c.Phone, $"%{q}%"))
-                || (c.Email != null && EF.Functions.ILike(c.Email, $"%{q}%"))
-                || (c.Position != null && EF.Functions.ILike(c.Position, $"%{q}%"))
-                || EF.Functions.ILike(c.Supplier!.SupplierName, $"%{q}%"));
+                VietnameseTextSearch.Fold(c.FullName).Contains(q)
+                || VietnameseTextSearch.Fold(c.Phone).Contains(q)
+                || VietnameseTextSearch.Fold(c.Email).Contains(q)
+                || VietnameseTextSearch.Fold(c.Position).Contains(q)
+                || (c.Supplier != null && VietnameseTextSearch.Fold(c.Supplier.SupplierName).Contains(q)));
         }
 
         var total = await query.CountAsync(ct);

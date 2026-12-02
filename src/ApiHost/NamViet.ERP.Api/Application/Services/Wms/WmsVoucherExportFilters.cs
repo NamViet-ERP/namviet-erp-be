@@ -1,6 +1,8 @@
+using NamViet.ERP.SharedKernel.Common;
+
 namespace NamViet.ERP.Api.Application.Services.Wms;
 
-internal static class WmsVoucherExportFilters
+public static class WmsVoucherExportFilters
 {
     public static List<T> FilterRows<T>(
         IReadOnlyList<T> rows,
@@ -17,16 +19,12 @@ internal static class WmsVoucherExportFilters
             query = query.Where(row => string.Equals(statusSelector(row), normalized, StringComparison.OrdinalIgnoreCase));
         }
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var needle = VietnameseTextSearch.Fold(search);
+        if (needle.Length > 0)
         {
-            var needle = search.Trim().ToLowerInvariant();
             query = query.Where(row =>
                 searchSelectors.Any(selector =>
-                {
-                    var value = selector(row);
-                    return !string.IsNullOrWhiteSpace(value)
-                           && value.Contains(needle, StringComparison.OrdinalIgnoreCase);
-                }));
+                    VietnameseTextSearch.Fold(selector(row)).Contains(needle, StringComparison.Ordinal)));
         }
 
         return query.ToList();

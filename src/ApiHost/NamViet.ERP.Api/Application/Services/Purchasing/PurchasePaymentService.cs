@@ -53,14 +53,14 @@ public sealed class PurchasePaymentService(
             q = q.Where(p => p.PoCode == poCode.Trim());
         if (!string.IsNullOrWhiteSpace(status))
             q = q.Where(p => p.Status == status.Trim());
-        if (!string.IsNullOrWhiteSpace(search))
+        var s = VietnameseTextSearch.Fold(search);
+        if (s.Length > 0)
         {
-            var s = search.Trim();
             q = q.Where(p =>
-                p.Code.Contains(s) ||
-                p.PoCode.Contains(s) ||
-                (p.SupplierNameSnapshot != null && p.SupplierNameSnapshot.Contains(s)) ||
-                (p.InvoiceNo != null && p.InvoiceNo.Contains(s)));
+                VietnameseTextSearch.Fold(p.Code).Contains(s) ||
+                VietnameseTextSearch.Fold(p.PoCode).Contains(s) ||
+                VietnameseTextSearch.Fold(p.SupplierNameSnapshot).Contains(s) ||
+                VietnameseTextSearch.Fold(p.InvoiceNo).Contains(s));
         }
 
         var total = await q.CountAsync(ct);

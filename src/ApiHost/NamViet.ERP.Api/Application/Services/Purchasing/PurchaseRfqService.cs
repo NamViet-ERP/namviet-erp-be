@@ -74,13 +74,13 @@ public sealed class PurchaseRfqService(WarehouseDbContext db) : IPurchaseRfqServ
             query = query.Where(q => q.QuoteDate >= from && q.QuoteDate <= to);
         }
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var s = VietnameseTextSearch.Fold(search);
+        if (s.Length > 0)
         {
-            var s = search.Trim().ToLowerInvariant();
             query = query.Where(q =>
-                q.MaterialCode.ToLower().Contains(s)
-                || q.MaterialName.ToLower().Contains(s)
-                || q.SupplierName.ToLower().Contains(s));
+                VietnameseTextSearch.Fold(q.MaterialCode).Contains(s)
+                || VietnameseTextSearch.Fold(q.MaterialName).Contains(s)
+                || VietnameseTextSearch.Fold(q.SupplierName).Contains(s));
         }
 
         var total = await query.CountAsync(ct);

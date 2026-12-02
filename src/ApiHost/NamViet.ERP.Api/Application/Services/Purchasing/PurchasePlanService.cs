@@ -82,8 +82,9 @@ public sealed partial class PurchasePlanService(
             q = q.Where(p => p.Kind == k);
         }
 
-        if (!string.IsNullOrWhiteSpace(code))
-            q = q.Where(p => p.Code.Contains(code.Trim()));
+        var foldedCode = VietnameseTextSearch.Fold(code);
+        if (foldedCode.Length > 0)
+            q = q.Where(p => VietnameseTextSearch.Fold(p.Code).Contains(foldedCode));
         if (!string.IsNullOrWhiteSpace(projectCode))
             q = q.Where(p => p.ProjectCode == projectCode.Trim());
         if (!string.IsNullOrWhiteSpace(status))
@@ -100,14 +101,14 @@ public sealed partial class PurchasePlanService(
             q = q.Where(p => p.CreatedAt <= to);
         }
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var s = VietnameseTextSearch.Fold(search);
+        if (s.Length > 0)
         {
-            var s = search.Trim();
             q = q.Where(p =>
-                p.Code.Contains(s) ||
-                p.ProjectCode.Contains(s) ||
-                (p.Note != null && p.Note.Contains(s)) ||
-                (p.Project != null && p.Project.ProjectName.Contains(s)));
+                VietnameseTextSearch.Fold(p.Code).Contains(s) ||
+                VietnameseTextSearch.Fold(p.ProjectCode).Contains(s) ||
+                VietnameseTextSearch.Fold(p.Note).Contains(s) ||
+                (p.Project != null && VietnameseTextSearch.Fold(p.Project.ProjectName).Contains(s)));
         }
 
         // Chỉ phiếu đã duyệt còn ít nhất 1 dòng Quantity > OrderedQty (còn đặt được).

@@ -8,6 +8,7 @@ using NamViet.ERP.Modules.Hr.Domain.Entities;
 using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Identity.Domain.Entities;
 using NamViet.ERP.Modules.Identity.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Api.Application.Services.Admin;
 
@@ -234,8 +235,7 @@ public class AdminUserQueryService(
     }
 
     private static bool ContainsIgnoreCase(string? value, string query)
-        => !string.IsNullOrEmpty(value) &&
-           value.Contains(query, StringComparison.OrdinalIgnoreCase);
+        => VietnameseTextSearch.Contains(value, query);
 
     private async Task<UserLookups> BuildLookupsAsync(List<ApplicationUser> users, CancellationToken ct)
     {

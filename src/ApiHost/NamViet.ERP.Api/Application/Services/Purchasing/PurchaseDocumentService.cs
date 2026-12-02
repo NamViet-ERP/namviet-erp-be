@@ -59,13 +59,13 @@ public sealed class PurchaseDocumentService(WarehouseDbContext db) : IPurchaseDo
             query = query.Where(x => x.a.DocType.ToLower() == type);
         }
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
-            var q = search.Trim().ToLowerInvariant();
             query = query.Where(x =>
-                x.a.FileName.ToLower().Contains(q)
-                || x.a.PoCode.ToLower().Contains(q)
-                || (x.o.SupplierNameSnapshot != null && x.o.SupplierNameSnapshot.ToLower().Contains(q)));
+                VietnameseTextSearch.Fold(x.a.FileName).Contains(q)
+                || VietnameseTextSearch.Fold(x.a.PoCode).Contains(q)
+                || VietnameseTextSearch.Fold(x.o.SupplierNameSnapshot).Contains(q));
         }
 
         var total = await query.CountAsync(ct);

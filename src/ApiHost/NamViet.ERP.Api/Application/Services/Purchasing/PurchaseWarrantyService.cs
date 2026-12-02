@@ -3,6 +3,7 @@ using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Common;
 using NamViet.ERP.SharedKernel.Interfaces;
 using NamViet.ERP.SharedKernel.Time;
 
@@ -78,16 +79,16 @@ public sealed class PurchaseWarrantyService(
             query = query.Where(w => w.SupplierId == sid);
         if (!string.IsNullOrWhiteSpace(status))
             query = query.Where(w => w.Status == status.Trim().ToLowerInvariant());
-        if (!string.IsNullOrWhiteSpace(search))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
-            var q = search.Trim().ToLowerInvariant();
             query = query.Where(w =>
-                w.Code.ToLower().Contains(q)
-                || w.PoCode.ToLower().Contains(q)
-                || w.MaterialName.ToLower().Contains(q)
-                || (w.MaterialCode != null && w.MaterialCode.ToLower().Contains(q))
-                || (w.SupplierName != null && w.SupplierName.ToLower().Contains(q))
-                || (w.ProjectCode != null && w.ProjectCode.ToLower().Contains(q)));
+                VietnameseTextSearch.Fold(w.Code).Contains(q)
+                || VietnameseTextSearch.Fold(w.PoCode).Contains(q)
+                || VietnameseTextSearch.Fold(w.MaterialName).Contains(q)
+                || VietnameseTextSearch.Fold(w.MaterialCode).Contains(q)
+                || VietnameseTextSearch.Fold(w.SupplierName).Contains(q)
+                || VietnameseTextSearch.Fold(w.ProjectCode).Contains(q));
         }
 
         var rows = await query
@@ -150,19 +151,19 @@ public sealed class PurchaseWarrantyService(
             var st = status.Trim().ToLowerInvariant();
             query = query.Where(c => c.Status == st);
         }
-        if (!string.IsNullOrWhiteSpace(search))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
-            var q = search.Trim().ToLowerInvariant();
             query = query.Where(c =>
-                c.TicketCode.ToLower().Contains(q)
-                || c.Reason.ToLower().Contains(q)
+                VietnameseTextSearch.Fold(c.TicketCode).Contains(q)
+                || VietnameseTextSearch.Fold(c.Reason).Contains(q)
                 || (c.Warranty != null && (
-                    c.Warranty.Code.ToLower().Contains(q)
-                    || c.Warranty.PoCode.ToLower().Contains(q)
-                    || c.Warranty.MaterialName.ToLower().Contains(q)
-                    || (c.Warranty.MaterialCode != null && c.Warranty.MaterialCode.ToLower().Contains(q))
-                    || (c.Warranty.SupplierName != null && c.Warranty.SupplierName.ToLower().Contains(q))
-                    || (c.Warranty.ProjectCode != null && c.Warranty.ProjectCode.ToLower().Contains(q)))));
+                    VietnameseTextSearch.Fold(c.Warranty.Code).Contains(q)
+                    || VietnameseTextSearch.Fold(c.Warranty.PoCode).Contains(q)
+                    || VietnameseTextSearch.Fold(c.Warranty.MaterialName).Contains(q)
+                    || VietnameseTextSearch.Fold(c.Warranty.MaterialCode).Contains(q)
+                    || VietnameseTextSearch.Fold(c.Warranty.SupplierName).Contains(q)
+                    || VietnameseTextSearch.Fold(c.Warranty.ProjectCode).Contains(q))));
         }
 
         var rows = await query

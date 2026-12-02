@@ -59,13 +59,13 @@ public class CandidatesController(
 
         var query = baseQuery;
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var term = VietnameseTextSearch.Fold(search);
+        if (term.Length > 0)
         {
-            var term = search.Trim();
             query = query.Where(c =>
-                c.FullName.Contains(term) ||
-                c.Phone.Contains(term) ||
-                c.Email.Contains(term));
+                VietnameseTextSearch.Fold(c.FullName).Contains(term) ||
+                VietnameseTextSearch.Fold(c.Phone).Contains(term) ||
+                VietnameseTextSearch.Fold(c.Email).Contains(term));
         }
 
         if (!string.IsNullOrWhiteSpace(position))

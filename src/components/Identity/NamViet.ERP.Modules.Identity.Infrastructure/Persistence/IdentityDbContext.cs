@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Modules.Identity.Domain.Entities;
+using NamViet.ERP.SharedKernel.Persistence;
 
 namespace NamViet.ERP.Modules.Identity.Infrastructure.Persistence;
 
@@ -15,6 +16,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
         base.OnModelCreating(builder);
 
         builder.HasDefaultSchema("identity");
+        builder.RegisterVietnameseTextSearch(Database);
 
         builder.Entity<ApplicationUser>(e =>
         {

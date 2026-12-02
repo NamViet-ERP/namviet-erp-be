@@ -74,8 +74,13 @@ public class MaterialsController(
             query = query.Where(m => m.IsActive);
         }
 
-        if (!string.IsNullOrWhiteSpace(search))
-            query = query.Where(m => m.MaterialName.Contains(search) || m.MaterialCode.Contains(search));
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
+        {
+            query = query.Where(m =>
+                VietnameseTextSearch.Fold(m.MaterialName).Contains(q)
+                || VietnameseTextSearch.Fold(m.MaterialCode).Contains(q));
+        }
 
         var matchingIds = hasPathFilter
             ? MaterialCategoryHelper.CollectCategoryIdsMatchingPathFilter(

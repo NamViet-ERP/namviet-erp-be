@@ -7,6 +7,7 @@ using NamViet.ERP.Api.Application.Validators;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Hr.Domain.Entities;
 using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Api.Controllers.Hr;
 
@@ -38,11 +39,9 @@ public class RecruitmentCostsController(
             query = query.Where(c => c.Source == s);
         }
 
-        if (!string.IsNullOrWhiteSpace(position))
-        {
-            var p = position.Trim();
-            query = query.Where(c => c.PositionName != null && c.PositionName.Contains(p));
-        }
+        var p = VietnameseTextSearch.Fold(position);
+        if (p.Length > 0)
+            query = query.Where(c => VietnameseTextSearch.Fold(c.PositionName).Contains(p));
 
         if (year.HasValue)
             query = query.Where(c => c.PaymentYear == year);

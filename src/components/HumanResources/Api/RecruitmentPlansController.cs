@@ -6,6 +6,7 @@ using NamViet.ERP.Api.Application.Dtos.Hr;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Hr.Domain.Entities;
 using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Api.Controllers.Hr;
 
@@ -38,11 +39,9 @@ public class RecruitmentPlansController(
             query = query.Where(p => p.Status == normalized);
         }
 
-        if (!string.IsNullOrWhiteSpace(period))
-        {
-            var p = period.Trim();
-            query = query.Where(plan => plan.Period != null && plan.Period.Contains(p));
-        }
+        var p = VietnameseTextSearch.Fold(period);
+        if (p.Length > 0)
+            query = query.Where(plan => VietnameseTextSearch.Fold(plan.Period).Contains(p));
 
         if (!string.IsNullOrWhiteSpace(openMonth) && TryParseYearMonth(openMonth, out var year, out var month))
         {
@@ -81,7 +80,7 @@ public class RecruitmentPlansController(
             .Select(g => new { PlanId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.PlanId, x => x.Count, ct);
 
-        var departmentFilter = department?.Trim();
+        var departmentFilter = VietnameseTextSearch.Fold(department);
         var items = plans
             .Select(plan =>
             {
@@ -90,8 +89,8 @@ public class RecruitmentPlansController(
             })
             .Where(x =>
                 departmentId.HasValue
-                || string.IsNullOrWhiteSpace(departmentFilter)
-                || x.departmentName.Contains(departmentFilter, StringComparison.OrdinalIgnoreCase))
+                || departmentFilter.Length == 0
+                || VietnameseTextSearch.Fold(x.departmentName).Contains(departmentFilter, StringComparison.Ordinal))
             .Select(x => ToDto(
                 x.plan,
                 x.departmentName,

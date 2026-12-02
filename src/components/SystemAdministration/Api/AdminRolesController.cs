@@ -9,6 +9,7 @@ using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Identity.Application.Abstractions;
 using NamViet.ERP.Modules.Identity.Domain.Entities;
 using NamViet.ERP.SharedKernel.Authorization;
+using NamViet.ERP.SharedKernel.Common;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -180,8 +181,7 @@ public class AdminRolesController(
     }
 
     private static bool ContainsIgnoreCase(string? value, string query)
-        => !string.IsNullOrEmpty(value) &&
-           value.Contains(query, StringComparison.OrdinalIgnoreCase);
+        => VietnameseTextSearch.Contains(value, query);
 
     private async Task<ApplicationRole?> FindRoleByClientCodeAsync(string code, CancellationToken ct)
     {

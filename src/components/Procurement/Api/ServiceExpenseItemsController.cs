@@ -77,13 +77,13 @@ public class ServiceExpenseItemsController(
             .AsNoTracking()
             .Where(s => s.DeletedAt == null);
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
-            var pattern = $"%{search.Trim()}%";
             query = query.Where(s =>
-                EF.Functions.ILike(s.Code, pattern) ||
-                EF.Functions.ILike(s.Name, pattern) ||
-                (s.Description != null && EF.Functions.ILike(s.Description, pattern)));
+                VietnameseTextSearch.Fold(s.Code).Contains(q)
+                || VietnameseTextSearch.Fold(s.Name).Contains(q)
+                || VietnameseTextSearch.Fold(s.Description).Contains(q));
         }
 
         if (!string.IsNullOrWhiteSpace(type))

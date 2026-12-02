@@ -3,6 +3,7 @@ using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Converters;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.SharedKernel.Common;
+using NamViet.ERP.SharedKernel.Persistence;
 using System.Text.Json;
 
 namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -111,6 +112,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
     {
         base.OnModelCreating(model);
         model.HasDefaultSchema("warehouse");
+        model.RegisterVietnameseTextSearch(Database);
 
         // Bind the actual project key, rather than EF's nullable shadow ProjectCode1.
         model.Entity<ProjectDocument>().HasOne(x => x.Project).WithMany()

@@ -6,6 +6,7 @@ using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Identity.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.SharedKernel.Authorization;
+using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
@@ -29,13 +30,13 @@ public class WarehouseKeepersController(UserManager<ApplicationUser> userManager
 
         var query = userManager.Users.Where(u => u.DeletedAt == null && u.IsActive);
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
         {
-            var q = search.Trim();
             query = query.Where(u =>
-                (u.Name != null && EF.Functions.ILike(u.Name, $"%{q}%"))
-                || (u.Email != null && EF.Functions.ILike(u.Email, $"%{q}%"))
-                || (u.EmployeeCode != null && EF.Functions.ILike(u.EmployeeCode, $"%{q}%")));
+                VietnameseTextSearch.Fold(u.Name).Contains(q)
+                || VietnameseTextSearch.Fold(u.Email).Contains(q)
+                || VietnameseTextSearch.Fold(u.EmployeeCode).Contains(q));
         }
 
         var allUsers = await query.ToListAsync(ct);

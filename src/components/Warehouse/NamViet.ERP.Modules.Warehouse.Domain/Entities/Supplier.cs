@@ -1,5 +1,4 @@
-using System.Globalization;
-using System.Text;
+using NamViet.ERP.SharedKernel.Common;
 using NamViet.ERP.SharedKernel.Entities;
 
 namespace NamViet.ERP.Modules.Warehouse.Domain.Entities;
@@ -57,21 +56,7 @@ public class Supplier : BaseEntity
     }
 
     /// <summary>So khớp tên không phân biệt hoa thường / dấu / khoảng trắng thừa.</summary>
-    public static string FoldName(string? name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
-
-        var collapsed = string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries));
-        var formD = collapsed.Normalize(NormalizationForm.FormD);
-        var sb = new StringBuilder(formD.Length);
-        foreach (var ch in formD)
-        {
-            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
-                sb.Append(ch);
-        }
-
-        return sb.ToString().Normalize(NormalizationForm.FormC).ToLowerInvariant().Replace('đ', 'd');
-    }
+    public static string FoldName(string? name) => VietnameseTextSearch.Fold(name);
 
     public static bool SameFoldedName(string? a, string? b)
     {

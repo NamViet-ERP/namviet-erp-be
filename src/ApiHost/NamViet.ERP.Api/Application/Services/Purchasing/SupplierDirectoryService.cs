@@ -106,8 +106,14 @@ public sealed class SupplierDirectoryService(
     {
         (page, pageSize) = Paging.Normalize(page, pageSize);
         var query = db.Suppliers.AsQueryable();
-        if (!string.IsNullOrWhiteSpace(search))
-            query = query.Where(s => s.SupplierName.Contains(search) || s.SupplierCode.Contains(search) || (s.TaxCode != null && s.TaxCode.Contains(search)));
+        var q = VietnameseTextSearch.Fold(search);
+        if (q.Length > 0)
+        {
+            query = query.Where(s =>
+                VietnameseTextSearch.Fold(s.SupplierName).Contains(q)
+                || VietnameseTextSearch.Fold(s.SupplierCode).Contains(q)
+                || VietnameseTextSearch.Fold(s.TaxCode).Contains(q));
+        }
         if (!string.IsNullOrWhiteSpace(rating))
             query = query.Where(s => s.Rating == rating);
         if (isBlacklisted is bool bl)

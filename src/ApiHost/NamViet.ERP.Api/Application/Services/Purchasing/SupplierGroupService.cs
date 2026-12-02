@@ -96,7 +96,8 @@ public sealed class SupplierGroupService(WarehouseDbContext db) : ISupplierGroup
                 g.Id, g.Name, g.Description, supplierCount, g.ParentGroupId, null, childCount);
         }
 
-        var q = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+        var foldedQuery = VietnameseTextSearch.Fold(search);
+        var q = foldedQuery.Length == 0 ? null : foldedQuery;
         var roots = allGroups
             .Where(g => g.ParentGroupId == null)
             .OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
@@ -574,9 +575,9 @@ public sealed class SupplierGroupService(WarehouseDbContext db) : ISupplierGroup
         return normalized;
     }
 
-    private static bool MatchesSearch(GroupRow group, string query) =>
-        group.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || (group.Description != null && group.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
+    private static bool MatchesSearch(GroupRow group, string foldedQuery) =>
+        VietnameseTextSearch.Fold(group.Name).Contains(foldedQuery, StringComparison.Ordinal)
+        || VietnameseTextSearch.Fold(group.Description).Contains(foldedQuery, StringComparison.Ordinal);
 
     private async Task EnsureGroupExistsAsync(int groupId, CancellationToken ct)
     {

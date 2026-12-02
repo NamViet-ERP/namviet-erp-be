@@ -67,14 +67,14 @@ public sealed class PurchasePaymentPlanService(WarehouseDbContext db) : IPurchas
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var s = VietnameseTextSearch.Fold(search);
+        if (s.Length > 0)
         {
-            var s = search.Trim();
             q = q.Where(o =>
-                o.Code.Contains(s)
-                || (o.ProjectCode != null && o.ProjectCode.Contains(s))
-                || (o.Project != null && o.Project.ProjectName.Contains(s))
-                || (o.Note != null && o.Note.Contains(s)));
+                VietnameseTextSearch.Fold(o.Code).Contains(s)
+                || VietnameseTextSearch.Fold(o.ProjectCode).Contains(s)
+                || (o.Project != null && VietnameseTextSearch.Fold(o.Project.ProjectName).Contains(s))
+                || VietnameseTextSearch.Fold(o.Note).Contains(s));
         }
 
         var total = await q.CountAsync(ct);
