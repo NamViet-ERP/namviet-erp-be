@@ -31,11 +31,16 @@ public class StockController(
     {
         var canViewPrices = PriceVisibility.CanViewPrices(User);
         var generalWarehouseId = await inventory.GetGeneralWarehouseIdAsync(ct);
+        var factoryWarehouseId = await inventory.GetFactoryWarehouseIdAsync(ct);
 
         var projectInventories = await db.ProjectInventories.AsNoTracking().ToListAsync(ct);
         var warehouseInventories = await db.WarehouseInventories
             .AsNoTracking()
             .Where(i => i.WarehouseId == generalWarehouseId)
+            .ToListAsync(ct);
+        var factoryInventories = await db.WarehouseInventories
+            .AsNoTracking()
+            .Where(i => i.WarehouseId == factoryWarehouseId)
             .ToListAsync(ct);
 
         // HL trên tồn kho: mọi phiếu chưa từ chối (draft/pending/approved).
@@ -62,6 +67,7 @@ public class StockController(
                 pi.ReservedQty != 0)
             .Select(pi => pi.MaterialCode)
             .Concat(warehouseInventories.Where(wi => wi.Qty != 0).Select(wi => wi.MaterialCode))
+            .Concat(factoryInventories.Where(wi => wi.Qty != 0).Select(wi => wi.MaterialCode))
             .Concat(defectedByMaterial.Keys)
             .ToHashSet(StringComparer.Ordinal);
 
@@ -102,6 +108,13 @@ public class StockController(
             wi => wi.MaterialCode,
             wi => wi.Qty,
             StringComparer.OrdinalIgnoreCase);
+
+        var factoryInventoryLookup = factoryInventories
+            .GroupBy(wi => wi.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Qty), StringComparer.OrdinalIgnoreCase);
+
+        var factoryWac3ByMaterial = await inventory.GetFactoryWac3LotsBatchAsync(
+            materials.Select(m => m.MaterialCode), ct);
 
         // WAC (Weighted Average Cost) — IAS 2: phiếu nhập đã duyệt trong 12 tháng theo ngày duyệt
         var wacFrom = DateTime.UtcNow.AddYears(-1);
@@ -146,6 +159,11 @@ public class StockController(
                     PendingHlFor(p.ProjectCode, material.MaterialCode));
             }).ToList();
 
+            var factoryQty = factoryInventoryLookup.GetValueOrDefault(material.MaterialCode);
+            var rawFactoryWac3 = factoryWac3ByMaterial.GetValueOrDefault(material.MaterialCode);
+            var maskedFactoryWac3 = PriceVisibility.Mask(canViewPrices, rawFactoryWac3);
+            var factoryValue = PriceVisibility.Mask(canViewPrices, Math.Round(factoryQty * rawFactoryWac3, 2));
+
             rows.Add(new StockMatrixRowDto(
                 material.MaterialCode,
                 material.MaterialName,
@@ -156,7 +174,10 @@ public class StockController(
                 generalAvailable,
                 PriceVisibility.Mask(canViewPrices, wacByMaterial.GetValueOrDefault(material.MaterialCode)),
                 defectedByMaterial.GetValueOrDefault(material.MaterialCode),
-                projectColumns));
+                projectColumns,
+                factoryQty,
+                maskedFactoryWac3,
+                factoryValue));
         }
 
         return Ok(rows);

@@ -55,6 +55,8 @@ public class PurchasePlanLine
     public decimal OrderedQty { get; set; }
     public decimal ReceivedQty { get; set; }
     public decimal DefectQty { get; set; }
+    /// <summary>SL đã cấp trực tiếp từ kho nhà máy cho dòng KHMH dự án (trừ vào khả năng đặt PO).</summary>
+    public decimal FactoryIssuedQty { get; set; }
     /// <summary>Id dòng KHMH nguồn khi tạo phiên bản điều chỉnh (Revision).</summary>
     public int? SourcePlanLineId { get; set; }
 
@@ -62,7 +64,7 @@ public class PurchasePlanLine
     public ICollection<PurchasePlanLineQuote> Quotes { get; set; } = [];
     public ICollection<PurchaseOrderItem> PurchaseOrderItems { get; set; } = [];
 
-    public decimal RemainingOrderableQty => Math.Max(0m, Quantity - OrderedQty);
+    public decimal RemainingOrderableQty => Math.Max(0m, Quantity - OrderedQty - FactoryIssuedQty);
 }
 
 public static class PurchasePlanLineTypes

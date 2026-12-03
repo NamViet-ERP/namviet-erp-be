@@ -23,6 +23,18 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         return WmsWarehouseIds.General;
     }
 
+    public async Task<string> GetFactoryWarehouseIdAsync(CancellationToken ct = default)
+    {
+        var setting = await db.WmsSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Key == WmsSettingsKeys.FactoryWarehouseId, ct);
+
+        if (setting is not null && !string.IsNullOrWhiteSpace(setting.Value))
+            return setting.Value.Trim().Trim('"');
+
+        return WmsWarehouseIds.Factory;
+    }
+
     public async Task<decimal> GetAvailableQtyAsync(
         string warehouseId, string materialCode, CancellationToken ct = default)
     {
@@ -317,8 +329,85 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             return;
         }
 
+        var factoryWarehouseId = await GetFactoryWarehouseIdAsync(ct);
+        if (!string.IsNullOrWhiteSpace(transaction.WarehouseId)
+            && string.Equals(transaction.WarehouseId.Trim(), factoryWarehouseId, StringComparison.OrdinalIgnoreCase))
+        {
+            await EnsureFactoryWarehouseAsync(factoryWarehouseId, ct);
+            foreach (var item in transaction.Items)
+                await AdjustWarehouseQtyAsync(factoryWarehouseId, item.MaterialCode, item.Quantity, ct);
+            return;
+        }
+
         throw new DomainRuleException(
             "Phiếu nhập phải gắn kho dự án. Nhập kho không cộng tồn kho trung tâm.");
+    }
+
+    public async Task ReverseApprovedImportAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        if (transaction.IsDirectProcurement)
+        {
+            if (!string.IsNullOrWhiteSpace(transaction.WarehouseId))
+            {
+                foreach (var item in transaction.Items)
+                {
+                    if (item.Quantity > 0)
+                        await AdjustWarehouseQtyAsync(transaction.WarehouseId, item.MaterialCode, item.Quantity, ct);
+                }
+            }
+            await ReverseDirectIssueAsync(transaction, ct);
+            return;
+        }
+
+        var fulfilledReservations = await db.InventoryReservations
+            .Where(r => r.SourceTicketCode == transaction.TicketCode && r.Status == ReservationStatus.Fulfilled)
+            .ToListAsync(ct);
+
+        if (fulfilledReservations.Count > 0)
+        {
+            await ReverseFulfilledReservationsAsync(transaction.TicketCode, fulfilledReservations, ct);
+            return;
+        }
+
+        var projectCode = transaction.BeneficiaryProjectCode ?? transaction.ProjectCode;
+        if (!string.IsNullOrWhiteSpace(projectCode))
+        {
+            await EnsureProjectAvailableForReversalAsync(
+                projectCode,
+                transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
+                transaction.TicketCode,
+                ct);
+
+            foreach (var item in transaction.Items)
+            {
+                var projectInventory = await db.ProjectInventories
+                    .FirstOrDefaultAsync(pi => pi.ProjectCode == projectCode && pi.MaterialCode == item.MaterialCode, ct)
+                    ?? throw new DomainRuleException(
+                        $"Không tìm thấy tồn dự án '{projectCode}' cho vật tư '{item.MaterialCode}'.");
+                projectInventory.ReverseActualImport(item.Quantity);
+            }
+            return;
+        }
+
+        var factoryWarehouseId = await GetFactoryWarehouseIdAsync(ct);
+        if (!string.IsNullOrWhiteSpace(transaction.WarehouseId)
+            && string.Equals(transaction.WarehouseId.Trim(), factoryWarehouseId, StringComparison.OrdinalIgnoreCase))
+        {
+            await EnsureWarehouseAvailableForReversalAsync(
+                factoryWarehouseId,
+                transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
+                transaction.TicketCode,
+                "kho Nhà máy",
+                ct);
+
+            foreach (var item in transaction.Items)
+                await AdjustWarehouseQtyAsync(factoryWarehouseId, item.MaterialCode, -item.Quantity, ct);
+            return;
+        }
+
+        throw new DomainRuleException(
+            "Phiếu nhập phải gắn kho dự án hoặc kho Nhà máy để hủy duyệt.");
     }
 
     public async Task ApplyApprovedExportAsync(
@@ -353,6 +442,32 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         foreach (var item in transaction.Items)
             await AdjustWarehouseQtyAsync(
                 transaction.WarehouseId, item.MaterialCode, -item.Quantity, ct);
+    }
+
+    public async Task ReverseApprovedExportAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        var projectCode = transaction.ProjectCode ?? transaction.BeneficiaryProjectCode;
+        if (!string.IsNullOrWhiteSpace(projectCode))
+        {
+            foreach (var item in transaction.Items)
+            {
+                var projectInventory = await db.ProjectInventories
+                    .FirstOrDefaultAsync(pi => pi.ProjectCode == projectCode && pi.MaterialCode == item.MaterialCode, ct)
+                    ?? throw new DomainRuleException(
+                        $"Không tìm thấy tồn dự án '{projectCode}' cho vật tư '{item.MaterialCode}'.");
+                projectInventory.ReverseActualExport(item.Quantity);
+                projectInventory.AddPlannedExport(item.Quantity);
+            }
+            return;
+        }
+
+        if (string.IsNullOrEmpty(transaction.WarehouseId))
+            return;
+
+        foreach (var item in transaction.Items)
+            await AdjustWarehouseQtyAsync(
+                transaction.WarehouseId, item.MaterialCode, item.Quantity, ct);
     }
 
     public async Task ApplyDirectIssueAsync(
@@ -560,6 +675,28 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         }
     }
 
+    public async Task ReverseTransferAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(transaction.FromWarehouseId) || string.IsNullOrEmpty(transaction.ToWarehouseId))
+            return;
+
+        await EnsureWarehouseAvailableForReversalAsync(
+            transaction.ToWarehouseId,
+            transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
+            transaction.TicketCode,
+            "kho đích",
+            ct);
+
+        foreach (var item in transaction.Items)
+        {
+            await AdjustWarehouseQtyAsync(
+                transaction.ToWarehouseId, item.MaterialCode, -item.Quantity, ct);
+            await AdjustWarehouseQtyAsync(
+                transaction.FromWarehouseId, item.MaterialCode, item.Quantity, ct);
+        }
+    }
+
     public async Task ApplyReturnToGeneralAsync(
         WarehouseTransaction transaction, CancellationToken ct = default)
     {
@@ -591,6 +728,306 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         }
     }
 
+    public async Task ReverseReturnToGeneralAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        var projectCode = transaction.ProjectCode ?? transaction.BeneficiaryProjectCode;
+        if (string.IsNullOrWhiteSpace(projectCode))
+            throw new DomainRuleException("Phiếu hoàn trả yêu cầu mã kho dự án.");
+
+        var generalWarehouseId = !string.IsNullOrWhiteSpace(transaction.ToWarehouseId)
+            ? transaction.ToWarehouseId
+            : await GetGeneralWarehouseIdAsync(ct);
+
+        await EnsureWarehouseAvailableForReversalAsync(
+            generalWarehouseId,
+            transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
+            transaction.TicketCode,
+            "kho trung tâm",
+            ct);
+
+        foreach (var item in transaction.Items)
+        {
+            var projectInventory = await db.ProjectInventories
+                .FirstOrDefaultAsync(pi => pi.ProjectCode == projectCode && pi.MaterialCode == item.MaterialCode, ct)
+                ?? throw new DomainRuleException(
+                    $"Không tìm thấy tồn dự án '{projectCode}' cho vật tư '{item.MaterialCode}'.");
+            projectInventory.ReverseActualExport(item.Quantity);
+            projectInventory.AddPlannedExport(item.Quantity);
+            await AdjustWarehouseQtyAsync(generalWarehouseId, item.MaterialCode, -item.Quantity, ct);
+        }
+    }
+
+    public async Task ApplyFactoryToProjectAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        var factoryId = await GetFactoryWarehouseIdAsync(ct);
+        var targetProjectCode = transaction.BeneficiaryProjectCode;
+        if (string.IsNullOrWhiteSpace(targetProjectCode))
+            throw new DomainRuleException("Phiếu xuất từ kho Nhà máy yêu cầu mã dự án đích.");
+
+        var targetProject = await db.Projects
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.ProjectCode == targetProjectCode, ct);
+        if (targetProject is null)
+            throw new DomainRuleException($"Không tìm thấy kho dự án đích '{targetProjectCode}'.");
+        if (targetProject.Status != ProjectStatus.Active)
+            throw new DomainRuleException($"Kho dự án đích '{targetProjectCode}' không ở trạng thái Active.");
+
+        await EnsureFactoryWarehouseAsync(factoryId, ct);
+
+        var planLineIds = transaction.Items
+            .Where(i => i.PurchasePlanLineId.HasValue)
+            .Select(i => i.PurchasePlanLineId!.Value)
+            .Distinct()
+            .ToList();
+
+        var planLines = planLineIds.Count == 0
+            ? new Dictionary<int, PurchasePlanLine>()
+            : await db.PurchasePlanLines
+                .Include(l => l.Plan)
+                .Where(l => planLineIds.Contains(l.Id))
+                .ToDictionaryAsync(l => l.Id, ct);
+
+        var materialCodes = transaction.Items
+            .Select(i => i.MaterialCode)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var quotas = materialCodes.Count == 0
+            ? new Dictionary<string, ConsumableQuota>(StringComparer.OrdinalIgnoreCase)
+            : (await db.ConsumableQuotas
+                .Where(q => q.ProjectCode == targetProjectCode && materialCodes.Contains(q.MaterialCode))
+                .ToListAsync(ct))
+                .ToDictionary(q => q.MaterialCode, StringComparer.OrdinalIgnoreCase);
+
+        var deductedByMaterial = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in transaction.Items)
+        {
+            var available = await GetAvailableQtyAsync(factoryId, item.MaterialCode, ct);
+            var remainingFactory = available - deductedByMaterial.GetValueOrDefault(item.MaterialCode);
+            if (item.Quantity > remainingFactory)
+                throw new DomainRuleException(
+                    $"Vật tư '{item.MaterialCode}' vượt tồn khả dụng tại kho Nhà máy (khả dụng {remainingFactory:0.##}, cần {item.Quantity:0.##}).");
+
+            var wac3 = await GetFactoryWac3LotsAsync(item.MaterialCode, ct);
+            if (wac3 <= 0)
+                throw new DomainRuleException(
+                    $"Vật tư '{item.MaterialCode}' chưa có đơn giá nhập kho Nhà máy (3 lô gần nhất) để tính giá vốn xuất cho dự án.");
+
+            item.UnitPrice = wac3;
+
+            await AdjustWarehouseQtyAsync(factoryId, item.MaterialCode, -item.Quantity, ct);
+            deductedByMaterial[item.MaterialCode] =
+                deductedByMaterial.GetValueOrDefault(item.MaterialCode) + item.Quantity;
+
+            if (!transaction.IsFactoryDirectIssue)
+            {
+                var projectInventory = await GetOrCreateProjectInventoryAsync(
+                    targetProjectCode, item.MaterialCode, ct);
+                projectInventory.ApplyActualImport(item.Quantity);
+            }
+
+            if (item.PurchasePlanLineId is int planLineId)
+            {
+                if (!planLines.TryGetValue(planLineId, out var planLine))
+                    throw new DomainRuleException($"Không tìm thấy dòng KHMH #{planLineId}.");
+
+                if (!string.Equals(planLine.Plan.ProjectCode, targetProjectCode, StringComparison.OrdinalIgnoreCase))
+                    throw new DomainRuleException(
+                        $"Dòng KHMH #{planLineId} không thuộc dự án '{targetProjectCode}'.");
+
+                if (!PurchasePlanStatuses.CanCreatePurchaseOrder(planLine.Plan.Status))
+                    throw new DomainRuleException(
+                        $"KHMH '{planLine.PlanCode}' chưa được duyệt, không thể cấp vật tư từ kho Nhà máy.");
+
+                if (item.Quantity > planLine.RemainingOrderableQty)
+                    throw new DomainRuleException(
+                        $"Số lượng cấp cho dòng KHMH #{planLine.LineNo} vượt phần còn lại ({planLine.RemainingOrderableQty:0.##}).");
+
+                planLine.FactoryIssuedQty += item.Quantity;
+                if (planLine.OrderedQty + planLine.FactoryIssuedQty >= planLine.Quantity && planLine.Quantity > 0)
+                {
+                    planLine.PurchaseStatus =
+                        planLine.ReceivedQty + planLine.DefectQty + planLine.FactoryIssuedQty >= planLine.Quantity
+                            ? PurchaseLineStatuses.Delivered
+                            : PurchaseLineStatuses.PartialDelivery;
+                }
+            }
+
+            if (quotas.TryGetValue(item.MaterialCode, out var quota))
+            {
+                quota.IssuedQty += item.Quantity;
+                quota.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+    }
+
+    public async Task ReverseFactoryToProjectAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        var factoryId = !string.IsNullOrWhiteSpace(transaction.FromWarehouseId)
+            ? transaction.FromWarehouseId
+            : await GetFactoryWarehouseIdAsync(ct);
+        var targetProjectCode = transaction.BeneficiaryProjectCode;
+        if (string.IsNullOrWhiteSpace(targetProjectCode))
+            throw new DomainRuleException("Phiếu xuất từ kho Nhà máy yêu cầu mã dự án đích.");
+
+        if (!transaction.IsFactoryDirectIssue)
+        {
+            await EnsureProjectAvailableForReversalAsync(
+                targetProjectCode,
+                transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
+                transaction.TicketCode,
+                ct);
+        }
+
+        var planLineIds = transaction.Items
+            .Where(i => i.PurchasePlanLineId.HasValue)
+            .Select(i => i.PurchasePlanLineId!.Value)
+            .Distinct()
+            .ToList();
+
+        var planLines = planLineIds.Count == 0
+            ? new Dictionary<int, PurchasePlanLine>()
+            : await db.PurchasePlanLines
+                .Where(l => planLineIds.Contains(l.Id))
+                .ToDictionaryAsync(l => l.Id, ct);
+
+        var materialCodes = transaction.Items
+            .Select(i => i.MaterialCode)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var quotas = materialCodes.Count == 0
+            ? new Dictionary<string, ConsumableQuota>(StringComparer.OrdinalIgnoreCase)
+            : (await db.ConsumableQuotas
+                .Where(q => q.ProjectCode == targetProjectCode && materialCodes.Contains(q.MaterialCode))
+                .ToListAsync(ct))
+                .ToDictionary(q => q.MaterialCode, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in transaction.Items)
+        {
+            await AdjustWarehouseQtyAsync(factoryId, item.MaterialCode, item.Quantity, ct);
+
+            if (!transaction.IsFactoryDirectIssue)
+            {
+                var projectInventory = await db.ProjectInventories
+                    .FirstOrDefaultAsync(
+                        pi => pi.ProjectCode == targetProjectCode && pi.MaterialCode == item.MaterialCode, ct)
+                    ?? throw new DomainRuleException(
+                        $"Không tìm thấy tồn dự án '{targetProjectCode}' cho vật tư '{item.MaterialCode}'.");
+                projectInventory.ReverseActualImport(item.Quantity);
+            }
+
+            if (item.PurchasePlanLineId is int planLineId && planLines.TryGetValue(planLineId, out var planLine))
+            {
+                planLine.FactoryIssuedQty = Math.Max(0m, planLine.FactoryIssuedQty - item.Quantity);
+                var totalClosed = planLine.ReceivedQty + planLine.DefectQty + planLine.FactoryIssuedQty;
+                if (totalClosed >= planLine.Quantity && planLine.Quantity > 0)
+                    planLine.PurchaseStatus = PurchaseLineStatuses.Delivered;
+                else if (totalClosed > 0)
+                    planLine.PurchaseStatus = PurchaseLineStatuses.PartialDelivery;
+                else if (planLine.OrderedQty > 0)
+                    planLine.PurchaseStatus = PurchaseLineStatuses.Ordered;
+                else
+                    planLine.PurchaseStatus = PurchaseLineStatuses.NotPurchased;
+            }
+
+            if (quotas.TryGetValue(item.MaterialCode, out var quota))
+            {
+                quota.IssuedQty = Math.Max(0m, quota.IssuedQty - item.Quantity);
+                quota.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+    }
+
+    public async Task ApplyReturnToFactoryAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        var projectCode = transaction.ProjectCode ?? transaction.BeneficiaryProjectCode;
+        if (string.IsNullOrWhiteSpace(projectCode))
+            throw new DomainRuleException("Phiếu hoàn trả yêu cầu mã kho dự án.");
+
+        var factoryId = await GetFactoryWarehouseIdAsync(ct);
+        await EnsureFactoryWarehouseAsync(factoryId, ct);
+        transaction.ToWarehouseId = factoryId;
+
+        var pendingHl = await GetPendingStockDefectQtyByMaterialAsync(projectCode, null, ct);
+        foreach (var item in transaction.Items)
+        {
+            var projectInventory = await GetOrCreateProjectInventoryAsync(
+                projectCode, item.MaterialCode, ct);
+            pendingHl.TryGetValue(item.MaterialCode, out var hold);
+            var available = projectInventory.ActualInventoryQty - hold;
+            if (item.Quantity > available)
+                throw new DomainRuleException(
+                    $"Vật tư {item.MaterialCode} vượt tồn khả dụng ({available}).");
+
+            var removePlanned = Math.Min(item.Quantity, projectInventory.PlannedExportQty);
+            if (removePlanned > 0)
+                projectInventory.RemovePlannedExport(removePlanned);
+
+            projectInventory.ApplyActualExport(item.Quantity);
+            await AdjustWarehouseQtyAsync(factoryId, item.MaterialCode, item.Quantity, ct);
+
+            var wac3 = await GetFactoryWac3LotsAsync(item.MaterialCode, ct);
+            if (wac3 > 0)
+            {
+                item.UnitPrice = wac3;
+            }
+            else
+            {
+                item.UnitPrice = await db.WarehouseTransactionItems
+                    .AsNoTracking()
+                    .Where(i =>
+                        i.MaterialCode == item.MaterialCode
+                        && i.UnitPrice > 0
+                        && i.Transaction.TransactionType == TransactionType.Transfer
+                        && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
+                        && i.Transaction.FromWarehouseId == factoryId
+                        && i.Transaction.BeneficiaryProjectCode == projectCode)
+                    .OrderByDescending(i => i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt)
+                    .ThenByDescending(i => i.Id)
+                    .Select(i => i.UnitPrice)
+                    .FirstOrDefaultAsync(ct);
+            }
+        }
+    }
+
+    public async Task ReverseReturnToFactoryAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        var projectCode = transaction.ProjectCode ?? transaction.BeneficiaryProjectCode;
+        if (string.IsNullOrWhiteSpace(projectCode))
+            throw new DomainRuleException("Phiếu hoàn trả yêu cầu mã kho dự án.");
+
+        var factoryId = !string.IsNullOrWhiteSpace(transaction.ToWarehouseId)
+            ? transaction.ToWarehouseId
+            : await GetFactoryWarehouseIdAsync(ct);
+
+        await EnsureWarehouseAvailableForReversalAsync(
+            factoryId,
+            transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
+            transaction.TicketCode,
+            "kho Nhà máy",
+            ct);
+
+        foreach (var item in transaction.Items)
+        {
+            var projectInventory = await db.ProjectInventories
+                .FirstOrDefaultAsync(pi => pi.ProjectCode == projectCode && pi.MaterialCode == item.MaterialCode, ct)
+                ?? throw new DomainRuleException(
+                    $"Không tìm thấy tồn dự án '{projectCode}' cho vật tư '{item.MaterialCode}'.");
+            projectInventory.ReverseActualExport(item.Quantity);
+            projectInventory.AddPlannedExport(item.Quantity);
+            await AdjustWarehouseQtyAsync(factoryId, item.MaterialCode, -item.Quantity, ct);
+        }
+    }
+
     public async Task ApplyCrossProjectTransferAsync(
         WarehouseTransaction transaction, CancellationToken ct = default)
     {
@@ -619,6 +1056,37 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
 
             var targetInventory = await GetOrCreateProjectInventoryAsync(toCode, item.MaterialCode, ct);
             targetInventory.ApplyActualImport(item.Quantity);
+        }
+    }
+
+    public async Task ReverseCrossProjectTransferAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        var fromCode = transaction.ProjectCode;
+        var toCode = transaction.BeneficiaryProjectCode;
+        if (string.IsNullOrWhiteSpace(fromCode) || string.IsNullOrWhiteSpace(toCode))
+            throw new DomainRuleException("Phiếu chuyển dự án yêu cầu kho nguồn và kho đích.");
+
+        await EnsureProjectAvailableForReversalAsync(
+            toCode,
+            transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
+            transaction.TicketCode,
+            ct);
+
+        foreach (var item in transaction.Items)
+        {
+            var targetInventory = await db.ProjectInventories
+                .FirstOrDefaultAsync(pi => pi.ProjectCode == toCode && pi.MaterialCode == item.MaterialCode, ct)
+                ?? throw new DomainRuleException(
+                    $"Không tìm thấy tồn dự án '{toCode}' cho vật tư '{item.MaterialCode}'.");
+            targetInventory.ReverseActualImport(item.Quantity);
+
+            var sourceInventory = await db.ProjectInventories
+                .FirstOrDefaultAsync(pi => pi.ProjectCode == fromCode && pi.MaterialCode == item.MaterialCode, ct)
+                ?? throw new DomainRuleException(
+                    $"Không tìm thấy tồn dự án '{fromCode}' cho vật tư '{item.MaterialCode}'.");
+            sourceInventory.ReverseActualExport(item.Quantity);
+            sourceInventory.AddPlannedExport(item.Quantity);
         }
     }
 
@@ -696,13 +1164,37 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         }
     }
 
+    public async Task ReverseApprovedExportReturnAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        var projectCode = transaction.ProjectCode ?? transaction.BeneficiaryProjectCode;
+        if (string.IsNullOrWhiteSpace(projectCode))
+            throw new DomainRuleException("Phiếu hoàn trả yêu cầu mã kho dự án.");
+
+        await EnsureProjectAvailableForReversalAsync(
+            projectCode,
+            transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
+            transaction.TicketCode,
+            ct);
+
+        foreach (var item in transaction.Items)
+        {
+            var projectInventory = await GetOrCreateProjectInventoryAsync(
+                projectCode, item.MaterialCode, ct);
+            projectInventory.ApplyActualExport(item.Quantity);
+            projectInventory.AddPlannedImport(item.Quantity);
+        }
+    }
+
     public async Task EnsureGeneralWarehouseAsync(string? warehouseId = null, CancellationToken ct = default)
     {
         var targetId = !string.IsNullOrWhiteSpace(warehouseId)
             ? warehouseId
             : await GetGeneralWarehouseIdAsync(ct);
 
-        var exists = await db.WmsWarehouses.AnyAsync(w => w.Id == targetId, ct);
+        var exists = db.WmsWarehouses.Local.Any(w =>
+                !w.IsDeleted && string.Equals(w.Id, targetId, StringComparison.OrdinalIgnoreCase))
+            || await db.WmsWarehouses.AnyAsync(w => w.Id == targetId, ct);
         if (exists) return;
 
         db.WmsWarehouses.Add(new WmsWarehouse
@@ -717,6 +1209,117 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             Status = "active",
         });
         await db.SaveChangesAsync(ct);
+    }
+
+    public async Task EnsureFactoryWarehouseAsync(string? warehouseId = null, CancellationToken ct = default)
+    {
+        var targetId = !string.IsNullOrWhiteSpace(warehouseId)
+            ? warehouseId.Trim()
+            : await GetFactoryWarehouseIdAsync(ct);
+
+        var existing = db.WmsWarehouses.Local
+                .FirstOrDefault(w => string.Equals(w.Id, targetId, StringComparison.OrdinalIgnoreCase))
+            ?? await db.WmsWarehouses
+                .IgnoreQueryFilters()
+                .FirstOrDefaultAsync(w => w.Id == targetId, ct);
+        if (existing is not null)
+        {
+            if (existing.DeletedAt != null)
+            {
+                existing.DeletedAt = null;
+                existing.Status = "active";
+                existing.UpdatedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+            }
+            return;
+        }
+
+        var code = string.Equals(targetId, WmsWarehouseIds.Factory, StringComparison.OrdinalIgnoreCase)
+            ? "KHO-NHA-MAY"
+            : targetId;
+
+        db.WmsWarehouses.Add(new WmsWarehouse
+        {
+            Id = targetId,
+            Code = code,
+            Name = "Kho Nhà máy (Vật tư phụ)",
+            Group = "Kho nhà máy",
+            Address = "",
+            Branch = "",
+            Manager = "",
+            Status = "active",
+        });
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<decimal> GetFactoryWac3LotsAsync(string materialCode, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(materialCode))
+            return 0m;
+
+        var trimmed = materialCode.Trim();
+        var map = await GetFactoryWac3LotsBatchAsync([trimmed], ct);
+        return map.TryGetValue(trimmed, out var wac) ? wac : 0m;
+    }
+
+    public async Task<IReadOnlyDictionary<string, decimal>> GetFactoryWac3LotsBatchAsync(
+        IEnumerable<string> materialCodes, CancellationToken ct = default)
+    {
+        var codes = materialCodes
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (codes.Count == 0)
+            return new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+
+        var factoryWarehouseId = await GetFactoryWarehouseIdAsync(ct);
+
+        var rows = await db.WarehouseTransactionItems
+            .AsNoTracking()
+            .Where(i =>
+                i.Transaction.TransactionType == TransactionType.Import
+                && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
+                && !i.Transaction.IsDirectProcurement
+                && i.Transaction.WarehouseId == factoryWarehouseId
+                && i.UnitPrice > 0
+                && i.Quantity > 0
+                && codes.Contains(i.MaterialCode))
+            .Select(i => new
+            {
+                i.MaterialCode,
+                i.TicketCode,
+                TransactionId = i.Transaction.Id,
+                EffectiveAt = i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt,
+                i.Quantity,
+                i.UnitPrice,
+            })
+            .ToListAsync(ct);
+
+        var result = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var byMaterial in rows.GroupBy(r => r.MaterialCode.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            var top3Lots = byMaterial
+                .GroupBy(r => r.TicketCode, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new
+                {
+                    TicketCode = g.Key,
+                    EffectiveAt = g.Max(x => x.EffectiveAt),
+                    TransactionId = g.First().TransactionId,
+                    TotalQty = g.Sum(x => x.Quantity),
+                    TotalCost = g.Sum(x => x.Quantity * x.UnitPrice),
+                })
+                .OrderByDescending(x => x.EffectiveAt)
+                .ThenByDescending(x => x.TransactionId)
+                .Take(3)
+                .ToList();
+
+            var totalQty = top3Lots.Sum(x => x.TotalQty);
+            var totalCost = top3Lots.Sum(x => x.TotalCost);
+            result[byMaterial.Key] = totalQty > 0 ? totalCost / totalQty : 0m;
+        }
+
+        return result;
     }
 
     public async Task ApplyProjectCloseTransferAsync(string projectCode, CancellationToken ct = default)
@@ -755,8 +1358,12 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
     private async Task<ProjectInventory> GetOrCreateProjectInventoryAsync(
         string projectCode, string materialCode, CancellationToken ct)
     {
-        var inventory = await db.ProjectInventories
-            .FirstOrDefaultAsync(pi => pi.ProjectCode == projectCode && pi.MaterialCode == materialCode, ct);
+        var inventory = db.ProjectInventories.Local.FirstOrDefault(pi =>
+                !pi.IsDeleted
+                && string.Equals(pi.ProjectCode, projectCode, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(pi.MaterialCode, materialCode, StringComparison.OrdinalIgnoreCase))
+            ?? await db.ProjectInventories
+                .FirstOrDefaultAsync(pi => pi.ProjectCode == projectCode && pi.MaterialCode == materialCode, ct);
 
         if (inventory is not null)
             return inventory;
@@ -790,8 +1397,12 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
     private async Task AdjustWarehouseQtyAsync(
         string warehouseId, string materialCode, decimal delta, CancellationToken ct)
     {
-        var inventory = await db.WarehouseInventories
-            .FirstOrDefaultAsync(i => i.WarehouseId == warehouseId && i.MaterialCode == materialCode, ct);
+        var inventory = db.WarehouseInventories.Local.FirstOrDefault(i =>
+                !i.IsDeleted
+                && string.Equals(i.WarehouseId, warehouseId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(i.MaterialCode, materialCode, StringComparison.OrdinalIgnoreCase))
+            ?? await db.WarehouseInventories
+                .FirstOrDefaultAsync(i => i.WarehouseId == warehouseId && i.MaterialCode == materialCode, ct);
 
         if (inventory is null)
         {
@@ -806,5 +1417,108 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
 
         inventory.Qty += delta;
         inventory.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private async Task ReverseDirectIssueAsync(
+        WarehouseTransaction importTransaction, CancellationToken ct)
+    {
+        var projectCode = importTransaction.BeneficiaryProjectCode
+            ?? importTransaction.ProjectCode
+            ?? throw new DomainRuleException("Direct Issue yêu cầu mã dự án thụ hưởng.");
+
+        var linkedExport = await FindLinkedDirectExportAsync(importTransaction, ct);
+        if (linkedExport is not null)
+        {
+            linkedExport.ApprovalStatus = ApprovalStatus.Pending;
+            linkedExport.WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Pending;
+            linkedExport.ApprovedById = null;
+            linkedExport.ApprovedByName = null;
+            linkedExport.ApprovedAt = null;
+            linkedExport.UpdatedAt = DateTime.UtcNow;
+        }
+
+        foreach (var item in importTransaction.Items)
+        {
+            var projectInventory = await db.ProjectInventories
+                .FirstOrDefaultAsync(pi => pi.ProjectCode == projectCode && pi.MaterialCode == item.MaterialCode, ct)
+                ?? throw new DomainRuleException(
+                    $"Không tìm thấy tồn dự án '{projectCode}' cho vật tư '{item.MaterialCode}'.");
+            projectInventory.ReverseActualImport(item.Quantity);
+            projectInventory.ReverseActualExport(item.Quantity);
+        }
+    }
+
+    private async Task ReverseFulfilledReservationsAsync(
+        string ticketCode,
+        List<InventoryReservation> reservations,
+        CancellationToken ct)
+    {
+        foreach (var group in reservations.GroupBy(r => r.ProjectCode, StringComparer.OrdinalIgnoreCase))
+        {
+            await EnsureProjectAvailableForReversalAsync(
+                group.Key,
+                group.Select(r => (r.MaterialCode, r.ReservedQty + r.ExternalQty)),
+                ticketCode,
+                ct);
+        }
+
+        foreach (var reservation in reservations)
+        {
+            var fulfilledTotal = reservation.ReservedQty + reservation.ExternalQty;
+            reservation.Status = ReservationStatus.Holding;
+            reservation.FulfilledQty = 0m;
+            reservation.FulfilledAt = null;
+            reservation.UpdatedAt = DateTime.UtcNow;
+
+            if (reservation.ReservedQty > 0)
+                await AdjustWarehouseQtyAsync(
+                    reservation.WarehouseId, reservation.MaterialCode, reservation.ReservedQty, ct);
+
+            var projectInventory = await GetOrCreateProjectInventoryAsync(
+                reservation.ProjectCode, reservation.MaterialCode, ct);
+            projectInventory.ReverseActualImport(fulfilledTotal);
+            projectInventory.AddPlannedImport(fulfilledTotal);
+            if (reservation.ReservedQty > 0)
+                projectInventory.AddReserved(reservation.ReservedQty);
+        }
+    }
+
+    private async Task EnsureProjectAvailableForReversalAsync(
+        string projectCode,
+        IEnumerable<(string MaterialCode, decimal Qty)> items,
+        string ticketCode,
+        CancellationToken ct)
+    {
+        var cumulative = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (materialCode, qty) in items)
+        {
+            if (qty <= 0) continue;
+            var already = cumulative.GetValueOrDefault(materialCode);
+            var available = await GetProjectAvailableQtyAsync(projectCode, materialCode, excludeStockDefectTicketCode: null, ct) - already;
+            if (qty > available)
+                throw new DomainRuleException(
+                    $"Không thể hủy duyệt phiếu '{ticketCode}': vật tư '{materialCode}' tại kho dự án '{projectCode}' chỉ còn {available:0.##} khả dụng (cần hoàn trả {qty:0.##}).");
+            cumulative[materialCode] = already + qty;
+        }
+    }
+
+    private async Task EnsureWarehouseAvailableForReversalAsync(
+        string warehouseId,
+        IEnumerable<(string MaterialCode, decimal Qty)> items,
+        string ticketCode,
+        string warehouseLabel,
+        CancellationToken ct)
+    {
+        var cumulative = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (materialCode, qty) in items)
+        {
+            if (qty <= 0) continue;
+            var already = cumulative.GetValueOrDefault(materialCode);
+            var available = await GetAvailableQtyAsync(warehouseId, materialCode, ct) - already;
+            if (qty > available)
+                throw new DomainRuleException(
+                    $"Không thể hủy duyệt phiếu '{ticketCode}': vật tư '{materialCode}' tại {warehouseLabel} chỉ còn {available:0.##} khả dụng (cần hoàn trả {qty:0.##}).");
+            cumulative[materialCode] = already + qty;
+        }
     }
 }

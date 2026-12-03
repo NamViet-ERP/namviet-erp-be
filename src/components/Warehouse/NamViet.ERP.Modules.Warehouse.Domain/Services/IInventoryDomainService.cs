@@ -46,13 +46,19 @@ public interface IInventoryDomainService
     Task CancelProjectExportPlannedAsync(WarehouseTransaction transaction, CancellationToken ct = default);
 
     Task ApplyApprovedImportAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    /// <summary>Hoàn tác tồn kho của phiếu nhập đã duyệt (trả về trạng thái chờ duyệt).</summary>
+    Task ReverseApprovedImportAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     Task ApplyApprovedExportAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    /// <summary>Hoàn tác tồn kho của phiếu xuất đã duyệt (trả về trạng thái chờ duyệt).</summary>
+    Task ReverseApprovedExportAsync(WarehouseTransaction transaction, CancellationToken ct = default);
 
     /// <summary>Ghi dự kiến hoàn trả về kho dự án (phiếu nháp/chờ duyệt).</summary>
     Task CreateProjectExportReturnPlannedAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     Task CancelProjectExportReturnPlannedAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     /// <summary>Hoàn trả vật tư về kho dự án khi duyệt phiếu hoàn trả theo phiếu xuất.</summary>
     Task ApplyApprovedExportReturnAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    /// <summary>Hoàn tác tồn kho của phiếu hoàn trả theo phiếu xuất đã duyệt.</summary>
+    Task ReverseApprovedExportReturnAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     Task ApplyDirectIssueAsync(WarehouseTransaction importTransaction, CancellationToken ct = default);
     /// <summary>
     /// Chốt dự kiến xuất thẳng: tạo phiếu XK pending gắn NK (không trừ tồn kho).
@@ -63,9 +69,18 @@ public interface IInventoryDomainService
     /// </summary>
     Task HealPendingDirectExportsAsync(CancellationToken ct = default);
     Task ApplyTransferAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    Task ReverseTransferAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     /// <summary>Hoàn trả từ kho dự án về kho tổng khi duyệt phiếu chuyển.</summary>
     Task ApplyReturnToGeneralAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    Task ReverseReturnToGeneralAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    /// <summary>Xuất vật tư từ kho nhà máy cho dự án (nhập kho dự án hoặc xuất thẳng công trình).</summary>
+    Task ApplyFactoryToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    Task ReverseFactoryToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    /// <summary>Hoàn trả vật tư từ kho dự án về kho nhà máy khi duyệt phiếu chuyển.</summary>
+    Task ApplyReturnToFactoryAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    Task ReverseReturnToFactoryAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     Task ApplyCrossProjectTransferAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    Task ReverseCrossProjectTransferAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     Task ApplyProjectCloseTransferAsync(string projectCode, CancellationToken ct = default);
 
     /// <summary>Điều chỉnh tồn dự án sau kiểm kê (+ diff / − |diff|).</summary>
@@ -75,4 +90,10 @@ public interface IInventoryDomainService
     Task<decimal> GetAvailableQtyAsync(string warehouseId, string materialCode, CancellationToken ct = default);
     Task<string> GetGeneralWarehouseIdAsync(CancellationToken ct = default);
     Task EnsureGeneralWarehouseAsync(string? warehouseId = null, CancellationToken ct = default);
+    Task<string> GetFactoryWarehouseIdAsync(CancellationToken ct = default);
+    Task EnsureFactoryWarehouseAsync(string? warehouseId = null, CancellationToken ct = default);
+    Task<decimal> GetFactoryWac3LotsAsync(string materialCode, CancellationToken ct = default);
+    Task<IReadOnlyDictionary<string, decimal>> GetFactoryWac3LotsBatchAsync(
+        IEnumerable<string> materialCodes,
+        CancellationToken ct = default);
 }

@@ -90,13 +90,14 @@ public class RolePermissionTemplatesTests
         Assert.Contains("purchasing.plans.approve_l1", permSet);
         Assert.Contains("purchasing.plans.reject", permSet);
         Assert.Contains("purchasing.estimates.approve_l1", permSet);
+        Assert.Contains("purchasing.orders.view", permSet);
+        Assert.Contains("purchasing.orders.approve", permSet);
         Assert.Contains("wms.projects.create", permSet);
         Assert.Contains("wms.projects.update", permSet);
 
         // STRICTLY NO L2 executive approvals
         Assert.DoesNotContain("purchasing.plans.approve_l2", permSet);
         Assert.DoesNotContain("purchasing.estimates.approve_l2", permSet);
-        Assert.DoesNotContain("purchasing.orders.approve", permSet);
         Assert.DoesNotContain("purchasing.payments.pay", permSet);
         Assert.DoesNotContain("wms.suppliers.approve", permSet);
 
@@ -117,5 +118,16 @@ public class RolePermissionTemplatesTests
     {
         Assert.True(RolePermissionTemplates.ByIdentityRoleName.ContainsKey(RolePermissionTemplates.BodRole));
         Assert.True(RolePermissionTemplates.ByIdentityRoleName.ContainsKey(RolePermissionTemplates.DepartmentManagerRole));
+    }
+
+    [Theory]
+    [InlineData(RolePermissionTemplates.DepartmentManagerRole)]
+    [InlineData(RolePermissionTemplates.ProcurementLeadRole)]
+    [InlineData(RolePermissionTemplates.BodRole)]
+    public void Po_approver_roles_have_purchasing_orders_approve_and_view(string roleName)
+    {
+        var permissions = RolePermissionTemplates.ForIdentityRole(roleName);
+        Assert.Contains("purchasing.orders.view", permissions);
+        Assert.Contains("purchasing.orders.approve", permissions);
     }
 }

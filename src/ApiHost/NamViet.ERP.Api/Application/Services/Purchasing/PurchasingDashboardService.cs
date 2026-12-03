@@ -3,7 +3,10 @@ using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Modules.Identity.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
+using NamViet.ERP.Modules.Warehouse.Domain.Services;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
+using NamViet.ERP.SharedKernel.Authorization;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
@@ -26,12 +29,22 @@ public interface IPurchasingDashboardService
 
     Task<IReadOnlyList<PurchasingActivityActorDto>> GetActivityActorsAsync(
         string? period, DateTime? from, DateTime? to, CancellationToken ct = default);
+
+    Task<FactoryPurchasingSummaryDto> GetFactorySummaryAsync(CancellationToken ct = default);
+
+    Task<IReadOnlyList<FactoryStockItemDto>> GetFactoryStockAsync(
+        bool canViewPrices, CancellationToken ct = default);
+
+    Task<IReadOnlyList<FactoryProjectPlanLineDto>> GetFactoryProjectPlanLinesAsync(
+        string projectCode, bool canViewPrices, CancellationToken ct = default);
 }
 
 public sealed class PurchasingDashboardService(
     WarehouseDbContext db,
-    IdentityDbContext identity) : IPurchasingDashboardService
+    IdentityDbContext identity,
+    IInventoryDomainService? inventory = null) : IPurchasingDashboardService
 {
+    private IInventoryDomainService Inventory => inventory ?? new InventoryDomainService(db);
     public async Task<PurchasingDashboardSummaryDto> GetSummaryAsync(
         string? period, DateTime? from, DateTime? to, CancellationToken ct = default)
     {
@@ -180,6 +193,233 @@ public sealed class PurchasingDashboardService(
             .ThenBy(u => u.EmployeeCode)
             .Select(u => new PurchasingActivityActorDto(u.Id, u.Name))
             .ToListAsync(ct);
+    }
+
+    public async Task<FactoryPurchasingSummaryDto> GetFactorySummaryAsync(CancellationToken ct = default)
+    {
+        var factoryWarehouseId = await Inventory.GetFactoryWarehouseIdAsync(ct);
+
+        var totalPoAmount = await db.PurchaseOrders.AsNoTracking()
+            .Where(o =>
+                o.TargetScope == PurchaseTargetScopes.Factory
+                && o.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled
+                && (o.ApprovalStatus == PurchaseOrderApprovalStatuses.Approved
+                    || o.OrderPlacementStatus == PurchaseOrderPlacementStatuses.Placed))
+            .SumAsync(o => (decimal?)o.TotalAmount, ct) ?? 0m;
+
+        var totalImportedValue = await db.WarehouseTransactionItems.AsNoTracking()
+            .Where(i =>
+                i.Transaction.TransactionType == TransactionType.Import
+                && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
+                && !i.Transaction.IsDirectProcurement
+                && i.Transaction.WarehouseId == factoryWarehouseId)
+            .SumAsync(i => (decimal?)(i.Quantity * i.UnitPrice), ct) ?? 0m;
+
+        var totalPaidAmount = await (
+            from p in db.PurchasePayments.AsNoTracking()
+            join o in db.PurchaseOrders.AsNoTracking() on p.PoCode equals o.Code
+            where o.TargetScope == PurchaseTargetScopes.Factory
+                  && p.Status == PurchasePaymentStatuses.Paid
+            select (decimal?)p.Amount
+        ).SumAsync(ct) ?? 0m;
+
+        var stockRows = await db.WarehouseInventories.AsNoTracking()
+            .Where(i => i.WarehouseId == factoryWarehouseId && i.Qty != 0)
+            .Select(i => new { i.MaterialCode, i.Qty })
+            .ToListAsync(ct);
+
+        var currentStockQty = stockRows.Sum(r => r.Qty);
+
+        // Net approved Factory -> Project outbound minus Project -> Factory returns.
+        var allocationTxns = await db.WarehouseTransactions.AsNoTracking()
+            .Include(t => t.Items)
+            .Where(t =>
+                t.ApprovalStatus == ApprovalStatus.Approved
+                && (
+                    // Factory -> Project (Transfer, Export/DirectIssue, or DirectProcurement Import from factory)
+                    (t.TransactionType == TransactionType.Transfer
+                     && t.FromWarehouseId == factoryWarehouseId
+                     && (t.BeneficiaryProjectCode != null || t.ProjectCode != null))
+                    || (t.TransactionType == TransactionType.Export
+                        && (t.IsFactoryDirectIssue || t.FromWarehouseId == factoryWarehouseId || t.WarehouseId == factoryWarehouseId)
+                        && (t.BeneficiaryProjectCode != null || t.ProjectCode != null))
+                    || (t.TransactionType == TransactionType.Import
+                        && t.IsDirectProcurement
+                        && t.WarehouseId == factoryWarehouseId
+                        && (t.BeneficiaryProjectCode != null || t.ProjectCode != null))
+                    // Project -> Factory return (Transfer or ExportReturn)
+                    || (t.TransactionType == TransactionType.Transfer
+                        && t.ToWarehouseId == factoryWarehouseId
+                        && (t.ProjectCode != null || t.BeneficiaryProjectCode != null))
+                    || (t.TransactionType == TransactionType.ExportReturn
+                        && (t.ToWarehouseId == factoryWarehouseId || t.WarehouseId == factoryWarehouseId))
+                ))
+            .ToListAsync(ct);
+
+        var allMaterialCodes = stockRows.Select(r => r.MaterialCode)
+            .Concat(allocationTxns.SelectMany(t => t.Items).Select(i => i.MaterialCode))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var wacMap = await Inventory.GetFactoryWac3LotsBatchAsync(allMaterialCodes, ct);
+
+        var currentStockValue = Math.Round(
+            stockRows.Sum(r => r.Qty * wacMap.GetValueOrDefault(r.MaterialCode)),
+            2);
+
+        decimal allocatedOutbound = 0m;
+        decimal allocatedReturned = 0m;
+        foreach (var txn in allocationTxns)
+        {
+            var isReturn =
+                (txn.TransactionType == TransactionType.Transfer && txn.ToWarehouseId == factoryWarehouseId)
+                || txn.TransactionType == TransactionType.ExportReturn;
+
+            var value = txn.Items.Sum(i =>
+            {
+                var unitPrice = i.UnitPrice > 0
+                    ? i.UnitPrice
+                    : wacMap.GetValueOrDefault(i.MaterialCode);
+                return i.Quantity * unitPrice;
+            });
+
+            if (isReturn)
+                allocatedReturned += value;
+            else
+                allocatedOutbound += value;
+        }
+
+        return new FactoryPurchasingSummaryDto(
+            TotalPoAmount: Math.Round(totalPoAmount, 2),
+            TotalImportedValue: Math.Round(totalImportedValue, 2),
+            TotalPaidAmount: Math.Round(totalPaidAmount, 2),
+            CurrentStockQty: currentStockQty,
+            CurrentStockValue: currentStockValue,
+            TotalAllocatedToProjectsValue: Math.Round(allocatedOutbound - allocatedReturned, 2));
+    }
+
+    public async Task<IReadOnlyList<FactoryStockItemDto>> GetFactoryStockAsync(
+        bool canViewPrices, CancellationToken ct = default)
+    {
+        var factoryWarehouseId = await Inventory.GetFactoryWarehouseIdAsync(ct);
+
+        var stockRows = await (
+            from inv in db.WarehouseInventories.AsNoTracking()
+            join mat in db.Materials.AsNoTracking() on inv.MaterialCode equals mat.MaterialCode
+            where inv.WarehouseId == factoryWarehouseId && inv.Qty > 0
+            orderby inv.MaterialCode
+            select new
+            {
+                inv.MaterialCode,
+                mat.MaterialName,
+                mat.Unit,
+                inv.Qty,
+            }
+        ).ToListAsync(ct);
+
+        if (stockRows.Count == 0)
+            return [];
+
+        var codes = stockRows.Select(r => r.MaterialCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var holdingByCode = (await db.InventoryReservations.AsNoTracking()
+            .Where(r => r.WarehouseId == factoryWarehouseId
+                        && r.Status == ReservationStatus.Holding
+                        && codes.Contains(r.MaterialCode))
+            .GroupBy(r => r.MaterialCode)
+            .Select(g => new { MaterialCode = g.Key, Qty = g.Sum(x => x.ReservedQty) })
+            .ToListAsync(ct))
+            .ToDictionary(x => x.MaterialCode, x => x.Qty, StringComparer.OrdinalIgnoreCase);
+
+        var wacMap = await Inventory.GetFactoryWac3LotsBatchAsync(codes, ct);
+
+        return stockRows.Select(r =>
+        {
+            var holding = holdingByCode.GetValueOrDefault(r.MaterialCode);
+            var available = Math.Max(0m, r.Qty - holding);
+            var rawWac = wacMap.GetValueOrDefault(r.MaterialCode);
+            var maskedWac = PriceVisibility.Mask(canViewPrices, rawWac);
+            var totalVal = PriceVisibility.Mask(canViewPrices, Math.Round(r.Qty * rawWac, 2));
+            return new FactoryStockItemDto(
+                r.MaterialCode,
+                r.MaterialName,
+                r.Unit,
+                r.Qty,
+                available,
+                maskedWac,
+                totalVal);
+        }).ToList();
+    }
+
+    public async Task<IReadOnlyList<FactoryProjectPlanLineDto>> GetFactoryProjectPlanLinesAsync(
+        string projectCode, bool canViewPrices, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(projectCode))
+            return [];
+
+        var normalizedProject = projectCode.Trim();
+        var factoryWarehouseId = await Inventory.GetFactoryWarehouseIdAsync(ct);
+
+        var lines = await db.PurchasePlanLines.AsNoTracking()
+            .Include(l => l.Plan)
+            .Where(l =>
+                l.Plan.ProjectCode == normalizedProject
+                && l.Plan.TargetScope == PurchaseTargetScopes.Project
+                && (l.Plan.Status == PurchasePlanStatuses.Approved
+                    || l.Plan.Status == PurchasePlanStatuses.ActiveLegacy)
+                && l.Plan.IsLatestRevision
+                && l.LineType == PurchasePlanLineTypes.Material
+                && l.MaterialCode != null
+                && l.MaterialCode != ""
+                && l.Quantity - l.OrderedQty - l.FactoryIssuedQty > 0)
+            .OrderBy(l => l.PlanCode)
+            .ThenBy(l => l.LineNo)
+            .ToListAsync(ct);
+
+        if (lines.Count == 0)
+            return [];
+
+        var codes = lines
+            .Select(l => l.MaterialCode!.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var actualByCode = (await db.WarehouseInventories.AsNoTracking()
+            .Where(i => i.WarehouseId == factoryWarehouseId && codes.Contains(i.MaterialCode))
+            .Select(i => new { i.MaterialCode, i.Qty })
+            .ToListAsync(ct))
+            .GroupBy(x => x.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Qty), StringComparer.OrdinalIgnoreCase);
+
+        var holdingByCode = (await db.InventoryReservations.AsNoTracking()
+            .Where(r => r.WarehouseId == factoryWarehouseId
+                        && r.Status == ReservationStatus.Holding
+                        && codes.Contains(r.MaterialCode))
+            .GroupBy(r => r.MaterialCode)
+            .Select(g => new { MaterialCode = g.Key, Qty = g.Sum(x => x.ReservedQty) })
+            .ToListAsync(ct))
+            .ToDictionary(x => x.MaterialCode, x => x.Qty, StringComparer.OrdinalIgnoreCase);
+
+        var wacMap = await Inventory.GetFactoryWac3LotsBatchAsync(codes, ct);
+
+        return lines.Select(l =>
+        {
+            var matCode = l.MaterialCode!.Trim();
+            var available = Math.Max(0m, actualByCode.GetValueOrDefault(matCode) - holdingByCode.GetValueOrDefault(matCode));
+            var rawWac = wacMap.GetValueOrDefault(matCode);
+            return new FactoryProjectPlanLineDto(
+                l.Id,
+                l.PlanCode,
+                l.LineNo,
+                matCode,
+                l.ProductName,
+                l.Unit,
+                l.Quantity,
+                l.OrderedQty,
+                l.FactoryIssuedQty,
+                l.RemainingOrderableQty,
+                available,
+                PriceVisibility.Mask(canViewPrices, rawWac));
+        }).ToList();
     }
 
     /// <summary>

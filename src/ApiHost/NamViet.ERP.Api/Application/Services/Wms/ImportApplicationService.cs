@@ -26,6 +26,7 @@ public interface IImportApplicationService
         string id,
         ApproveImportRequest? request = null,
         CancellationToken ct = default);
+    Task<ImportDto?> UnapproveAsync(string id, CancellationToken ct = default);
     Task<ImportDto?> SubmitAsync(string id, CancellationToken ct = default);
     Task<bool> DeleteAsync(string id, CancellationToken ct = default);
     Task<ImportDto> CreateDraftFromPurchaseOrderAsync(
@@ -165,7 +166,7 @@ public sealed class ImportApplicationService(
         t.WarehouseKeeper = dto.WarehouseKeeper;
         t.WarehouseApprovalStatus = WmsMapper.FromClientKeeperStatus(dto.WarehouseApproval);
         t.IsDirectProcurement = dto.IsDirectProcurement ?? false;
-        t.BeneficiaryProjectCode = dto.Project;
+        t.BeneficiaryProjectCode = string.IsNullOrWhiteSpace(dto.Project) ? null : dto.Project.Trim();
         t.Notes = dto.Note;
         var nextStatus = WmsMapper.FromClientApprovalStatus(dto.Status);
         if (nextStatus == ApprovalStatus.Approved)
@@ -287,6 +288,73 @@ public sealed class ImportApplicationService(
             t,
             ActivityActions.ImportApproved,
             $"Cập nhật trạng thái duyệt kho phiếu nhập hàng [{t.TicketCode}]",
+            ct);
+
+        return WmsMapper.ToImport(t);
+    }
+
+    public async Task<ImportDto?> UnapproveAsync(string id, CancellationToken ct = default)
+    {
+        var t = await FindImportAsync(id, ct);
+        if (t is null) return null;
+        if (t.ApprovalStatus != ApprovalStatus.Approved)
+            throw new DomainRuleException("Chỉ phiếu đã duyệt mới được hủy duyệt.");
+
+        await stocktakeFreeze.EnsureProjectsNotFrozenAsync([t.BeneficiaryProjectCode ?? t.ProjectCode], ct);
+
+        if (!string.IsNullOrWhiteSpace(t.LinkedDefectTicketCode))
+        {
+            var linkedDefect = await db.PurchaseDefects.AsNoTracking()
+                .FirstOrDefaultAsync(d => d.TicketCode == t.LinkedDefectTicketCode, ct);
+            if (linkedDefect is not null && !string.Equals(linkedDefect.Status, PurchaseDefectStatuses.Rejected, StringComparison.OrdinalIgnoreCase))
+                throw new DomainRuleException(
+                    $"Phiếu nhập đã phát sinh phiếu hàng lỗi [{t.LinkedDefectTicketCode}]. Vui lòng hủy duyệt hoặc hủy phiếu hàng lỗi trước.");
+            t.LinkedDefectTicketCode = null;
+        }
+
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+
+        var hasFulfilledReservations = await db.InventoryReservations.AsNoTracking()
+            .AnyAsync(r => r.SourceTicketCode == t.TicketCode && r.Status == ReservationStatus.Fulfilled, ct);
+
+        await inventory.ReverseApprovedImportAsync(t, ct);
+
+        foreach (var item in t.Items)
+        {
+            if (item.PlannedQuantity > 0)
+                item.Quantity = item.PlannedQuantity;
+            item.AcceptedQty = null;
+            item.DefectQty = null;
+            item.ShortageQty = null;
+            item.DefectLineReason = null;
+            item.ShortageLineReason = null;
+        }
+        t.ShortageReport = null;
+
+        if (!hasFulfilledReservations)
+            await CreateDraftReservationsAsync(t, ct);
+
+        t.ApprovalStatus = ApprovalStatus.Pending;
+        t.WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Pending;
+        t.ApprovedById = null;
+        t.ApprovedByName = null;
+        t.ApprovedAt = null;
+        t.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        if (PurchaseOrderReceiptService.SettlesPurchaseOrder(t))
+        {
+            await poReceipt.RevertUnapprovedImportReceiptAsync(t, ct);
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (tx is not null) await tx.CommitAsync(ct);
+
+        await WritePurchasingImportActivityAsync(
+            t,
+            ActivityActions.ImportApproved,
+            $"Hủy duyệt kho phiếu nhập hàng [{t.TicketCode}]",
             ct);
 
         return WmsMapper.ToImport(t);
@@ -501,6 +569,8 @@ public sealed class ImportApplicationService(
             isDirect,
             ignorePoAvailability: issueFromGeneral,
             ct);
+        if (string.IsNullOrWhiteSpace(dto.Project) && !string.IsNullOrWhiteSpace(dto.WarehouseId) && (isDirect || issueFromGeneral))
+            throw new PurchasingConflictException("Đơn mua hàng kho nhà máy chỉ hỗ trợ nhập về kho nhà máy, không hỗ trợ xuất thẳng dự án.");
         if (issueFromGeneral)
             dto = dto with { IssueFromGeneralWarehouse = true, IsDirectProcurement = true };
         return await CreateAsync(dto, ct);
@@ -658,7 +728,7 @@ public sealed class ImportApplicationService(
             WarehouseKeeper = dto.WarehouseKeeper,
             WarehouseApprovalStatus = WmsMapper.FromClientKeeperStatus(dto.WarehouseApproval),
             IsDirectProcurement = dto.IsDirectProcurement ?? false,
-            BeneficiaryProjectCode = dto.Project,
+            BeneficiaryProjectCode = string.IsNullOrWhiteSpace(dto.Project) ? null : dto.Project.Trim(),
             Notes = dto.Note,
             CreatedById = currentUser.Id,
             CreatedByName = string.IsNullOrEmpty(dto.CreatedBy) ? currentUser.Name : dto.CreatedBy,

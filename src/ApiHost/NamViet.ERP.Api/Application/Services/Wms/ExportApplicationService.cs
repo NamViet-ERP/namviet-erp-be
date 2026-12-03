@@ -18,6 +18,7 @@ public interface IExportApplicationService
     Task<ExportDto> CreateAsync(CreateExportDto dto, CancellationToken ct = default);
     Task<ExportDto?> UpdateAsync(string id, CreateExportDto dto, CancellationToken ct = default);
     Task<ExportDto?> ApproveAsync(string id, CancellationToken ct = default);
+    Task<ExportDto?> UnapproveAsync(string id, CancellationToken ct = default);
     Task<ExportDto?> SubmitAsync(string id, CancellationToken ct = default);
     Task<bool> DeleteAsync(string id, CancellationToken ct = default);
 }
@@ -182,6 +183,41 @@ public sealed class ExportApplicationService(
         await stocktakeFreeze.EnsureProjectsNotFrozenAsync([t.ProjectCode ?? t.BeneficiaryProjectCode], ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+
+        var projectName = await ResolveProjectNameAsync(t, ct);
+        return WmsMapper.ToExport(t, projectName, projectName);
+    }
+
+    public async Task<ExportDto?> UnapproveAsync(string id, CancellationToken ct = default)
+    {
+        var t = await FindExportAsync(id, ct);
+        if (t is null) return null;
+        if (t.ApprovalStatus != ApprovalStatus.Approved)
+            throw new DomainRuleException("Chỉ phiếu đã duyệt mới được hủy duyệt.");
+        if (t.IsDirectProcurement)
+            throw new DomainRuleException("Phiếu xuất thẳng gắn phiếu nhập hàng, vui lòng hủy duyệt trên phiếu nhập liên kết.");
+
+        var hasActiveReturn = await db.WarehouseTransactions.AsNoTracking()
+            .AnyAsync(r => r.TransactionType == TransactionType.ExportReturn
+                           && r.LinkedTicketCode == t.TicketCode
+                           && r.ApprovalStatus != ApprovalStatus.Rejected, ct);
+        if (hasActiveReturn)
+            throw new DomainRuleException("Không thể hủy duyệt phiếu xuất đã có phiếu hoàn trả chưa từ chối.");
+
+        await stocktakeFreeze.EnsureProjectsNotFrozenAsync([t.ProjectCode ?? t.BeneficiaryProjectCode], ct);
+
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        await inventory.ReverseApprovedExportAsync(t, ct);
+
+        t.ApprovalStatus = ApprovalStatus.Pending;
+        t.WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Pending;
+        t.ApprovedById = null;
+        t.ApprovedByName = null;
+        t.ApprovedAt = null;
+        t.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
 
         var projectName = await ResolveProjectNameAsync(t, ct);
         return WmsMapper.ToExport(t, projectName, projectName);

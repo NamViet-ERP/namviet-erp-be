@@ -104,17 +104,28 @@ public record CreateExportDto(
     string Status, string? CreatedBy, string Note, string? Project);
 
 public record TransferItemDto(
-    string ProductId, string Sku, string Name, decimal Qty, string Unit, string? ConstructionPhase = null);
+    string ProductId,
+    string Sku,
+    string Name,
+    decimal Qty,
+    string Unit,
+    string? ConstructionPhase = null,
+    decimal UnitPrice = 0m,
+    decimal TotalAmount = 0m,
+    int? PurchasePlanLineId = null);
 public record TransferDto(
     string Id, string VoucherCode, string Date, string FromWarehouseId, string FromWarehouseName,
     string ToWarehouseId, string ToWarehouseName, List<TransferItemDto> Items,
     string Status, string CreatedBy, string Note, string? ApprovedBy, string? ApprovedAt,
     string? Project, string? ProjectName, string? ToProject, string? ToProjectName,
-    string CreatedAt);
+    string CreatedAt,
+    bool IsFactoryDirectIssue = false,
+    decimal TotalAmount = 0m);
 public record CreateTransferDto(
     string VoucherCode, string Date, string FromWarehouseId, string ToWarehouseId,
     List<TransferItemDto> Items, string Status, string? CreatedBy, string Note,
-    string? Project, string? ToProject);
+    string? Project, string? ToProject,
+    bool IsFactoryDirectIssue = false);
 
 public record ExportReturnItemDto(
     string ProductId, string Sku, string Name, decimal Qty, string Unit);
@@ -158,6 +169,15 @@ public record ConversionDto(
 public record DashboardKpiDto(int TotalStock, decimal TotalValue, int ActiveWarehouses, int TodayImports, int TodayExports, int PendingApprovals);
 public record DashboardTrendDto(string Month, decimal ImportValue, decimal ExportValue);
 public record DashboardCategoryDto(string Category, decimal Value);
+public record ProjectCostBreakdownDto(
+    string ProjectCode,
+    decimal DirectMaterialImportValue,
+    decimal FactoryIssuedValue,
+    decimal FactoryReturnedValue,
+    decimal ServiceExpenseValue,
+    decimal TotalActualCost,
+    decimal MaterialBudget,
+    decimal RemainingBudget);
 public record DashboardActivityDto(string Type, string Code, string Description, string Time);
 public record BirthdayDto(string Name, string Department, int Day);
 public record TopProductDto(string Sku, string Name, decimal Qty, decimal Value);

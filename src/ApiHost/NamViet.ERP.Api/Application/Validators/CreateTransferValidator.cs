@@ -7,7 +7,11 @@ public sealed class CreateTransferValidator : AbstractValidator<CreateTransferDt
 {
     public CreateTransferValidator()
     {
-        RuleFor(x => x.Project).NotEmpty().WithMessage("Vui lòng chọn kho dự án nguồn.");
+        RuleFor(x => x.Project)
+            .NotEmpty()
+            .When(x => string.IsNullOrWhiteSpace(x.ToProject)
+                       || string.IsNullOrWhiteSpace(x.FromWarehouseId))
+            .WithMessage("Vui lòng chọn kho dự án nguồn.");
         RuleFor(x => x.Items).NotEmpty().WithMessage("Phiếu chuyển phải có ít nhất một dòng vật tư.");
         RuleForEach(x => x.Items).ChildRules(item =>
         {

@@ -129,7 +129,8 @@ public class ImportsController(
         try
         {
             var preview = await imports.PreviewImportFromPurchaseOrderAsync(poCode, excludeTicketCode, ct);
-            await projectAccess.EnsureCanOperateOnProjectAsync(preview.ProjectCode, ct);
+            if (!string.IsNullOrWhiteSpace(preview.ProjectCode))
+                await projectAccess.EnsureCanOperateOnProjectAsync(preview.ProjectCode, ct);
             return Ok(MaskPoImportPrices(preview));
         }
         catch (UnauthorizedAccessException ex)
@@ -153,7 +154,8 @@ public class ImportsController(
         try
         {
             var preview = await imports.PreviewImportFromPurchaseOrderAsync(poCode, ct: ct);
-            await projectAccess.EnsureCanOperateOnProjectAsync(preview.ProjectCode, ct);
+            if (!string.IsNullOrWhiteSpace(preview.ProjectCode))
+                await projectAccess.EnsureCanOperateOnProjectAsync(preview.ProjectCode, ct);
             var effective = (request ?? new CreateImportFromPoRequest()) with
             {
                 IsDirectProcurement = isDirectProcurement || (request?.IsDirectProcurement ?? false),
@@ -251,6 +253,32 @@ public class ImportsController(
         catch (Exception)
         {
             return StatusCode(500, "Không thể duyệt phiếu nhập. Vui lòng thử lại hoặc liên hệ quản trị viên.");
+        }
+    }
+
+    [HttpPost("{id}/unapprove")]
+    [RequirePermission("wms.imports.approve")]
+    public async Task<ActionResult<ImportDto>> Unapprove(string id, CancellationToken ct)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        try
+        {
+            var item = await imports.UnapproveAsync(id, ct);
+            return item is null ? NotFound() : Ok(MaskImportPrices(item));
+        }
+        catch (StocktakeFreezeConflictException ex)
+        {
+            return Conflict(ex.Message);
+        }
+        catch (PurchasingConflictException ex)
+        {
+            return Conflict(ex.Message);
+        }
+        catch (DomainRuleException ex)
+        {
+            return BadRequest(ex.Message);
         }
     }
 

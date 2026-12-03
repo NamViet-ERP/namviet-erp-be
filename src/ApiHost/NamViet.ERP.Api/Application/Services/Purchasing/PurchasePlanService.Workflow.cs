@@ -16,12 +16,28 @@ public sealed partial class PurchasePlanService
     public async Task<PurchasePlanDetailDto> ConfirmImportAsync(
         ConfirmPurchasePlanImportRequest request, CancellationToken ct = default)
     {
-        var projectCode = request.ProjectCode?.Trim()
-            ?? throw new PurchasingConflictException("ProjectCode là bắt buộc.");
+        if (!string.IsNullOrWhiteSpace(request.TargetScope) && !PurchaseTargetScopes.IsValid(request.TargetScope))
+            throw new PurchasingConflictException($"Phạm vi kế hoạch không hợp lệ: {request.TargetScope}.");
 
-        var projectExists = await db.Projects.AnyAsync(p => p.ProjectCode == projectCode, ct);
-        if (!projectExists)
-            throw new KeyNotFoundException($"Không tìm thấy dự án {projectCode}.");
+        var targetScope = PurchaseTargetScopes.Normalize(request.TargetScope);
+        string? projectCode = null;
+        string? targetWarehouseId = null;
+
+        if (targetScope == PurchaseTargetScopes.Factory)
+        {
+            targetWarehouseId = await Inventory.GetFactoryWarehouseIdAsync(ct);
+            await Inventory.EnsureFactoryWarehouseAsync(targetWarehouseId, ct);
+        }
+        else
+        {
+            projectCode = string.IsNullOrWhiteSpace(request.ProjectCode)
+                ? throw new PurchasingConflictException("ProjectCode là bắt buộc.")
+                : request.ProjectCode.Trim();
+
+            var projectExists = await db.Projects.AnyAsync(p => p.ProjectCode == projectCode, ct);
+            if (!projectExists)
+                throw new KeyNotFoundException($"Không tìm thấy dự án {projectCode}.");
+        }
 
         var validLines = request.Lines?.Where(l => l.IsValid).ToList()
             ?? throw new PurchasingConflictException("Danh sách dòng import trống.");
@@ -50,12 +66,14 @@ public sealed partial class PurchasePlanService
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-        var code = await codeGenerator.NextAsync(PurchasePlanKinds.Plan, ct);
+        var code = await codeGenerator.NextAsync(PurchasePlanKinds.Plan, targetScope, ct);
         var now = DateTime.UtcNow;
         var plan = new PurchasePlan
         {
             Code = code,
             ProjectCode = projectCode,
+            TargetScope = targetScope,
+            TargetWarehouseId = targetWarehouseId,
             Kind = PurchasePlanKinds.Plan,
             Status = PurchasePlanStatuses.Draft,
             Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
@@ -187,6 +205,59 @@ public sealed partial class PurchasePlanService
             ActivityModules.Purchasing,
             ActivityActions.PlanUpdated,
             $"Duyệt cấp 2 [{code}]",
+            ActivityCategories.Plan,
+            EntityType: "purchase_plan",
+            EntityCode: code), ct);
+
+        return await GetByCodeAsync(code, ct);
+    }
+
+    public async Task<PurchasePlanDetailDto?> UnapproveAsync(string code, CancellationToken ct = default)
+    {
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+
+        var plan = await db.PurchasePlans
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == code, ct);
+        if (plan is null) return null;
+
+        var canUnapprove =
+            string.Equals(plan.Status, PurchasePlanStatuses.PendingL1, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(plan.Status, PurchasePlanStatuses.PendingL2, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(plan.Status, PurchasePlanStatuses.Approved, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(plan.Status, PurchasePlanStatuses.ActiveLegacy, StringComparison.OrdinalIgnoreCase);
+        if (!canUnapprove)
+            throw new PurchasingConflictException($"Chỉ hủy duyệt được KHMH đang chờ duyệt hoặc đã duyệt (trạng thái hiện tại: {plan.Status}).");
+
+        if (!string.IsNullOrWhiteSpace(plan.SupersededByPlanCode))
+            throw new PurchasingConflictException("Không thể hủy duyệt KHMH đã bị thay thế bởi phiên bản điều chỉnh mới hơn.");
+
+        if (plan.Lines.Any(l => l.FactoryIssuedQty > 0))
+            throw new PurchasingConflictException("Không thể hủy duyệt KHMH đã có dòng cấp vật tư từ kho nhà máy.");
+
+        var hasActivePo = await db.PurchaseOrders.AsNoTracking()
+            .AnyAsync(o => o.PlanCode == code && o.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled, ct);
+        if (hasActivePo)
+            throw new PurchasingConflictException("Không thể hủy duyệt KHMH đã có đơn mua hàng chưa hủy.");
+
+        var now = DateTime.UtcNow;
+        plan.Status = PurchasePlanStatuses.Draft;
+        plan.SubmittedAt = null;
+        plan.L1ApprovedById = null;
+        plan.L1ApprovedByName = null;
+        plan.L1ApprovedAt = null;
+        plan.L2ApprovedById = null;
+        plan.L2ApprovedByName = null;
+        plan.L2ApprovedAt = null;
+        plan.UpdatedAt = now;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Purchasing,
+            ActivityActions.PlanUpdated,
+            $"Hủy duyệt [{code}]",
             ActivityCategories.Plan,
             EntityType: "purchase_plan",
             EntityCode: code), ct);
@@ -417,12 +488,14 @@ public sealed partial class PurchasePlanService
         if (!string.Equals(source.Status, PurchasePlanStatuses.Rejected, StringComparison.OrdinalIgnoreCase))
             throw new PurchasingConflictException("Chỉ lập phiếu mới từ phiếu bị từ chối.");
 
-        var newCode = await codeGenerator.NextAsync(source.Kind, ct);
+        var newCode = await codeGenerator.NextAsync(source.Kind, source.TargetScope, ct);
         var now = DateTime.UtcNow;
         var clone = new PurchasePlan
         {
             Code = newCode,
             ProjectCode = source.ProjectCode,
+            TargetScope = source.TargetScope,
+            TargetWarehouseId = source.TargetWarehouseId,
             Kind = source.Kind,
             Status = PurchasePlanStatuses.Draft,
             Note = source.Note,
@@ -490,13 +563,15 @@ public sealed partial class PurchasePlanService
                 throw new PurchasingConflictException(
                     $"Đã tồn tại phiên bản điều chỉnh đang xử lý cho KHMH [{rootCode}].");
 
-            var generatedCode = await codeGenerator.NextAsync(source.Kind, ct);
+            var generatedCode = await codeGenerator.NextAsync(source.Kind, source.TargetScope, ct);
             var now = DateTime.UtcNow;
 
             var revision = new PurchasePlan
             {
                 Code = generatedCode,
                 ProjectCode = source.ProjectCode,
+                TargetScope = source.TargetScope,
+                TargetWarehouseId = source.TargetWarehouseId,
                 Kind = source.Kind,
                 Status = PurchasePlanStatuses.Draft,
                 Note = source.Note,

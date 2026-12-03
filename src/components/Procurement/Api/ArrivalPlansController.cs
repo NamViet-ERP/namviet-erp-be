@@ -67,7 +67,7 @@ public class ArrivalPlansController(
                 return Ok(new ArrivalPlanListResponse(daysAhead, overdueLookbackDays, today, windowFrom, windowTo, []));
             }
 
-            query = query.Where(l => scoped.Contains(l.Plan!.ProjectCode));
+            query = query.Where(l => l.Plan!.ProjectCode != null && scoped.Contains(l.Plan.ProjectCode));
         }
 
         var rows = await query
@@ -78,8 +78,10 @@ public class ArrivalPlansController(
             {
                 l.Id,
                 l.PlanCode,
-                ProjectCode = l.Plan!.ProjectCode,
-                ProjectName = l.Plan.Project != null ? l.Plan.Project.ProjectName : l.Plan.ProjectCode,
+                ProjectCode = l.Plan!.ProjectCode ?? "KHO-NHA-MAY",
+                ProjectName = l.Plan.Project != null
+                    ? l.Plan.Project.ProjectName
+                    : (l.Plan.ProjectCode ?? "Kho Nhà máy (Vật tư phụ)"),
                 l.MaterialCode,
                 l.ProductName,
                 l.Unit,

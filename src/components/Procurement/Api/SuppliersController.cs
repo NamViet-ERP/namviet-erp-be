@@ -164,6 +164,16 @@ public class SuppliersController(
     public async Task<ActionResult<SupplierDto>> Approve(int id, CancellationToken ct) =>
         ToActionResult(await Directory.ApproveAsync(id, ct));
 
+    [HttpPost("{id:int}/unapprove")]
+    [HttpPost("/api/suppliers/{id:int}/unapprove")]
+    [RequirePermission("wms.suppliers.approve")]
+    public async Task<ActionResult<SupplierDto>> Unapprove(int id, CancellationToken ct)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        return ToActionResult(await Directory.UnapproveAsync(id, ct));
+    }
+
     [HttpPost("{id:int}/reject")]
     [RequirePermission("wms.suppliers.approve")]
     public async Task<ActionResult<SupplierDto>> Reject(int id, CancellationToken ct) =>

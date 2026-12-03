@@ -5,7 +5,13 @@ namespace NamViet.ERP.Modules.Warehouse.Domain.Entities;
 public class PurchasePlan : BaseEntity
 {
     public string Code { get; set; } = string.Empty;
-    public string ProjectCode { get; set; } = string.Empty;
+    public string? ProjectCode { get; set; }
+
+    /// <summary>Phạm vi mua hàng: project (theo dự án) | factory (vật tư phụ kho nhà máy).</summary>
+    public string TargetScope { get; set; } = PurchaseTargetScopes.Project;
+
+    /// <summary>Kho đích khi TargetScope = factory (VD: wh-factory).</summary>
+    public string? TargetWarehouseId { get; set; }
 
     /// <summary>plan = KHMH; adhoc = mua hàng phát sinh.</summary>
     public string Kind { get; set; } = PurchasePlanKinds.Plan;
@@ -54,6 +60,25 @@ public class PurchasePlan : BaseEntity
     public Project? Project { get; set; }
     public ICollection<PurchasePlanLine> Lines { get; set; } = [];
     public ICollection<PurchaseOrder> PurchaseOrders { get; set; } = [];
+}
+
+public static class PurchaseTargetScopes
+{
+    public const string Project = "project";
+    public const string Factory = "factory";
+
+    public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
+    {
+        Project, Factory,
+    };
+
+    public static bool IsValid(string? scope) =>
+        !string.IsNullOrWhiteSpace(scope) && All.Contains(scope.Trim());
+
+    public static string Normalize(string? scope) =>
+        string.Equals(scope?.Trim(), Factory, StringComparison.OrdinalIgnoreCase)
+            ? Factory
+            : Project;
 }
 
 public static class PurchasePlanKinds

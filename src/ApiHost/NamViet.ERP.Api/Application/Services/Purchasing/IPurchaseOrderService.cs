@@ -15,6 +15,7 @@ public interface IPurchaseOrderService
         string? paymentStatus,
         bool? paymentWarning,
         string? search,
+        string? targetScope = null,
         CancellationToken ct = default);
 
     Task<PurchaseOrderDetailDto?> GetByCodeAsync(string code, CancellationToken ct = default);
@@ -24,6 +25,8 @@ public interface IPurchaseOrderService
     Task<PurchaseOrderDetailDto?> UnapproveAsync(string code, CancellationToken ct = default);
     Task<PurchaseOrderDetailDto?> PlaceAsync(string code, CancellationToken ct = default);
     Task<PurchaseOrderDetailDto?> CancelAsync(string code, string? reason, CancellationToken ct = default);
+    Task<PurchaseOrderDetailDto?> AcceptServicesAsync(
+        string code, AcceptServicesRequest request, CancellationToken ct = default);
 
     Task<IReadOnlyList<PurchaseOrderAttachmentDto>?> ListAttachmentsAsync(string code, CancellationToken ct = default);
     Task<PurchaseOrderAttachmentDto?> UploadAttachmentAsync(

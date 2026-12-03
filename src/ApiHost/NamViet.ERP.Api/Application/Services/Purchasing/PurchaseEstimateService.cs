@@ -31,6 +31,8 @@ public interface IPurchaseEstimateService
     Task<PurchaseEstimateDetailDto?> ApproveLevelAsync(
         Guid id, int level, string? note, CancellationToken ct = default);
 
+    Task<PurchaseEstimateDetailDto?> UnapproveAsync(Guid id, CancellationToken ct = default);
+
     Task<PurchaseEstimateDetailDto?> RejectAsync(
         Guid id, RejectPurchaseEstimateRequest request, CancellationToken ct = default);
 
@@ -365,6 +367,51 @@ public sealed partial class PurchaseEstimateService(
         return await GetByIdAsync(id, null, ct);
     }
 
+    public async Task<PurchaseEstimateDetailDto?> UnapproveAsync(Guid id, CancellationToken ct = default)
+    {
+        var header = await db.PurchaseEstimates.FirstOrDefaultAsync(e => e.Id == id, ct);
+        if (header is null) return null;
+
+        var canUnapprove =
+            string.Equals(header.Status, PurchaseEstimateStatuses.PendingApproval, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(header.Status, PurchaseEstimateStatuses.Approved, StringComparison.OrdinalIgnoreCase);
+        if (!canUnapprove)
+            throw new PurchasingConflictException("Chỉ hủy duyệt được dự toán đang chờ duyệt hoặc đã duyệt.");
+
+        if (!string.IsNullOrWhiteSpace(header.ConvertedPlanCode))
+        {
+            var planCode = header.ConvertedPlanCode.Trim();
+            var linkedPlan = await db.PurchasePlans.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Code == planCode, ct);
+            if (linkedPlan is not null && !string.Equals(linkedPlan.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+                throw new PurchasingConflictException($"Không thể hủy duyệt dự toán đã chuyển thành KHMH [{planCode}].");
+            header.ConvertedPlanCode = null;
+        }
+
+        header.Status = PurchaseEstimateStatuses.Draft;
+        header.ReviewedById = null;
+        header.ReviewedByName = null;
+        header.ReviewedAt = null;
+        Touch(header);
+
+        var approvals = await db.PurchaseEstimateApprovals
+            .Where(a => a.EstimateId == id)
+            .ToListAsync(ct);
+        var now = DateTime.UtcNow;
+        foreach (var approval in approvals)
+        {
+            approval.Status = "pending";
+            approval.ActionById = null;
+            approval.ActionByName = null;
+            approval.ActionAt = null;
+            approval.Note = null;
+            approval.UpdatedAt = now;
+        }
+
+        await db.SaveChangesAsync(ct);
+        return await GetByIdAsync(id, null, ct);
+    }
+
     public async Task<ConvertPurchaseEstimateResult?> ConvertToPlanAsync(Guid id, CancellationToken ct = default)
     {
         var header = await db.PurchaseEstimates.FirstOrDefaultAsync(e => e.Id == id, ct);
@@ -388,7 +435,7 @@ public sealed partial class PurchaseEstimateService(
 
         var now = DateTime.UtcNow;
         var (userId, userName) = Actor();
-        var code = await planCodes.NextAsync(PurchasePlanKinds.Plan, ct);
+        var code = await planCodes.NextAsync(PurchasePlanKinds.Plan, PurchaseTargetScopes.Project, ct);
         var plan = new PurchasePlan
         {
             Code = code,

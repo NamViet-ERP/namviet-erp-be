@@ -36,6 +36,7 @@ public class WarehouseTransaction : BaseEntity
     public string? WarehouseKeeper { get; set; }
     public WarehouseKeeperApprovalStatus WarehouseApprovalStatus { get; set; } = WarehouseKeeperApprovalStatus.Pending;
     public bool IsDirectProcurement { get; set; }
+    public bool IsFactoryDirectIssue { get; set; }
     public string? BeneficiaryProjectCode { get; set; }
     public string? SupplierName { get; set; }
     public string? ReceiptEvaluation { get; set; }

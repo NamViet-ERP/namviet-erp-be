@@ -52,6 +52,9 @@ public interface IPurchaseWarrantyService
     /// <summary>Upsert BH sau khi duyệt nhập kho gắn PO.</summary>
     Task UpsertFromApprovedImportAsync(WarehouseTransaction import, CancellationToken ct = default);
 
+    /// <summary>Gỡ/hủy BH tự động tạo từ phiếu nhập bị hủy duyệt nếu chưa phát sinh claim.</summary>
+    Task RevertFromUnapprovedImportAsync(WarehouseTransaction import, CancellationToken ct = default);
+
     /// <summary>Đồng bộ BH từ dòng PO đã nhận hàng + đã set số tháng BH.</summary>
     Task<SyncPurchaseWarrantiesResult> SyncFromReceivedPoLinesAsync(CancellationToken ct = default);
 }
@@ -422,6 +425,53 @@ public sealed class PurchaseWarrantyService(
         }
 
         // Caller (import approve transaction) persists.
+    }
+
+    public async Task RevertFromUnapprovedImportAsync(WarehouseTransaction import, CancellationToken ct = default)
+    {
+        var poCode = import.ReferenceCode?.Trim();
+        if (string.IsNullOrWhiteSpace(poCode))
+            return;
+
+        var order = await db.PurchaseOrders
+            .Include(o => o.Items)
+            .FirstOrDefaultAsync(o => o.Code == poCode, ct);
+        if (order is null) return;
+
+        var affectedPoItemIds = import.Items
+            .Select(line => MatchPoItem(order.Items, line)?.Id)
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToList();
+
+        var warranties = await db.PurchaseWarranties
+            .Include(w => w.Claims)
+            .Where(w => w.PoCode == poCode
+                        && (w.ImportTicketCode == import.TicketCode || affectedPoItemIds.Contains(w.PoItemId)))
+            .ToListAsync(ct);
+
+        var now = DateTime.UtcNow;
+        foreach (var w in warranties)
+        {
+            var poItem = order.Items.FirstOrDefault(i => i.Id == w.PoItemId);
+            var remainingReceived = poItem?.Received ?? 0m;
+            var hasClaims = w.Claims.Any(c => c.DeletedAt == null);
+
+            if (remainingReceived > 0)
+            {
+                w.Quantity = remainingReceived;
+                if (string.Equals(w.ImportTicketCode, import.TicketCode, StringComparison.OrdinalIgnoreCase))
+                    w.ImportTicketCode = null;
+                w.UpdatedAt = now;
+            }
+            else if (!hasClaims)
+            {
+                w.Status = PurchaseWarrantyStatuses.Void;
+                w.DeletedAt = now;
+                w.UpdatedAt = now;
+            }
+        }
     }
 
     public async Task<SyncPurchaseWarrantiesResult> SyncFromReceivedPoLinesAsync(CancellationToken ct = default)

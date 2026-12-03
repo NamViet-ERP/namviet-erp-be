@@ -2122,6 +2122,17 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                     b.Property<int>("SupplierPaymentTermsDays")
                         .HasColumnType("integer");
 
+                    b.Property<string>("TargetScope")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("project");
+
+                    b.Property<string>("TargetWarehouseId")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
                     b.Property<decimal>("TotalAmount")
                         .HasColumnType("numeric(18,2)");
 
@@ -2141,6 +2152,8 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                     b.HasIndex("ProjectCode");
 
                     b.HasIndex("SupplierId");
+
+                    b.HasIndex("TargetScope");
 
                     b.ToTable("purchase_orders", "warehouse");
                 });
@@ -2320,6 +2333,11 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<decimal>("AcceptedServiceQty")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("numeric(18,4)")
+                        .HasDefaultValue(0m);
+
                     b.Property<decimal>("Defected")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("numeric(18,4)")
@@ -2359,6 +2377,17 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
 
                     b.Property<decimal>("Received")
                         .HasColumnType("numeric(18,4)");
+
+                    b.Property<string>("ServiceAcceptanceNote")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTime?>("ServiceAcceptedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ServiceAcceptedByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.Property<string>("Sku")
                         .IsRequired()
@@ -2695,7 +2724,6 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric(18,2)");
 
                     b.Property<string>("ProjectCode")
-                        .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
@@ -2748,6 +2776,17 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<string>("TargetScope")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("project");
+
+                    b.Property<string>("TargetWarehouseId")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2758,6 +2797,8 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                     b.HasIndex("ProjectCode");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex("TargetScope");
 
                     b.HasIndex("RootPlanCode", "IsLatestRevision");
 
@@ -2798,6 +2839,11 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
 
                     b.Property<DateOnly?>("ExpectedDeliveryDate")
                         .HasColumnType("date");
+
+                    b.Property<decimal>("FactoryIssuedQty")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("numeric(18,4)")
+                        .HasDefaultValue(0m);
 
                     b.Property<decimal?>("KgPerUnit")
                         .HasColumnType("numeric(18,4)");
@@ -4150,6 +4196,11 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsDirectProcurement")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsFactoryDirectIssue")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("LinkedDefectTicketCode")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
@@ -4309,6 +4360,9 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("PlannedQuantity")
                         .HasColumnType("numeric(18,4)");
 
+                    b.Property<int?>("PurchasePlanLineId")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("Quantity")
                         .HasColumnType("numeric(18,4)");
 
@@ -4340,6 +4394,8 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("MaterialCode");
+
+                    b.HasIndex("PurchasePlanLineId");
 
                     b.HasIndex("SupplierId");
 
@@ -4911,8 +4967,7 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                     b.HasOne("NamViet.ERP.Modules.Warehouse.Domain.Entities.Project", "Project")
                         .WithMany()
                         .HasForeignKey("ProjectCode")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Project");
                 });
@@ -5144,6 +5199,11 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                         .HasForeignKey("MaterialCode")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("NamViet.ERP.Modules.Warehouse.Domain.Entities.PurchasePlanLine", null)
+                        .WithMany()
+                        .HasForeignKey("PurchasePlanLineId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("NamViet.ERP.Modules.Warehouse.Domain.Entities.Supplier", null)
                         .WithMany()

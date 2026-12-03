@@ -315,6 +315,7 @@ public static class RolePermissionTemplates
         "purchasing.plans.approve_l1",
         "purchasing.plans.reject",
         "purchasing.estimates.approve_l1",
+        "purchasing.orders.approve",
         "wms.projects.create",
         "wms.projects.update",
     ];

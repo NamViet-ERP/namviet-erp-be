@@ -3,13 +3,16 @@ using Microsoft.AspNetCore.Mvc;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Purchasing;
 
 [ApiController]
 [Route("api/purchasing/estimates")]
 [Authorize]
-public class PurchaseEstimatesController(IPurchaseEstimateService estimates) : ControllerBase
+public class PurchaseEstimatesController(
+    IPurchaseEstimateService estimates,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
     [RequirePermission("purchasing.estimates.view")]
@@ -146,6 +149,23 @@ public class PurchaseEstimatesController(IPurchaseEstimateService estimates) : C
         try
         {
             var row = await estimates.ApproveLevelAsync(id, 2, request?.Note, ct);
+            return row is null ? NotFound() : Ok(row);
+        }
+        catch (PurchasingConflictException ex)
+        {
+            return Conflict(ex.Message);
+        }
+    }
+
+    [HttpPost("{id:guid}/unapprove")]
+    [RequirePermission("purchasing.estimates.update")]
+    public async Task<ActionResult<PurchaseEstimateDetailDto>> Unapprove(Guid id, CancellationToken ct)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        try
+        {
+            var row = await estimates.UnapproveAsync(id, ct);
             return row is null ? NotFound() : Ok(row);
         }
         catch (PurchasingConflictException ex)

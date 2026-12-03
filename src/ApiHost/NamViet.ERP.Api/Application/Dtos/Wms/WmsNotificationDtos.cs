@@ -17,4 +17,8 @@ public record WmsPendingNotificationsDto(
     int ExportCount,
     int TransferCount,
     int StocktakeCount,
-    IReadOnlyList<WmsNotificationItemDto> Items);
+    IReadOnlyList<WmsNotificationItemDto> Items,
+    int EstimateCount = 0,
+    int PlanCount = 0,
+    int OrderCount = 0,
+    int PaymentCount = 0);

@@ -169,22 +169,43 @@ public static class WmsMapper
         string? fromName = null,
         string? toName = null,
         string? projectName = null,
-        string? toProjectName = null) =>
-        new(t.Id.ToString(), t.TicketCode, FormatDate(t.CreatedAt),
-            t.FromWarehouseId ?? "", fromName ?? projectName ?? "",
-            t.ToWarehouseId ?? "", toName ?? toProjectName ?? "",
-            t.Items.Select(i => new TransferItemDto(
-                i.MaterialCode, i.MaterialCode,
-                TransactionItemHelper.ResolveName(i),
-                i.Quantity, TransactionItemHelper.ResolveUnit(i),
-                i.ConstructionPhase)).ToList(),
+        string? toProjectName = null)
+    {
+        var hasTargetProject = IsCrossProjectTransferEntity(t) || IsFactoryToProjectEntity(t);
+        var items = t.Items.Select(i => new TransferItemDto(
+            i.MaterialCode,
+            i.MaterialCode,
+            TransactionItemHelper.ResolveName(i),
+            i.Quantity,
+            TransactionItemHelper.ResolveUnit(i),
+            i.ConstructionPhase,
+            i.UnitPrice,
+            Math.Round(i.Quantity * i.UnitPrice, 2),
+            i.PurchasePlanLineId)).ToList();
+        var totalAmount = Math.Round(t.Items.Sum(i => i.Quantity * i.UnitPrice), 2);
+
+        return new(
+            t.Id.ToString(),
+            t.TicketCode,
+            FormatDate(t.CreatedAt),
+            t.FromWarehouseId ?? "",
+            fromName ?? projectName ?? "",
+            t.ToWarehouseId ?? "",
+            toName ?? toProjectName ?? "",
+            items,
             ToClientApprovalStatus(t.ApprovalStatus),
-            t.CreatedByName, t.Notes ?? "", t.ApprovedByName, FormatApprovedAt(t.ApprovedAt),
+            t.CreatedByName,
+            t.Notes ?? "",
+            t.ApprovedByName,
+            FormatApprovedAt(t.ApprovedAt),
             t.ProjectCode,
             projectName,
-            IsCrossProjectTransferEntity(t) ? t.BeneficiaryProjectCode : null,
-            IsCrossProjectTransferEntity(t) ? toProjectName : null,
-            FormatCreatedAt(t.CreatedAt));
+            hasTargetProject ? t.BeneficiaryProjectCode : null,
+            hasTargetProject ? toProjectName : null,
+            FormatCreatedAt(t.CreatedAt),
+            t.IsFactoryDirectIssue,
+            totalAmount);
+    }
 
     public static ExportReturnDto ToExportReturn(
         WarehouseTransaction t,
@@ -209,6 +230,11 @@ public static class WmsMapper
         !string.IsNullOrWhiteSpace(t.ProjectCode)
         && !string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode)
         && !string.Equals(t.ProjectCode, t.BeneficiaryProjectCode, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsFactoryToProjectEntity(WarehouseTransaction t) =>
+        string.IsNullOrWhiteSpace(t.ProjectCode)
+        && !string.IsNullOrWhiteSpace(t.FromWarehouseId)
+        && !string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode);
 
     public static StocktakeDto ToStocktake(Stocktake s) =>
         new(s.Id, s.VoucherCode, FormatDate(s.VoucherDate), s.CreatedByName, s.Status,

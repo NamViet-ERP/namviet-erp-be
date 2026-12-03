@@ -7,6 +7,10 @@ public class PurchaseOrder : BaseEntity
     public string Code { get; set; } = string.Empty;
     public string? ProjectCode { get; set; }
     public string PlanCode { get; set; } = string.Empty;
+    /// <summary>Phạm vi mua hàng kế thừa từ KHMH: project | factory.</summary>
+    public string TargetScope { get; set; } = PurchaseTargetScopes.Project;
+    /// <summary>Kho đích khi TargetScope = factory (VD: wh-factory).</summary>
+    public string? TargetWarehouseId { get; set; }
     public int? SupplierId { get; set; }
     public DateOnly OrderDate { get; set; }
 
@@ -79,6 +83,11 @@ public class PurchaseOrderItem
     public int WarrantyMonths { get; set; }
     /// <summary>delivery | acceptance — mốc tính hạn BH.</summary>
     public string WarrantyAnchorType { get; set; } = "delivery";
+    /// <summary>SL dịch vụ/chi phí ngoài đã nghiệm thu trên dòng PO.</summary>
+    public decimal AcceptedServiceQty { get; set; }
+    public string? ServiceAcceptanceNote { get; set; }
+    public DateTime? ServiceAcceptedAt { get; set; }
+    public string? ServiceAcceptedByName { get; set; }
 
     public PurchaseOrder PurchaseOrder { get; set; } = null!;
     public PurchasePlanLine? PlanLine { get; set; }

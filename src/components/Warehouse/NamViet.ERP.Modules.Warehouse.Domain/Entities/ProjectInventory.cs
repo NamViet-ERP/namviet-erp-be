@@ -103,4 +103,26 @@ public class ProjectInventory : BaseEntity
         ActualExportQty -= qty;
         UpdatedAt = DateTime.UtcNow;
     }
+
+    /// <summary>Hủy duyệt phiếu nhập — giảm nhập thực tế (không được âm).</summary>
+    public void ReverseActualImport(decimal qty)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(qty);
+        if (qty > ActualImportQty)
+            throw new DomainRuleException(
+                $"Không thể hủy duyệt nhập {qty} — nhập thực tế hiện tại {ActualImportQty}.");
+        ActualImportQty -= qty;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Hủy duyệt phiếu xuất/chuyển — giảm xuất thực tế (không được âm).</summary>
+    public void ReverseActualExport(decimal qty)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(qty);
+        if (qty > ActualExportQty)
+            throw new DomainRuleException(
+                $"Không thể hủy duyệt xuất {qty} — xuất thực tế hiện tại {ActualExportQty}.");
+        ActualExportQty -= qty;
+        UpdatedAt = DateTime.UtcNow;
+    }
 }

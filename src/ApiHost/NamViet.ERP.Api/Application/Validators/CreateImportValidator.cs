@@ -7,7 +7,12 @@ public sealed class CreateImportValidator : AbstractValidator<CreateImportDto>
 {
     public CreateImportValidator()
     {
-        RuleFor(x => x.Project).NotEmpty().WithMessage("Vui lòng chọn kho dự án.");
+        RuleFor(x => x.Project)
+            .NotEmpty()
+            .When(x => x.IssueFromGeneralWarehouse
+                       || (x.IsDirectProcurement ?? false)
+                       || string.IsNullOrWhiteSpace(x.WarehouseId))
+            .WithMessage("Vui lòng chọn kho dự án.");
         RuleFor(x => x.Items).NotEmpty().WithMessage("Phiếu nhập phải có ít nhất một dòng vật tư.");
         RuleForEach(x => x.Items).ChildRules(item =>
         {

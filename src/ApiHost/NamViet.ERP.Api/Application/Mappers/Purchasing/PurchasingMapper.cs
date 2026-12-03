@@ -31,7 +31,9 @@ public static class PurchasingMapper
         plan.RootPlanCode,
         plan.SupersedesPlanCode,
         plan.SupersededByPlanCode,
-        plan.IsLatestRevision);
+        plan.IsLatestRevision,
+        TargetScope: plan.TargetScope,
+        TargetWarehouseId: plan.TargetWarehouseId);
 
     public static PurchasePlanDetailDto ToPlanDetailDto(
         PurchasePlan plan,
@@ -57,7 +59,7 @@ public static class PurchasingMapper
             .Select(l => ToPlanLineDto(
                 l,
                 pendingOrderedByLineId != null && pendingOrderedByLineId.TryGetValue(l.Id, out var pending)
-                    ? Math.Max(0m, l.Quantity - l.OrderedQty - pending)
+                    ? Math.Max(0m, l.Quantity - l.OrderedQty - l.FactoryIssuedQty - pending)
                     : l.RemainingOrderableQty,
                 posByLineId != null && posByLineId.TryGetValue(l.Id, out var pos) ? pos : null))
             .ToList(),
@@ -76,7 +78,9 @@ public static class PurchasingMapper
         plan.RootPlanCode,
         plan.SupersedesPlanCode,
         plan.SupersededByPlanCode,
-        plan.IsLatestRevision);
+        plan.IsLatestRevision,
+        TargetScope: plan.TargetScope,
+        TargetWarehouseId: plan.TargetWarehouseId);
 
     public static PurchasePlanLineDto ToPlanLineDto(PurchasePlanLine line) =>
         ToPlanLineDto(line, line.RemainingOrderableQty);
@@ -133,7 +137,8 @@ public static class PurchasingMapper
         line.LineType ?? PurchasePlanLineTypes.Material,
         line.Description,
         line.SourcePlanLineId,
-        line.SelectedKgPerUnit);
+        line.SelectedKgPerUnit,
+        line.FactoryIssuedQty);
 
     public static PurchaseOrderDto ToOrderDto(PurchaseOrder order) => new(
         order.Code,
@@ -157,7 +162,9 @@ public static class PurchasingMapper
         order.ApprovedAt,
         order.PlacedByName,
         order.PlacedAt,
-        order.CreatedByName);
+        order.CreatedByName,
+        order.TargetScope,
+        order.TargetWarehouseId);
 
     public static PurchaseOrderDetailDto ToOrderDetailDto(PurchaseOrder order) => new(
         order.Code,
@@ -188,7 +195,9 @@ public static class PurchasingMapper
             .OrderBy(i => i.StageNumber)
             .Select(ToInstallmentDto)
             .ToList(),
-        order.Supplier?.TaxCode);
+        order.Supplier?.TaxCode,
+        order.TargetScope,
+        order.TargetWarehouseId);
 
     public static PurchaseOrderInstallmentDto ToInstallmentDto(PurchaseOrderInstallment installment) => new(
         installment.Id,
@@ -243,7 +252,12 @@ public static class PurchasingMapper
         item.ExpectedDeliveryDate,
         item.Note,
         item.WarrantyMonths,
-        string.IsNullOrWhiteSpace(item.WarrantyAnchorType) ? "delivery" : item.WarrantyAnchorType);
+        string.IsNullOrWhiteSpace(item.WarrantyAnchorType) ? "delivery" : item.WarrantyAnchorType,
+        item.PlanLine?.LineType ?? PurchasePlanLineTypes.Material,
+        item.AcceptedServiceQty,
+        item.ServiceAcceptanceNote,
+        item.ServiceAcceptedAt,
+        item.ServiceAcceptedByName);
 
     public static PurchasePaymentDto ToPaymentDto(PurchasePayment payment) => new(
         payment.Code,

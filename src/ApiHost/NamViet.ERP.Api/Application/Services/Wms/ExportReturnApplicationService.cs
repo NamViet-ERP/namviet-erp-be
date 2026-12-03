@@ -22,6 +22,7 @@ public interface IExportReturnApplicationService
     Task<ExportReturnDto> CreateAsync(CreateExportReturnDto dto, CancellationToken ct = default);
     Task<ExportReturnDto?> UpdateAsync(string id, CreateExportReturnDto dto, CancellationToken ct = default);
     Task<ExportReturnDto?> ApproveAsync(string id, CancellationToken ct = default);
+    Task<ExportReturnDto?> UnapproveAsync(string id, CancellationToken ct = default);
     Task<ExportReturnDto?> SubmitAsync(string id, CancellationToken ct = default);
     Task<bool> DeleteAsync(string id, CancellationToken ct = default);
     Task<ImportAttachmentDto?> UploadAttachmentAsync(
@@ -296,6 +297,32 @@ public sealed class ExportReturnApplicationService(
             [t.ProjectCode ?? t.BeneficiaryProjectCode], ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+
+        return await MapReturnResponseAsync(t, ct);
+    }
+
+    public async Task<ExportReturnDto?> UnapproveAsync(string id, CancellationToken ct = default)
+    {
+        var t = await FindAsync(id, ct);
+        if (t is null) return null;
+        if (t.ApprovalStatus != ApprovalStatus.Approved)
+            throw new DomainRuleException("Chỉ phiếu đã duyệt mới được hủy duyệt.");
+
+        await stocktakeFreeze.EnsureProjectsNotFrozenAsync(
+            [t.ProjectCode ?? t.BeneficiaryProjectCode], ct);
+
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        await inventory.ReverseApprovedExportReturnAsync(t, ct);
+
+        t.ApprovalStatus = ApprovalStatus.Pending;
+        t.WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Pending;
+        t.ApprovedById = null;
+        t.ApprovedByName = null;
+        t.ApprovedAt = null;
+        t.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
 
         return await MapReturnResponseAsync(t, ct);
     }

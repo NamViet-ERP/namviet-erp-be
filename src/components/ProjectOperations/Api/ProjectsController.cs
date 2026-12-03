@@ -312,6 +312,16 @@ public class ProjectsController(
         return Ok(items[0]);
     }
 
+    [HttpGet("{code}/cost-breakdown")]
+    [HttpGet("/api/projects/{code}/cost-breakdown")]
+    [RequireAnyPermission("wms.projects.view:all", "purchasing.plans.view")]
+    public async Task<ActionResult<ProjectCostBreakdownDto>> GetCostBreakdown(string code, CancellationToken ct)
+    {
+        var exists = await db.Projects.AsNoTracking().AnyAsync(x => x.ProjectCode == code, ct);
+        if (!exists) return NotFound();
+        return Ok(await projectBudget.GetProjectCostBreakdownAsync(code, ct));
+    }
+
     [HttpGet("{code}/inventory")]
     [RequirePermission("wms.projects.view:all")]
     public async Task<ActionResult<List<ProjectInventoryDto>>> GetInventory(string code, CancellationToken ct)

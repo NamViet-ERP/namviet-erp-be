@@ -21,7 +21,12 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var canExport = permissions.Contains("wms.exports.view:all");
         var canTransfer = permissions.Contains("wms.transfers.view:all");
         var canStocktake = permissions.Contains("wms.stocktakes.view:all");
-        var canApproveEstimate = permissions.Contains("purchasing.estimates.approve_l1");
+        var canApproveEstimateL1 = permissions.Contains("purchasing.estimates.approve_l1");
+        var canApproveEstimateL2 = permissions.Contains("purchasing.estimates.approve_l2");
+        var canApprovePlanL1 = permissions.Contains("purchasing.plans.approve_l1");
+        var canApprovePlanL2 = permissions.Contains("purchasing.plans.approve_l2");
+        var canApproveOrder = permissions.Contains("purchasing.orders.approve");
+        var canPayPayment = permissions.Contains("purchasing.payments.pay");
 
         var items = new List<WmsNotificationItemDto>();
         var importCount = 0;
@@ -29,6 +34,9 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var transferCount = 0;
         var stocktakeCount = 0;
         var estimateCount = 0;
+        var planCount = 0;
+        var orderCount = 0;
+        var paymentCount = 0;
 
         if (canImport)
         {
@@ -158,9 +166,9 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
                 r.CreatedByName)));
         }
 
-        if (canApproveEstimate)
+        if (canApproveEstimateL1)
         {
-            estimateCount = await db.PurchaseEstimates.CountAsync(
+            estimateCount += await db.PurchaseEstimates.CountAsync(
                 e => e.Status == PurchaseEstimateStatuses.PendingApproval, ct);
 
             var rows = await db.PurchaseEstimates
@@ -190,18 +198,178 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
                 r.UpdatedByName)));
         }
 
+        if (canApproveEstimateL2)
+        {
+            var l2Query = db.PurchaseEstimates
+                .AsNoTracking()
+                .Where(e => e.Status == PurchaseEstimateStatuses.PendingApproval
+                            && db.PurchaseEstimateApprovals.Any(a => a.EstimateId == e.Id && a.Level == 2 && a.Status == "pending")
+                            && !db.PurchaseEstimateApprovals.Any(a => a.EstimateId == e.Id && a.Level < 2 && a.Status == "pending"));
+
+            estimateCount += await l2Query.CountAsync(ct);
+
+            var rows = await l2Query
+                .OrderByDescending(e => e.UpdatedAt)
+                .Take(15)
+                .Select(e => new
+                {
+                    e.Id,
+                    e.Code,
+                    e.ProjectCode,
+                    e.Title,
+                    e.UpdatedByName,
+                    e.UpdatedAt,
+                })
+                .ToListAsync(ct);
+
+            items.AddRange(rows.Select(r => ToItem(
+                $"estimate-l2:{r.Id:N}",
+                "estimate",
+                r.Code,
+                "Dự toán chờ duyệt cấp 2",
+                $"/operations/estimate-procurement/{r.Code}",
+                r.UpdatedAt,
+                string.IsNullOrWhiteSpace(r.Title) ? r.ProjectCode : $"{r.ProjectCode} · {r.Title}",
+                r.UpdatedByName)));
+        }
+
+        if (canApprovePlanL1)
+        {
+            planCount += await db.PurchasePlans.CountAsync(p => p.Status == "pending_l1", ct);
+
+            var rows = await db.PurchasePlans
+                .AsNoTracking()
+                .Where(p => p.Status == "pending_l1")
+                .OrderByDescending(p => p.UpdatedAt)
+                .Take(15)
+                .Select(p => new
+                {
+                    p.Code,
+                    p.TargetScope,
+                    p.ProjectCode,
+                    p.Note,
+                    p.CreatedByName,
+                    p.UpdatedAt,
+                })
+                .ToListAsync(ct);
+
+            items.AddRange(rows.Select(r => ToItem(
+                $"plan-l1:{r.Code}",
+                "plan",
+                r.Code,
+                "KHMH chờ duyệt cấp 1",
+                r.TargetScope == "factory" ? "/purchasing/factory" : $"/purchasing/plans/{r.Code}",
+                r.UpdatedAt,
+                string.IsNullOrWhiteSpace(r.Note) ? r.ProjectCode : $"{r.ProjectCode} · {r.Note}",
+                r.CreatedByName)));
+        }
+
+        if (canApprovePlanL2)
+        {
+            planCount += await db.PurchasePlans.CountAsync(p => p.Status == "pending_l2", ct);
+
+            var rows = await db.PurchasePlans
+                .AsNoTracking()
+                .Where(p => p.Status == "pending_l2")
+                .OrderByDescending(p => p.UpdatedAt)
+                .Take(15)
+                .Select(p => new
+                {
+                    p.Code,
+                    p.TargetScope,
+                    p.ProjectCode,
+                    p.Note,
+                    p.CreatedByName,
+                    p.UpdatedAt,
+                })
+                .ToListAsync(ct);
+
+            items.AddRange(rows.Select(r => ToItem(
+                $"plan-l2:{r.Code}",
+                "plan",
+                r.Code,
+                "KHMH chờ duyệt cấp 2",
+                r.TargetScope == "factory" ? "/purchasing/factory" : $"/purchasing/plans/{r.Code}",
+                r.UpdatedAt,
+                string.IsNullOrWhiteSpace(r.Note) ? r.ProjectCode : $"{r.ProjectCode} · {r.Note}",
+                r.CreatedByName)));
+        }
+
+        if (canApproveOrder)
+        {
+            orderCount = await db.PurchaseOrders.CountAsync(o => o.ApprovalStatus == "draft", ct);
+
+            var rows = await db.PurchaseOrders
+                .AsNoTracking()
+                .Where(o => o.ApprovalStatus == "draft")
+                .OrderByDescending(o => o.UpdatedAt)
+                .Take(15)
+                .Select(o => new
+                {
+                    o.Code,
+                    o.ProjectCode,
+                    o.SupplierNameSnapshot,
+                    o.CreatedByName,
+                    o.UpdatedAt,
+                })
+                .ToListAsync(ct);
+
+            items.AddRange(rows.Select(r => ToItem(
+                $"order:{r.Code}",
+                "order",
+                r.Code,
+                "Đơn hàng (PO) chờ duyệt",
+                $"/purchasing/orders/{r.Code}",
+                r.UpdatedAt,
+                string.IsNullOrWhiteSpace(r.SupplierNameSnapshot) ? r.ProjectCode : $"{r.ProjectCode} · {r.SupplierNameSnapshot}",
+                r.CreatedByName)));
+        }
+
+        if (canPayPayment)
+        {
+            paymentCount = await db.PurchasePayments.CountAsync(p => p.Status == "submitted", ct);
+
+            var rows = await db.PurchasePayments
+                .AsNoTracking()
+                .Where(p => p.Status == "submitted")
+                .OrderByDescending(p => p.UpdatedAt)
+                .Take(15)
+                .Select(p => new
+                {
+                    p.Code,
+                    p.SupplierNameSnapshot,
+                    p.CreatedByName,
+                    p.UpdatedAt,
+                })
+                .ToListAsync(ct);
+
+            items.AddRange(rows.Select(r => ToItem(
+                $"payment:{r.Code}",
+                "payment",
+                r.Code,
+                "DNTT chờ thanh toán",
+                $"/purchasing/payments/{r.Code}",
+                r.UpdatedAt,
+                r.SupplierNameSnapshot,
+                r.CreatedByName)));
+        }
+
         var ordered = items
             .OrderByDescending(i => i.TimeLabel)
             .Take(30)
             .ToList();
 
         return new WmsPendingNotificationsDto(
-            importCount + exportCount + transferCount + stocktakeCount + estimateCount,
+            importCount + exportCount + transferCount + stocktakeCount + estimateCount + planCount + orderCount + paymentCount,
             importCount,
             exportCount,
             transferCount,
             stocktakeCount,
-            ordered);
+            ordered,
+            estimateCount,
+            planCount,
+            orderCount,
+            paymentCount);
     }
 
     private static WmsNotificationItemDto ToItem(

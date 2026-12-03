@@ -503,6 +503,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(t => t.ShortageReport).HasMaxLength(2000);
             e.Property(t => t.LinkedDefectTicketCode).HasMaxLength(50);
             e.Property(t => t.LinkedTicketCode).HasMaxLength(50);
+            e.Property(t => t.IsFactoryDirectIssue).HasDefaultValue(false);
             e.HasOne(t => t.LinkedTransaction).WithMany()
              .HasForeignKey(t => t.LinkedTicketCode)
              .HasPrincipalKey(wt => wt.TicketCode)
@@ -532,6 +533,9 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(i => i.ConstructionPhase).HasMaxLength(255);
             e.Property(i => i.SupplierName).HasMaxLength(255);
             e.Ignore(i => i.TotalAmount);
+            e.HasIndex(i => i.PurchasePlanLineId);
+            e.HasOne<PurchasePlanLine>().WithMany()
+             .HasForeignKey(i => i.PurchasePlanLineId).OnDelete(DeleteBehavior.SetNull).IsRequired(false);
             e.HasOne<Supplier>().WithMany()
              .HasForeignKey(i => i.SupplierId).OnDelete(DeleteBehavior.SetNull).IsRequired(false);
             e.HasOne(i => i.Transaction).WithMany(t => t.Items)
@@ -628,7 +632,9 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.ToTable("purchase_plans");
             e.HasKey(p => p.Code);
             e.Property(p => p.Code).HasMaxLength(50);
-            e.Property(p => p.ProjectCode).HasMaxLength(50).IsRequired();
+            e.Property(p => p.ProjectCode).HasMaxLength(50).IsRequired(false);
+            e.Property(p => p.TargetScope).HasMaxLength(20).IsRequired().HasDefaultValue(PurchaseTargetScopes.Project);
+            e.Property(p => p.TargetWarehouseId).HasMaxLength(50);
             e.Property(p => p.Status).HasMaxLength(30).IsRequired();
             e.Property(p => p.Note).HasMaxLength(2000);
             e.Property(p => p.CreatedByName).HasMaxLength(200);
@@ -642,8 +648,9 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(p => p.SupersededByPlanCode).HasMaxLength(50);
             e.Property(p => p.IsLatestRevision).HasDefaultValue(true);
             e.HasOne(p => p.Project).WithMany()
-             .HasForeignKey(p => p.ProjectCode).OnDelete(DeleteBehavior.Restrict);
+             .HasForeignKey(p => p.ProjectCode).OnDelete(DeleteBehavior.Restrict).IsRequired(false);
             e.HasIndex(p => p.ProjectCode);
+            e.HasIndex(p => p.TargetScope);
             e.HasIndex(p => p.Status);
             e.HasIndex(p => p.CreatedAt);
             e.HasIndex(p => new { p.RootPlanCode, p.IsLatestRevision });
@@ -690,6 +697,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(l => l.OrderedQty).HasColumnType("numeric(18,4)");
             e.Property(l => l.ReceivedQty).HasColumnType("numeric(18,4)");
             e.Property(l => l.DefectQty).HasColumnType("numeric(18,4)");
+            e.Property(l => l.FactoryIssuedQty).HasColumnType("numeric(18,4)").HasDefaultValue(0m);
             e.Ignore(l => l.RemainingOrderableQty);
             e.HasOne(l => l.Plan).WithMany(p => p.Lines)
              .HasForeignKey(l => l.PlanCode).OnDelete(DeleteBehavior.Cascade);
@@ -719,6 +727,8 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(p => p.Code).HasMaxLength(50);
             e.Property(p => p.ProjectCode).HasMaxLength(50);
             e.Property(p => p.PlanCode).HasMaxLength(50).IsRequired();
+            e.Property(p => p.TargetScope).HasMaxLength(20).IsRequired().HasDefaultValue(PurchaseTargetScopes.Project);
+            e.Property(p => p.TargetWarehouseId).HasMaxLength(50);
             e.Property(p => p.ApprovalStatus).HasMaxLength(30).IsRequired();
             e.Property(p => p.OrderPlacementStatus).HasMaxLength(30).IsRequired();
             e.Property(p => p.DeliveryStatus).HasMaxLength(30).IsRequired();
@@ -737,6 +747,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
              .HasForeignKey(p => p.SupplierId).OnDelete(DeleteBehavior.SetNull).IsRequired(false);
             e.HasIndex(p => p.PlanCode);
             e.HasIndex(p => p.ProjectCode);
+            e.HasIndex(p => p.TargetScope);
             e.HasIndex(p => p.OrderPlacementStatus);
             e.HasIndex(p => p.DeliveryStatus);
             e.HasIndex(p => p.PaymentStatus);
@@ -760,6 +771,9 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(i => i.Defected).HasColumnType("numeric(18,4)").HasDefaultValue(0m);
             e.Property(i => i.WarrantyMonths).HasDefaultValue(0);
             e.Property(i => i.WarrantyAnchorType).HasMaxLength(20).HasDefaultValue("delivery");
+            e.Property(i => i.AcceptedServiceQty).HasColumnType("numeric(18,4)").HasDefaultValue(0m);
+            e.Property(i => i.ServiceAcceptanceNote).HasMaxLength(2000);
+            e.Property(i => i.ServiceAcceptedByName).HasMaxLength(200);
             e.HasOne(i => i.PurchaseOrder).WithMany(p => p.Items)
              .HasForeignKey(i => i.PoCode).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(i => i.PlanLine).WithMany(l => l.PurchaseOrderItems)

@@ -1,3 +1,5 @@
+using NamViet.ERP.Modules.Warehouse.Domain.Entities;
+
 namespace NamViet.ERP.Api.Application.Dtos.Purchasing;
 
 public record PurchaseOrderDto(
@@ -22,7 +24,9 @@ public record PurchaseOrderDto(
     DateTime? ApprovedAt,
     string? PlacedByName,
     DateTime? PlacedAt,
-    string? CreatedByName);
+    string? CreatedByName,
+    string TargetScope = PurchaseTargetScopes.Project,
+    string? TargetWarehouseId = null);
 
 public record PurchaseOrderDetailDto(
     string Code,
@@ -50,7 +54,9 @@ public record PurchaseOrderDetailDto(
     string? CreatedByName,
     List<PurchaseOrderLineDto> Lines,
     List<PurchaseOrderInstallmentDto> Installments,
-    string? SupplierTaxCode = null);
+    string? SupplierTaxCode = null,
+    string TargetScope = PurchaseTargetScopes.Project,
+    string? TargetWarehouseId = null);
 
 public record PurchaseOrderLineDto(
     int Id,
@@ -68,7 +74,18 @@ public record PurchaseOrderLineDto(
     DateOnly? ExpectedDeliveryDate,
     string? Note,
     int WarrantyMonths = 0,
-    string WarrantyAnchorType = "delivery");
+    string WarrantyAnchorType = "delivery",
+    string LineType = PurchasePlanLineTypes.Material,
+    decimal AcceptedServiceQty = 0m,
+    string? ServiceAcceptanceNote = null,
+    DateTime? ServiceAcceptedAt = null,
+    string? ServiceAcceptedByName = null);
+
+public record AcceptServiceLineRequest(int PoItemId, decimal AcceptedQty);
+
+public record AcceptServicesRequest(
+    IReadOnlyList<AcceptServiceLineRequest> Items,
+    string? Note = null);
 
 public record PurchaseOrderPagedResponse(
     IReadOnlyList<PurchaseOrderDto> Items,

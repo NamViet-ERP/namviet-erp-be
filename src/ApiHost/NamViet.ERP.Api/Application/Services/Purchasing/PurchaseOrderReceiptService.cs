@@ -18,9 +18,20 @@ public interface IPurchaseOrderReceiptService
     Task ApplyApprovedImportReceiptAsync(WarehouseTransaction import, CancellationToken ct = default);
 
     /// <summary>
+    /// After warehouse import is unapproved: reconcile PO.Received / DeliveryStatus downwards and
+    /// revert auto-created warranties without claims.
+    /// </summary>
+    Task RevertUnapprovedImportReceiptAsync(WarehouseTransaction import, CancellationToken ct = default);
+
+    /// <summary>
     /// Heal PO.Received / DeliveryStatus from approved NK even when Apply was skipped historically.
     /// </summary>
     Task ReconcileReceivedFromApprovedImportsAsync(string poCode, CancellationToken ct = default);
+
+    /// <summary>
+    /// Reconcile PO.Received / DeliveryStatus from approved NK, optionally decreasing when an NK is unapproved.
+    /// </summary>
+    Task ReconcileReceivedFromApprovedImportsAsync(string poCode, bool allowDecrease, CancellationToken ct = default);
 
     /// <summary>
     /// Preview remaining PO lines: Ordered − max(PO.Received, approved NK) − Defected − pending NK − pending HL.
@@ -85,8 +96,25 @@ public sealed class PurchaseOrderReceiptService(
         await warranties.UpsertFromApprovedImportAsync(import, ct);
     }
 
+    public async Task RevertUnapprovedImportReceiptAsync(WarehouseTransaction import, CancellationToken ct = default)
+    {
+        if (IsIssueFromGeneralWarehouse(import))
+            return;
+
+        var poCode = import.ReferenceCode?.Trim();
+        if (string.IsNullOrWhiteSpace(poCode))
+            return;
+
+        await ReconcileReceivedFromApprovedImportsAsync(poCode, extraImport: null, ct, allowDecrease: true);
+        await warranties.RevertFromUnapprovedImportAsync(import, ct);
+    }
+
     public Task ReconcileReceivedFromApprovedImportsAsync(string poCode, CancellationToken ct = default) =>
-        ReconcileReceivedFromApprovedImportsAsync(poCode, extraImport: null, ct);
+        ReconcileReceivedFromApprovedImportsAsync(poCode, extraImport: null, ct, allowDecrease: false);
+
+    public Task ReconcileReceivedFromApprovedImportsAsync(
+        string poCode, bool allowDecrease, CancellationToken ct = default) =>
+        ReconcileReceivedFromApprovedImportsAsync(poCode, extraImport: null, ct, allowDecrease);
 
     public async Task<PoImportPreviewDto> PreviewImportFromPoAsync(
         string poCode,
@@ -244,15 +272,27 @@ public sealed class PurchaseOrderReceiptService(
             throw new PurchasingConflictException(
                 "PO đã nhập đủ (phiếu thực tế / đang chờ duyệt) - không còn SL để tạo phiếu nhập.");
 
+        var isFactoryPo = string.Equals(order.TargetScope, PurchaseTargetScopes.Factory, StringComparison.OrdinalIgnoreCase);
+        var warehouseId = isFactoryPo
+            ? (!string.IsNullOrWhiteSpace(order.TargetWarehouseId)
+                ? order.TargetWarehouseId
+                : await ResolveFactoryWarehouseIdAsync(ct))
+            : "";
+        var projectCode = isFactoryPo ? null : order.ProjectCode;
+
         var total = Math.Round(importItems.Sum(i => i.Qty * i.UnitPrice), 2);
         var supplierName = order.SupplierNameSnapshot ?? order.Supplier?.SupplierName ?? "";
         var planNote = isDirectProcurement
             ? (string.IsNullOrWhiteSpace(order.PlanCode)
                 ? $"Xuất thẳng công trường từ PO {order.Code}"
                 : $"Xuất thẳng công trường từ PO {order.Code} | KHMH {order.PlanCode}")
-            : (string.IsNullOrWhiteSpace(order.PlanCode)
-                ? $"Nhập kho từ PO {order.Code}"
-                : $"Nhập kho từ PO {order.Code} | KHMH {order.PlanCode}");
+            : isFactoryPo
+                ? (string.IsNullOrWhiteSpace(order.PlanCode)
+                    ? $"Nhập kho nhà máy từ PO {order.Code}"
+                    : $"Nhập kho nhà máy từ PO {order.Code} | KHMH {order.PlanCode}")
+                : (string.IsNullOrWhiteSpace(order.PlanCode)
+                    ? $"Nhập kho từ PO {order.Code}"
+                    : $"Nhập kho từ PO {order.Code} | KHMH {order.PlanCode}");
 
         return new CreateImportDto(
             VoucherCode: "",
@@ -267,9 +307,9 @@ public sealed class PurchaseOrderReceiptService(
             Items: importItems,
             CreatedBy: null,
             Note: planNote,
-            WarehouseId: "",
+            WarehouseId: warehouseId,
             IsDirectProcurement: isDirectProcurement,
-            Project: order.ProjectCode,
+            Project: projectCode,
             PlanCode: order.PlanCode);
     }
 
@@ -329,13 +369,15 @@ public sealed class PurchaseOrderReceiptService(
     private async Task ReconcileReceivedFromApprovedImportsAsync(
         string poCode,
         WarehouseTransaction? extraImport,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowDecrease = false)
     {
         if (string.IsNullOrWhiteSpace(poCode))
             return;
 
         var order = await db.PurchaseOrders
             .Include(o => o.Items)
+                .ThenInclude(i => i.PlanLine)
             .FirstOrDefaultAsync(o => o.Code == poCode, ct);
         if (order is null)
             return;
@@ -368,9 +410,9 @@ public sealed class PurchaseOrderReceiptService(
         foreach (var poItem in order.Items)
         {
             var fromNk = approvedQty.GetValueOrDefault(poItem.Id);
-            var nextReceived = Math.Max(poItem.Received, fromNk);
+            var nextReceived = allowDecrease ? fromNk : Math.Max(poItem.Received, fromNk);
             var delta = nextReceived - poItem.Received;
-            if (delta <= 0)
+            if (allowDecrease ? delta == 0 : delta <= 0)
                 continue;
 
             poItem.Received = nextReceived;
@@ -378,8 +420,11 @@ public sealed class PurchaseOrderReceiptService(
 
             if (poItem.PlanLineId is int planLineId && planLines.TryGetValue(planLineId, out var planLine))
             {
-                planLine.ReceivedQty += delta;
-                planLine.ActualReceiptDate ??= VietnamClock.Today;
+                planLine.ReceivedQty = Math.Max(0m, planLine.ReceivedQty + delta);
+                if (planLine.ReceivedQty <= 0)
+                    planLine.ActualReceiptDate = null;
+                else
+                    planLine.ActualReceiptDate ??= VietnamClock.Today;
                 planLine.PurchaseStatus = ResolvePurchaseStatus(planLine);
             }
         }
@@ -406,10 +451,20 @@ public sealed class PurchaseOrderReceiptService(
         if (!string.Equals(order.OrderPlacementStatus, PurchaseOrderPlacementStatuses.Placed, StringComparison.OrdinalIgnoreCase))
             throw new PurchasingConflictException("Chỉ tạo phiếu nhập từ PO đã đặt hàng (placed).");
 
-        if (string.IsNullOrWhiteSpace(order.ProjectCode))
+        var isFactoryPo = string.Equals(order.TargetScope, PurchaseTargetScopes.Factory, StringComparison.OrdinalIgnoreCase);
+        if (!isFactoryPo && string.IsNullOrWhiteSpace(order.ProjectCode))
             throw new PurchasingConflictException("PO thiếu mã dự án - không thể tạo phiếu nhập.");
 
         return order;
+    }
+
+    private async Task<string> ResolveFactoryWarehouseIdAsync(CancellationToken ct)
+    {
+        var setting = await db.WmsSettings.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Key == WmsSettingsKeys.FactoryWarehouseId, ct);
+        if (setting is not null && !string.IsNullOrWhiteSpace(setting.Value))
+            return setting.Value.Trim().Trim('"');
+        return WmsWarehouseIds.Factory;
     }
 
     private async Task<Dictionary<int, PoItemConsumption>> GetConsumptionByPoItemAsync(
@@ -528,12 +583,21 @@ public sealed class PurchaseOrderReceiptService(
         return items.FirstOrDefault(i => NormalizeName(i.Name) == name);
     }
 
-    private static string ResolveDeliveryStatus(IEnumerable<PurchaseOrderItem> items)
+    public static string ResolveDeliveryStatus(IEnumerable<PurchaseOrderItem> items)
     {
         var list = items.ToList();
-        if (list.Count == 0 || list.All(i => i.Received <= 0 && i.Defected <= 0))
+        if (list.Count == 0)
             return PurchaseOrderDeliveryStatuses.None;
-        if (list.All(i => i.Received + i.Defected >= i.Ordered))
+
+        static bool IsServiceOrExpense(PurchaseOrderItem i) =>
+            i.PlanLine?.LineType is PurchasePlanLineTypes.Service or PurchasePlanLineTypes.Expense;
+
+        static decimal EffectiveClosed(PurchaseOrderItem i) =>
+            IsServiceOrExpense(i) ? i.AcceptedServiceQty : i.Received + i.Defected;
+
+        if (list.All(i => EffectiveClosed(i) <= 0))
+            return PurchaseOrderDeliveryStatuses.None;
+        if (list.All(i => EffectiveClosed(i) >= i.Ordered))
             return PurchaseOrderDeliveryStatuses.Complete;
         return PurchaseOrderDeliveryStatuses.Partial;
     }
@@ -541,6 +605,8 @@ public sealed class PurchaseOrderReceiptService(
     private static string ResolvePurchaseStatus(PurchasePlanLine line)
     {
         var closed = line.ReceivedQty + line.DefectQty;
+        if (closed <= 0 && line.OrderedQty <= 0)
+            return PurchaseLineStatuses.NotPurchased;
         if (closed <= 0 && line.OrderedQty > 0)
             return PurchaseLineStatuses.Ordered;
         if (closed > 0 && closed < line.Quantity)

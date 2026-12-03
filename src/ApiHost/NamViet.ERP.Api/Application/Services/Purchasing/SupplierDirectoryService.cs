@@ -53,6 +53,8 @@ public interface ISupplierDirectoryService
 
     Task<SupplierServiceOutcome<SupplierDto>> ApproveAsync(int id, CancellationToken ct = default);
 
+    Task<SupplierServiceOutcome<SupplierDto>> UnapproveAsync(int id, CancellationToken ct = default);
+
     Task<SupplierServiceOutcome<SupplierDto>> RejectAsync(int id, CancellationToken ct = default);
 
     Task<SupplierServiceOutcome<SupplierDto>> AddToBlacklistAsync(
@@ -684,6 +686,21 @@ public sealed class SupplierDirectoryService(
             return new SupplierServiceOutcome<SupplierDto>(null, SupplierServiceErrorKind.Conflict, "NCC đang blacklist, không thể duyệt để đặt hàng.");
 
         s.ApprovalStatus = SupplierApprovalStatuses.Approved;
+        s.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        return new SupplierServiceOutcome<SupplierDto>(await GetByIdAsync(id, ct));
+    }
+
+    public async Task<SupplierServiceOutcome<SupplierDto>> UnapproveAsync(int id, CancellationToken ct = default)
+    {
+        var s = await db.Suppliers.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (s is null)
+            return new SupplierServiceOutcome<SupplierDto>(null, SupplierServiceErrorKind.NotFound);
+        if (!string.Equals(s.ApprovalStatus, SupplierApprovalStatuses.Approved, StringComparison.OrdinalIgnoreCase))
+            return new SupplierServiceOutcome<SupplierDto>(null, SupplierServiceErrorKind.Conflict, "Chỉ hủy duyệt được nhà cung cấp đã duyệt.");
+
+        s.ApprovalStatus = SupplierApprovalStatuses.New;
         s.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
 

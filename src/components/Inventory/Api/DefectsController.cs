@@ -4,6 +4,7 @@ using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Api.Services.Storage;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
@@ -12,7 +13,8 @@ namespace NamViet.ERP.Api.Controllers.Wms;
 [Authorize]
 public class DefectsController(
     IPurchaseDefectApplicationService defects,
-    IFileStorage fileStorage) : ControllerBase
+    IFileStorage fileStorage,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
     [RequirePermission("wms.defects.view:all")]
@@ -71,6 +73,17 @@ public class DefectsController(
     public async Task<ActionResult<PurchaseDefectDto>> Approve(string id, CancellationToken ct)
     {
         var item = await defects.ApproveAsync(id, ct);
+        return item is null ? NotFound() : Ok(item);
+    }
+
+    [HttpPost("{id}/unapprove")]
+    [HttpPost("/api/purchasing/defects/{id}/unapprove")]
+    [RequirePermission("wms.defects.approve")]
+    public async Task<ActionResult<PurchaseDefectDto>> Unapprove(string id, CancellationToken ct)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        var item = await defects.UnapproveAsync(id, ct);
         return item is null ? NotFound() : Ok(item);
     }
 

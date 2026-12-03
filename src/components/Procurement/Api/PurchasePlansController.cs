@@ -35,9 +35,10 @@ public class PurchasePlansController(
         [FromQuery] string? kind = null,
         [FromQuery] bool orderableOnly = false,
         [FromQuery] bool groupByRoot = false,
+        [FromQuery] string? targetScope = null,
         CancellationToken ct = default) =>
         Ok(await plans.ListAsync(
-            page, pageSize, code, projectCode, status, search, dateFrom, dateTo, kind, orderableOnly, groupByRoot, ct));
+            page, pageSize, code, projectCode, status, search, dateFrom, dateTo, kind, orderableOnly, groupByRoot, targetScope, ct));
 
     [HttpGet("variance")]
     [RequirePermission("purchasing.plans.view")]
@@ -184,6 +185,16 @@ public class PurchasePlansController(
     public async Task<ActionResult<PurchasePlanDetailDto>> ApproveL2(string code, CancellationToken ct)
     {
         var item = await plans.ApproveL2Async(code, ct);
+        return item is null ? NotFound() : Ok(item);
+    }
+
+    [HttpPost("{code}/unapprove")]
+    [RequirePermission("purchasing.plans.update")]
+    public async Task<ActionResult<PurchasePlanDetailDto>> Unapprove(string code, CancellationToken ct)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        var item = await plans.UnapproveAsync(code, ct);
         return item is null ? NotFound() : Ok(item);
     }
 

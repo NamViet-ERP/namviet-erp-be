@@ -4,8 +4,10 @@ using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
+using NamViet.ERP.Modules.Warehouse.Domain.Services;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
 using NamViet.ERP.SharedKernel.Common;
 using NamViet.ERP.SharedKernel.Interfaces;
 
@@ -25,6 +27,7 @@ public interface IPurchasePlanService
         string? kind = null,
         bool orderableOnly = false,
         bool groupByRoot = false,
+        string? targetScope = null,
         CancellationToken ct = default);
 
     Task<PurchasePlanDetailDto?> GetByCodeAsync(string code, CancellationToken ct = default);
@@ -35,6 +38,7 @@ public interface IPurchasePlanService
     Task<PurchasePlanDetailDto?> SubmitAsync(string code, CancellationToken ct = default);
     Task<PurchasePlanDetailDto?> ApproveL1Async(string code, CancellationToken ct = default);
     Task<PurchasePlanDetailDto?> ApproveL2Async(string code, CancellationToken ct = default);
+    Task<PurchasePlanDetailDto?> UnapproveAsync(string code, CancellationToken ct = default);
     Task<PurchasePlanDetailDto?> RejectAsync(string code, RejectPurchasePlanRequest request, CancellationToken ct = default);
     Task<PurchasePlanDetailDto> RemakeAsync(string code, CancellationToken ct = default);
     Task<PurchasePlanDetailDto> ReviseAsync(string code, CancellationToken ct = default);
@@ -54,8 +58,11 @@ public sealed partial class PurchasePlanService(
     ICurrentUser currentUser,
     IActivityEventWriter activity,
     IValidator<CreatePurchasePlanRequest> createValidator,
-    IValidator<UpdatePurchasePlanRequest> updateValidator) : IPurchasePlanService
+    IValidator<UpdatePurchasePlanRequest> updateValidator,
+    IInventoryDomainService? inventory = null) : IPurchasePlanService
 {
+    private IInventoryDomainService Inventory => inventory ?? new InventoryDomainService(db);
+
     public async Task<PurchasePlanPagedResponse> ListAsync(
         int page,
         int pageSize,
@@ -68,11 +75,21 @@ public sealed partial class PurchasePlanService(
         string? kind = null,
         bool orderableOnly = false,
         bool groupByRoot = false,
+        string? targetScope = null,
         CancellationToken ct = default)
     {
         (page, pageSize) = Paging.Normalize(page, pageSize);
 
         var q = db.PurchasePlans.AsNoTracking().Include(p => p.Project).AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(targetScope))
+        {
+            var scope = targetScope.Trim();
+            if (!PurchaseTargetScopes.IsValid(scope))
+                throw new PurchasingConflictException($"Phạm vi kế hoạch không hợp lệ: {scope}.");
+            var normalizedScope = PurchaseTargetScopes.Normalize(scope);
+            q = q.Where(p => p.TargetScope == normalizedScope);
+        }
 
         if (!string.IsNullOrWhiteSpace(kind))
         {
@@ -111,11 +128,11 @@ public sealed partial class PurchasePlanService(
                 (p.Project != null && VietnameseTextSearch.Fold(p.Project.ProjectName).Contains(s)));
         }
 
-        // Chỉ phiếu đã duyệt còn ít nhất 1 dòng Quantity > OrderedQty (còn đặt được).
+        // Chỉ phiếu đã duyệt còn ít nhất 1 dòng Quantity > OrderedQty + FactoryIssuedQty (còn đặt được).
         if (orderableOnly)
             q = q.Where(p =>
                 (p.Status == PurchasePlanStatuses.Approved || p.Status == PurchasePlanStatuses.ActiveLegacy)
-                && p.Lines.Any(l => l.Quantity > l.OrderedQty));
+                && p.Lines.Any(l => l.Quantity > l.OrderedQty + l.FactoryIssuedQty));
 
         if (groupByRoot && string.IsNullOrWhiteSpace(status) && !orderableOnly)
         {
@@ -304,12 +321,28 @@ public sealed partial class PurchasePlanService(
     {
         await createValidator.ValidateAndThrowAsync(request, ct);
 
-        var projectCode = request.ProjectCode?.Trim()
-            ?? throw new PurchasingConflictException("ProjectCode là bắt buộc.");
+        if (!string.IsNullOrWhiteSpace(request.TargetScope) && !PurchaseTargetScopes.IsValid(request.TargetScope))
+            throw new PurchasingConflictException($"Phạm vi kế hoạch không hợp lệ: {request.TargetScope}.");
 
-        var projectExists = await db.Projects.AnyAsync(p => p.ProjectCode == projectCode, ct);
-        if (!projectExists)
-            throw new KeyNotFoundException($"Không tìm thấy dự án {projectCode}.");
+        var targetScope = PurchaseTargetScopes.Normalize(request.TargetScope);
+        string? projectCode = null;
+        string? targetWarehouseId = null;
+
+        if (targetScope == PurchaseTargetScopes.Factory)
+        {
+            targetWarehouseId = await Inventory.GetFactoryWarehouseIdAsync(ct);
+            await Inventory.EnsureFactoryWarehouseAsync(targetWarehouseId, ct);
+        }
+        else
+        {
+            projectCode = string.IsNullOrWhiteSpace(request.ProjectCode)
+                ? throw new PurchasingConflictException("ProjectCode là bắt buộc.")
+                : request.ProjectCode.Trim();
+
+            var projectExists = await db.Projects.AnyAsync(p => p.ProjectCode == projectCode, ct);
+            if (!projectExists)
+                throw new KeyNotFoundException($"Không tìm thấy dự án {projectCode}.");
+        }
 
         var kind = string.IsNullOrWhiteSpace(request.Kind)
             ? PurchasePlanKinds.Plan
@@ -324,12 +357,14 @@ public sealed partial class PurchasePlanService(
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await TicketCodeAllocator.AcquireNamedLockAsync(db, "pur_plan_code", ct);
 
-            var code = await codeGenerator.NextAsync(kind, ct);
+            var code = await codeGenerator.NextAsync(kind, targetScope, ct);
             var now = DateTime.UtcNow;
             var plan = new PurchasePlan
             {
                 Code = code,
                 ProjectCode = projectCode,
+                TargetScope = targetScope,
+                TargetWarehouseId = targetWarehouseId,
                 Kind = kind,
                 Status = PurchasePlanStatuses.Draft,
                 Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),

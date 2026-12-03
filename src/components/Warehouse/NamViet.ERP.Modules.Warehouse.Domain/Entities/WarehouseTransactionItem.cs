@@ -28,6 +28,8 @@ public class WarehouseTransactionItem
     public int? SupplierId { get; set; }
     /// <summary>NCC tại thời điểm lập dòng — mỗi VT có thể khác nhau.</summary>
     public string? SupplierName { get; set; }
+    /// <summary>Liên kết dòng KHMH dự án khi xuất vật tư từ kho nhà máy cho dự án.</summary>
+    public int? PurchasePlanLineId { get; set; }
 
     public WarehouseTransaction Transaction { get; set; } = null!;
     public Material Material { get; set; } = null!;

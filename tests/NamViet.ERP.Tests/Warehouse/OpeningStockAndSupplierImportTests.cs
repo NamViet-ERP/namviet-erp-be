@@ -584,20 +584,38 @@ public class OpeningStockAndSupplierImportTests : IDisposable
         public Task CreateProjectExportPlannedAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task CancelProjectExportPlannedAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyApprovedImportAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReverseApprovedImportAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyApprovedExportAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReverseApprovedExportAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task CreateProjectExportReturnPlannedAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task CancelProjectExportReturnPlannedAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyApprovedExportReturnAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReverseApprovedExportReturnAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyDirectIssueAsync(WarehouseTransaction importTransaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task EnsurePendingDirectExportAsync(WarehouseTransaction importTransaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task HealPendingDirectExportsAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyTransferAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReverseTransferAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyReturnToGeneralAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReverseReturnToGeneralAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ApplyFactoryToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReverseFactoryToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ApplyReturnToFactoryAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReverseReturnToFactoryAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyCrossProjectTransferAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReverseCrossProjectTransferAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyProjectCloseTransferAsync(string projectCode, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyStocktakeAdjustmentAsync(string projectCode, string materialCode, decimal diffQty, CancellationToken ct = default) => Task.CompletedTask;
         public Task<decimal> GetAvailableQtyAsync(string warehouseId, string materialCode, CancellationToken ct = default) => Task.FromResult(0m);
         public Task EnsureGeneralWarehouseAsync(string? warehouseId = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<string> GetFactoryWarehouseIdAsync(CancellationToken ct = default) => Task.FromResult("wh-factory");
+        public Task EnsureFactoryWarehouseAsync(string? warehouseId = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<decimal> GetFactoryWac3LotsAsync(string materialCode, CancellationToken ct = default) => Task.FromResult(0m);
+        public Task<IReadOnlyDictionary<string, decimal>> GetFactoryWac3LotsBatchAsync(
+            IEnumerable<string> materialCodes,
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, decimal>>(
+                new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase));
     }
 
     private class FakeSupplierGroupService : ISupplierGroupService

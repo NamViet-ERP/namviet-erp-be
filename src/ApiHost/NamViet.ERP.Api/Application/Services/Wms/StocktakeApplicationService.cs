@@ -11,6 +11,7 @@ namespace NamViet.ERP.Api.Application.Services.Wms;
 public interface IStocktakeApplicationService
 {
     Task<StocktakeDto?> ApproveAsync(string id, CancellationToken ct = default);
+    Task<StocktakeDto?> UnapproveAsync(string id, CancellationToken ct = default);
 }
 
 public sealed class StocktakeApplicationService(
@@ -77,6 +78,40 @@ public sealed class StocktakeApplicationService(
 
         stocktake.Status = "approved";
         stocktake.Condition = "completed";
+        stocktake.IsFrozen = false;
+        stocktake.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+
+        return WmsMapper.ToStocktake(stocktake);
+    }
+
+    public async Task<StocktakeDto?> UnapproveAsync(string id, CancellationToken ct = default)
+    {
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        await TicketCodeAllocator.AcquireNamedLockAsync(db, $"wms_stocktake_{id}", ct);
+
+        var stocktake = await db.Stocktakes
+            .Include(s => s.Items)
+            .FirstOrDefaultAsync(s => s.Id == id && s.DeletedAt == null, ct);
+
+        if (stocktake is null) return null;
+        if (!string.Equals(stocktake.Status, "approved", StringComparison.OrdinalIgnoreCase))
+            throw new DomainRuleException("Chỉ hủy duyệt được phiếu kiểm kê đã duyệt.");
+
+        foreach (var item in stocktake.Items)
+        {
+            if (item.Diff == 0) continue;
+            await inventory.ApplyStocktakeAdjustmentAsync(
+                stocktake.WarehouseId,
+                item.MaterialCode,
+                -item.Diff,
+                ct);
+        }
+
+        stocktake.Status = "pending";
+        stocktake.Condition = "counting";
         stocktake.IsFrozen = false;
         stocktake.UpdatedAt = DateTime.UtcNow;
 

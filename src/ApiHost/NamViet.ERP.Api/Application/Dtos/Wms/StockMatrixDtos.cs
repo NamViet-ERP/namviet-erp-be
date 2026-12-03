@@ -21,4 +21,7 @@ public record StockMatrixRowDto(
     decimal WeightedAverageUnitCost,
     /// <summary>Tổng SL phiếu HL chưa từ chối (draft/pending/approved) theo mã vật tư.</summary>
     decimal DefectedQty,
-    IReadOnlyList<StockMatrixProjectColumnDto> Projects);
+    IReadOnlyList<StockMatrixProjectColumnDto> Projects,
+    decimal FactoryQty = 0m,
+    decimal FactoryWac3Price = 0m,
+    decimal FactoryValue = 0m);

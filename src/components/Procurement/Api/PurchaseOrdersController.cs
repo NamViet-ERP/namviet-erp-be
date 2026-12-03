@@ -35,10 +35,11 @@ public class PurchaseOrdersController(
         [FromQuery] string? paymentStatus = null,
         [FromQuery] bool? paymentWarning = null,
         [FromQuery] string? search = null,
+        [FromQuery] string? targetScope = null,
         CancellationToken ct = default) =>
         Ok(await orders.ListAsync(
             page, pageSize, supplierId, planCode, projectCode,
-            orderPlacementStatus, deliveryStatus, paymentStatus, paymentWarning, search, ct));
+            orderPlacementStatus, deliveryStatus, paymentStatus, paymentWarning, search, targetScope, ct));
 
     [HttpGet("{code}")]
     [RequirePermission("purchasing.orders.view")]
@@ -96,6 +97,15 @@ public class PurchaseOrdersController(
         string code, [FromBody] CancelPurchaseOrderRequest? request, CancellationToken ct)
     {
         var item = await orders.CancelAsync(code, request?.Reason, ct);
+        return item is null ? NotFound() : Ok(item);
+    }
+
+    [HttpPost("{code}/accept-services")]
+    [RequirePermission("purchasing.orders.update")]
+    public async Task<ActionResult<PurchaseOrderDetailDto>> AcceptServices(
+        string code, [FromBody] AcceptServicesRequest request, CancellationToken ct)
+    {
+        var item = await orders.AcceptServicesAsync(code, request, ct);
         return item is null ? NotFound() : Ok(item);
     }
 

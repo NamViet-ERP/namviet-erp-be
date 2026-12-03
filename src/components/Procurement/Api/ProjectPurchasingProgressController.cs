@@ -35,7 +35,7 @@ public class ProjectPurchasingProgressController(WarehouseDbContext db) : Contro
 
         var plans = await db.PurchasePlans.AsNoTracking()
             .Include(p => p.Lines)
-            .Where(p => p.ProjectCode != "")
+            .Where(p => p.ProjectCode != null && p.ProjectCode != "")
             .Where(p => codeFilter == null || p.ProjectCode == codeFilter)
             .Where(p => p.Status != PurchasePlanStatuses.Rejected)
             .OrderBy(p => p.ProjectCode)
@@ -45,7 +45,7 @@ public class ProjectPurchasingProgressController(WarehouseDbContext db) : Contro
             .ToListAsync(ct);
 
         var projectCodes = orders.Select(o => o.ProjectCode!)
-            .Concat(plans.Select(p => p.ProjectCode))
+            .Concat(plans.Select(p => p.ProjectCode!))
             .Distinct()
             .ToList();
 

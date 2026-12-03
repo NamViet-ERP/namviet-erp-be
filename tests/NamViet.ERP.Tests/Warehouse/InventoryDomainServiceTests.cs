@@ -506,6 +506,70 @@ public class InventoryDomainServiceTests : IDisposable
         Assert.Equal(5m, pi2.PlannedExportQty);
     }
 
+    [Fact]
+    public async Task ProjectImport_WithDuplicateMaterialLines_MergesIntoSingleProjectInventoryRow()
+    {
+        const string dupMaterial = "PK-BDA-SKF-UCF 212";
+        var tx = new WarehouseTransaction
+        {
+            TicketCode = "NK-DUP-PROJ-01",
+            TransactionType = TransactionType.Import,
+            ProjectCode = "DA-TEST",
+            BeneficiaryProjectCode = "DA-TEST",
+            Items =
+            [
+                new WarehouseTransactionItem { MaterialCode = dupMaterial, Quantity = 2m },
+                new WarehouseTransactionItem { MaterialCode = dupMaterial, Quantity = 8m },
+            ],
+        };
+
+        await _service.CreateProjectImportPlannedAsync(tx);
+        await _db.SaveChangesAsync();
+
+        var plannedRows = await _db.ProjectInventories
+            .Where(pi => pi.ProjectCode == "DA-TEST" && pi.MaterialCode == dupMaterial)
+            .ToListAsync();
+        var plannedRow = Assert.Single(plannedRows);
+        Assert.Equal(10m, plannedRow.PlannedImportQty);
+
+        await _service.ApplyApprovedImportAsync(tx);
+        await _db.SaveChangesAsync();
+
+        var approvedRows = await _db.ProjectInventories
+            .Where(pi => pi.ProjectCode == "DA-TEST" && pi.MaterialCode == dupMaterial)
+            .ToListAsync();
+        var approvedRow = Assert.Single(approvedRows);
+        Assert.Equal(0m, approvedRow.PlannedImportQty);
+        Assert.Equal(10m, approvedRow.ActualImportQty);
+    }
+
+    [Fact]
+    public async Task FactoryImport_WithDuplicateMaterialLines_MergesIntoSingleWarehouseInventoryRow()
+    {
+        const string dupMaterial = "PK-BDA-SKF-UCF 212";
+        await _service.EnsureFactoryWarehouseAsync();
+        var tx = new WarehouseTransaction
+        {
+            TicketCode = "NK-DUP-FAC-01",
+            TransactionType = TransactionType.Import,
+            WarehouseId = WmsWarehouseIds.Factory,
+            Items =
+            [
+                new WarehouseTransactionItem { MaterialCode = dupMaterial, Quantity = 2m },
+                new WarehouseTransactionItem { MaterialCode = dupMaterial, Quantity = 8m },
+            ],
+        };
+
+        await _service.ApplyApprovedImportAsync(tx);
+        await _db.SaveChangesAsync();
+
+        var factoryRows = await _db.WarehouseInventories
+            .Where(i => i.WarehouseId == WmsWarehouseIds.Factory && i.MaterialCode == dupMaterial)
+            .ToListAsync();
+        var factoryRow = Assert.Single(factoryRows);
+        Assert.Equal(10m, factoryRow.Qty);
+    }
+
     private static WarehouseTransaction ExportTx(string ticket, decimal qty) =>
         new()
         {

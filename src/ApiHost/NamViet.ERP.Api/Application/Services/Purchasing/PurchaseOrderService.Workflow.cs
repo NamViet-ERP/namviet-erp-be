@@ -2,8 +2,10 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Api.Services.Storage;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
+using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Interfaces;
@@ -70,7 +72,7 @@ public sealed partial class PurchaseOrderService
                 throw new PurchasingConflictException($"Số lượng dòng {planLine.LineNo} phải > 0.");
 
             var pending = pendingByLineId.GetValueOrDefault(planLine.Id, 0m);
-            var remaining = Math.Max(0m, planLine.Quantity - planLine.OrderedQty - pending);
+            var remaining = Math.Max(0m, planLine.RemainingOrderableQty - pending);
             if (reqLine.Qty > remaining)
                 throw new PurchasingConflictException(
                     $"Số lượng dòng {planLine.LineNo} vượt phần còn lại ({remaining}).");
@@ -80,7 +82,14 @@ public sealed partial class PurchaseOrderService
 
         await TicketCodeAllocator.AcquireNamedLockAsync(db, "pur_po_code", ct);
 
-        var code = await codeGenerator.NextAsync(ct);
+        var targetScope = PurchaseTargetScopes.Normalize(plan.TargetScope);
+        var targetWarehouseId = targetScope == PurchaseTargetScopes.Factory
+            ? (!string.IsNullOrWhiteSpace(plan.TargetWarehouseId)
+                ? plan.TargetWarehouseId
+                : await Inventory.GetFactoryWarehouseIdAsync(ct))
+            : plan.TargetWarehouseId;
+
+        var code = await codeGenerator.NextAsync(targetScope, ct);
         var orderDate = request.OrderDate ?? VietnamClock.Today;
         var terms = supplier.MaxDebtDays > 0 ? supplier.MaxDebtDays : 30;
         var now = DateTime.UtcNow;
@@ -90,6 +99,8 @@ public sealed partial class PurchaseOrderService
             Code = code,
             PlanCode = plan.Code,
             ProjectCode = plan.ProjectCode,
+            TargetScope = targetScope,
+            TargetWarehouseId = targetWarehouseId,
             SupplierId = supplier.Id,
             OrderDate = orderDate,
             ApprovalStatus = PurchaseOrderApprovalStatuses.Draft,
@@ -262,7 +273,7 @@ public sealed partial class PurchaseOrderService
                 throw new PurchasingConflictException($"Số lượng dòng {planLine.LineNo} phải > 0.");
 
             var pending = pendingByLineId.GetValueOrDefault(planLine.Id, 0m);
-            var remaining = Math.Max(0m, planLine.Quantity - planLine.OrderedQty - pending);
+            var remaining = Math.Max(0m, planLine.RemainingOrderableQty - pending);
             if (reqLine.Qty > remaining)
                 throw new PurchasingConflictException(
                     $"Số lượng dòng {planLine.LineNo} vượt phần còn lại ({remaining}).");
@@ -402,7 +413,7 @@ public sealed partial class PurchaseOrderService
 
     public async Task<PurchaseOrderDetailDto?> UnapproveAsync(string code, CancellationToken ct = default)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
         if (!await LockOrderPlanAsync(code, ct)) return null;
         var order = await db.PurchaseOrders
             .Include(o => o.Items)
@@ -412,11 +423,59 @@ public sealed partial class PurchaseOrderService
         if (string.Equals(order.ApprovalStatus, PurchaseOrderApprovalStatuses.Cancelled, StringComparison.OrdinalIgnoreCase))
             throw new PurchasingConflictException("Không thể bỏ duyệt PO đã hủy.");
 
-        if (order.Items.Any(i => i.Received > 0))
-            throw new PurchasingConflictException("Không thể bỏ duyệt PO đã có số lượng nhận.");
+        if (order.Items.Any(i => i.Received > 0 || i.AcceptedServiceQty > 0))
+            throw new PurchasingConflictException("Không thể bỏ duyệt PO đã có số lượng nhận hoặc nghiệm thu.");
 
-        if (string.Equals(order.OrderPlacementStatus, PurchaseOrderPlacementStatuses.Placed, StringComparison.OrdinalIgnoreCase))
-            throw new PurchasingConflictException("Không thể bỏ duyệt PO đã đặt hàng.");
+        var isPlaced = string.Equals(order.OrderPlacementStatus, PurchaseOrderPlacementStatuses.Placed, StringComparison.OrdinalIgnoreCase);
+        if (isPlaced)
+        {
+            if (!AdminRoleCheck.IsAdmin(currentUser, null))
+                throw new PurchasingConflictException("Không thể bỏ duyệt PO đã đặt hàng.");
+
+            var hasActiveWarehouseTx = await db.WarehouseTransactions.AsNoTracking()
+                .AnyAsync(t => t.ReferenceCode == code && t.ApprovalStatus != ApprovalStatus.Rejected, ct);
+            if (hasActiveWarehouseTx)
+                throw new PurchasingConflictException("Không thể hủy duyệt PO đã phát sinh phiếu kho chưa từ chối.");
+
+            var hasActivePayment = await db.PurchasePayments.AsNoTracking()
+                .AnyAsync(p => p.PoCode == code && p.Status != PurchasePaymentStatuses.Cancelled, ct);
+            if (hasActivePayment)
+                throw new PurchasingConflictException("Không thể hủy duyệt PO đã có đề nghị thanh toán chưa hủy.");
+
+            var hasActiveDefect = await db.PurchaseDefects.AsNoTracking()
+                .AnyAsync(d => d.PoCode == code && d.Status != PurchaseDefectStatuses.Rejected, ct);
+            if (hasActiveDefect)
+                throw new PurchasingConflictException("Không thể hủy duyệt PO đã phát sinh phiếu hàng lỗi chưa từ chối.");
+
+            var planLineIds = order.Items
+                .Where(i => i.PlanLineId.HasValue)
+                .Select(i => i.PlanLineId!.Value)
+                .Distinct()
+                .ToList();
+
+            var planLines = planLineIds.Count == 0
+                ? new Dictionary<int, PurchasePlanLine>()
+                : await db.PurchasePlanLines
+                    .Where(l => planLineIds.Contains(l.Id))
+                    .ToDictionaryAsync(l => l.Id, ct);
+
+            foreach (var item in order.Items)
+            {
+                if (item.PlanLineId is int lineId && planLines.TryGetValue(lineId, out var planLine))
+                {
+                    planLine.OrderedQty = Math.Max(0m, planLine.OrderedQty - item.Ordered);
+                    planLine.PurchaseStatus = ResolvePurchaseStatus(planLine);
+                }
+            }
+
+            var plan = await RequirePlanAsync(order.PlanCode, ct);
+            planService.RecalcTotals(plan);
+
+            order.OrderPlacementStatus = PurchaseOrderPlacementStatuses.NotPlaced;
+            order.PlacedById = null;
+            order.PlacedByName = null;
+            order.PlacedAt = null;
+        }
 
         order.ApprovalStatus = PurchaseOrderApprovalStatuses.Draft;
         order.ApprovedById = null;
@@ -424,7 +483,7 @@ public sealed partial class PurchaseOrderService
         order.ApprovedAt = null;
         order.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
 
         await activity.WriteAsync(new ActivityEventWriteRequest(
             ActivityModules.Purchasing,
@@ -595,6 +654,80 @@ public sealed partial class PurchaseOrderService
             ActivityModules.Purchasing,
             ActivityActions.PoCancelled,
             $"Hủy đơn đặt hàng [{code}]",
+            ActivityCategories.Order,
+            EntityType: "purchase_order",
+            EntityCode: code), ct);
+
+        return await GetByCodeAsync(code, ct);
+    }
+
+    public async Task<PurchaseOrderDetailDto?> AcceptServicesAsync(
+        string code, AcceptServicesRequest request, CancellationToken ct = default)
+    {
+        if (request.Items is null || request.Items.Count == 0)
+            throw new PurchasingConflictException("Cần chọn ít nhất một dòng dịch vụ/chi phí để nghiệm thu.");
+
+        if (request.Items.GroupBy(i => i.PoItemId).Any(g => g.Count() > 1))
+            throw new PurchasingConflictException("Mỗi dòng PO chỉ được xuất hiện một lần trong yêu cầu nghiệm thu.");
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await LockOrderPlanAsync(code, ct)) return null;
+
+        var order = await db.PurchaseOrders
+            .Include(o => o.Items)
+                .ThenInclude(i => i.PlanLine)
+            .FirstOrDefaultAsync(o => o.Code == code, ct);
+        if (order is null) return null;
+
+        if (!string.Equals(order.ApprovalStatus, PurchaseOrderApprovalStatuses.Approved, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(order.OrderPlacementStatus, PurchaseOrderPlacementStatuses.Placed, StringComparison.OrdinalIgnoreCase))
+            throw new PurchasingConflictException("Chỉ nghiệm thu dịch vụ/chi phí trên PO đã duyệt và đã đặt hàng.");
+
+        var itemsById = order.Items.ToDictionary(i => i.Id);
+        var note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+        var actorName = currentUser.IsAuthenticated
+            ? (string.IsNullOrWhiteSpace(currentUser.Name) ? currentUser.Email : currentUser.Name)
+            : null;
+        var now = DateTime.UtcNow;
+
+        foreach (var reqItem in request.Items)
+        {
+            if (!itemsById.TryGetValue(reqItem.PoItemId, out var poItem))
+                throw new PurchasingConflictException($"Không tìm thấy dòng PO #{reqItem.PoItemId} trên đơn {code}.");
+
+            if (poItem.PlanLine?.LineType is not (PurchasePlanLineTypes.Service or PurchasePlanLineTypes.Expense))
+                throw new PurchasingConflictException(
+                    $"Dòng '{poItem.Name}' không phải dịch vụ hoặc chi phí ngoài, không thể nghiệm thu.");
+
+            if (reqItem.AcceptedQty < 0 || reqItem.AcceptedQty > poItem.Ordered)
+                throw new PurchasingConflictException(
+                    $"Số lượng nghiệm thu cho '{poItem.Name}' phải từ 0 đến {poItem.Ordered:0.##}.");
+
+            var prevAccepted = poItem.AcceptedServiceQty;
+            poItem.AcceptedServiceQty = reqItem.AcceptedQty;
+            poItem.ServiceAcceptanceNote = note;
+            poItem.ServiceAcceptedAt = now;
+            poItem.ServiceAcceptedByName = actorName;
+
+            if (poItem.PlanLine is not null)
+            {
+                poItem.PlanLine.ReceivedQty = Math.Max(0m, poItem.PlanLine.ReceivedQty + (reqItem.AcceptedQty - prevAccepted));
+                if (reqItem.AcceptedQty > 0)
+                    poItem.PlanLine.ActualReceiptDate ??= VietnamClock.Today;
+                poItem.PlanLine.PurchaseStatus = ResolvePurchaseStatus(poItem.PlanLine);
+            }
+        }
+
+        order.DeliveryStatus = PurchaseOrderReceiptService.ResolveDeliveryStatus(order.Items);
+        order.UpdatedAt = now;
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Purchasing,
+            ActivityActions.PoUpdated,
+            $"Nghiệm thu dịch vụ/chi phí đơn đặt hàng [{code}]",
             ActivityCategories.Order,
             EntityType: "purchase_order",
             EntityCode: code), ct);

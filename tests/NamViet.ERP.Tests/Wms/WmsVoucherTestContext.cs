@@ -38,6 +38,15 @@ internal sealed class FakeProjectBudgetService : IProjectBudgetService
         IReadOnlyList<string> projectCodes, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyDictionary<string, decimal>>(new Dictionary<string, decimal>());
 
+    public Task<ProjectCostBreakdownDto> GetProjectCostBreakdownAsync(
+        string projectCode, CancellationToken ct = default) =>
+        Task.FromResult(new ProjectCostBreakdownDto(projectCode, 0m, 0m, 0m, 0m, 0m, 0m, 0m));
+
+    public Task<IReadOnlyDictionary<string, ProjectCostBreakdownDto>> GetProjectCostBreakdownsAsync(
+        IReadOnlyList<string> projectCodes, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<string, ProjectCostBreakdownDto>>(
+            new Dictionary<string, ProjectCostBreakdownDto>());
+
     public decimal SumImportValue(WarehouseTransaction transaction) => 0m;
 
     public Task EnsureImportApprovalWithinBudgetAsync(
@@ -102,6 +111,9 @@ internal sealed class FakePurchaseWarrantyService : IPurchaseWarrantyService
     public Task UpsertFromApprovedImportAsync(WarehouseTransaction import, CancellationToken ct = default) =>
         Task.CompletedTask;
 
+    public Task RevertFromUnapprovedImportAsync(WarehouseTransaction import, CancellationToken ct = default) =>
+        Task.CompletedTask;
+
     public Task<SyncPurchaseWarrantiesResult> SyncFromReceivedPoLinesAsync(CancellationToken ct = default) =>
         Task.FromResult(new SyncPurchaseWarrantiesResult(0, 0));
 }
@@ -140,6 +152,9 @@ internal sealed class FakePurchaseDefectApplicationService : IPurchaseDefectAppl
         Task.FromResult<PurchaseDefectDto?>(null);
 
     public Task<PurchaseDefectDto?> ApproveAsync(string id, CancellationToken ct = default) =>
+        Task.FromResult<PurchaseDefectDto?>(null);
+
+    public Task<PurchaseDefectDto?> UnapproveAsync(string id, CancellationToken ct = default) =>
         Task.FromResult<PurchaseDefectDto?>(null);
 
     public Task<PurchaseDefectDto?> UpdateReasonAsync(string id, string? reason, CancellationToken ct = default) =>

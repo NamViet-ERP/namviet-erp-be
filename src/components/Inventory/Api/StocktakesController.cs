@@ -306,6 +306,15 @@ public class StocktakesController(
         return await WmsVoucherControllerResponses.ExecuteAsync(() => stocktakes.ApproveAsync(id, ct), ct);
     }
 
+    [HttpPost("{id}/unapprove")]
+    [RequirePermission("wms.stocktakes.approve")]
+    public async Task<ActionResult<StocktakeDto>> Unapprove(string id, CancellationToken ct)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        return await WmsVoucherControllerResponses.ExecuteAsync(() => stocktakes.UnapproveAsync(id, ct), ct);
+    }
+
     [HttpDelete("clear-all")]
     [RequirePermission("wms.stocktakes.create")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)

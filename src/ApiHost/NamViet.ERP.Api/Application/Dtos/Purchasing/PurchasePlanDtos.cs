@@ -4,7 +4,7 @@ namespace NamViet.ERP.Api.Application.Dtos.Purchasing;
 
 public record PurchasePlanDto(
     string Code,
-    string ProjectCode,
+    string? ProjectCode,
     string? ProjectName,
     DateTime CreatedAt,
     decimal BudgetTotal,
@@ -29,7 +29,9 @@ public record PurchasePlanDto(
     bool IsLatestRevision = true,
     int RevisionCount = 1,
     string? PendingRevisionCode = null,
-    string? PendingRevisionStatus = null);
+    string? PendingRevisionStatus = null,
+    string TargetScope = PurchaseTargetScopes.Project,
+    string? TargetWarehouseId = null);
 
 public record PurchasePlanRevisionSummaryDto(
     string Code,
@@ -45,7 +47,7 @@ public record PurchasePlanRevisionSummaryDto(
 
 public record PurchasePlanDetailDto(
     string Code,
-    string ProjectCode,
+    string? ProjectCode,
     string? ProjectName,
     DateTime CreatedAt,
     DateTime UpdatedAt,
@@ -74,7 +76,9 @@ public record PurchasePlanDetailDto(
     string? SupersedesPlanCode = null,
     string? SupersededByPlanCode = null,
     bool IsLatestRevision = true,
-    List<PurchasePlanRevisionSummaryDto>? Revisions = null);
+    List<PurchasePlanRevisionSummaryDto>? Revisions = null,
+    string TargetScope = PurchaseTargetScopes.Project,
+    string? TargetWarehouseId = null);
 
 public record PurchasePlanRelatedPoDto(
     string Code,
@@ -137,7 +141,8 @@ public record PurchasePlanLineDto(
     string LineType = PurchasePlanLineTypes.Material,
     string? Description = null,
     int? SourcePlanLineId = null,
-    decimal? SelectedKgPerUnit = null);
+    decimal? SelectedKgPerUnit = null,
+    decimal FactoryIssuedQty = 0m);
 
 public record PurchasePlanLineQuoteDto(
     int Id,
@@ -206,10 +211,11 @@ public record CreatePurchasePlanLineRequest(
     decimal? SelectedKgPerUnit = null);
 
 public record CreatePurchasePlanRequest(
-    string ProjectCode,
+    string? ProjectCode,
     string? Note,
     string Kind = "plan",
-    List<CreatePurchasePlanLineRequest>? Lines = null);
+    List<CreatePurchasePlanLineRequest>? Lines = null,
+    string TargetScope = PurchaseTargetScopes.Project);
 
 public record UpdatePurchasePlanRequest(
     string? Note,
@@ -284,18 +290,19 @@ public record PurchasePlanImportQuotePreviewDto(
 public record PurchasePlanImportErrorDto(int RowNumber, string Field, string Message);
 
 public record ConfirmPurchasePlanImportRequest(
-    string ProjectCode,
+    string? ProjectCode,
     string? Note,
-    List<PurchasePlanImportLinePreviewDto> Lines);
+    List<PurchasePlanImportLinePreviewDto> Lines,
+    string TargetScope = PurchaseTargetScopes.Project);
 
 public record PurchasePlanVarianceDto(
     string PlanCode,
-    string ProjectCode,
+    string? ProjectCode,
     IReadOnlyList<PurchasePlanVarianceLineDto> Lines);
 
 public record PurchasePlanVarianceLineDto(
     string PlanCode,
-    string ProjectCode,
+    string? ProjectCode,
     string? MaterialCode,
     string ProductName,
     decimal PlannedQty,

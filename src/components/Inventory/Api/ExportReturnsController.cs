@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
@@ -14,7 +15,8 @@ public class ExportReturnsController(
     IExportReturnApplicationService exportReturns,
     IValidator<CreateExportReturnDto> createValidator,
     NamViet.ERP.Api.Services.Storage.IFileStorage fileStorage,
-    ProjectWarehouseAccessService projectAccess) : ControllerBase
+    ProjectWarehouseAccessService projectAccess,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
     [RequirePermission("wms.export_returns.view:all")]
@@ -109,6 +111,15 @@ public class ExportReturnsController(
             return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         return await WmsVoucherControllerResponses.ExecuteAsync(() => exportReturns.ApproveAsync(id, ct), ct);
+    }
+
+    [HttpPost("{id}/unapprove")]
+    [RequirePermission("wms.export_returns.approve")]
+    public async Task<ActionResult<ExportReturnDto>> Unapprove(string id, CancellationToken ct)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        return await WmsVoucherControllerResponses.ExecuteAsync(() => exportReturns.UnapproveAsync(id, ct), ct);
     }
 
     [HttpPost("{id}/submit")]

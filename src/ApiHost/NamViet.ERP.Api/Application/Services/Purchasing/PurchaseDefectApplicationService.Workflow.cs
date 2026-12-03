@@ -174,6 +174,34 @@ public sealed partial class PurchaseDefectApplicationService
         return ToDto(d);
     }
 
+    public async Task<PurchaseDefectDto?> UnapproveAsync(string id, CancellationToken ct = default)
+    {
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+
+        var d = await FindTrackedAsync(id, ct);
+        if (d is null) return null;
+        if (!string.Equals(d.Status, PurchaseDefectStatuses.Approved, StringComparison.OrdinalIgnoreCase))
+            throw new PurchasingConflictException("Chỉ hủy duyệt phiếu HL đã duyệt.");
+
+        if (d.IsFromPo)
+            await ReversePoDefectApprovalAsync(d, ct);
+        else
+            await ReverseStockDefectApprovalAsync(d, ct);
+
+        d.Status = PurchaseDefectStatuses.Pending;
+        d.ApprovedById = null;
+        d.ApprovedByName = null;
+        d.ApprovedAt = null;
+        d.ProcessedById = null;
+        d.ProcessedByName = null;
+        d.ProcessedAt = null;
+        d.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+        return ToDto(d);
+    }
+
     public async Task<PurchaseDefectDto?> UpdateReasonAsync(string id, string? reason, CancellationToken ct = default)
     {
         var d = await FindAsync(id, ct);
@@ -351,6 +379,62 @@ public sealed partial class PurchaseDefectApplicationService
         }
     }
 
+    private async Task ReversePoDefectApprovalAsync(PurchaseDefect d, CancellationToken ct)
+    {
+        var order = await db.PurchaseOrders
+            .Include(o => o.Items)
+            .FirstOrDefaultAsync(o => o.Code == d.PoCode, ct);
+        if (order is null) return;
+
+        var planLineIds = order.Items
+            .Where(i => i.PlanLineId is int)
+            .Select(i => i.PlanLineId!.Value)
+            .Distinct()
+            .ToList();
+        var planLines = planLineIds.Count == 0
+            ? new Dictionary<int, PurchasePlanLine>()
+            : await db.PurchasePlanLines
+                .Where(l => planLineIds.Contains(l.Id))
+                .ToDictionaryAsync(l => l.Id, ct);
+
+        foreach (var item in d.Items)
+        {
+            var poItem = order.Items.FirstOrDefault(i => i.Id == item.PoItemId);
+            if (poItem is null) continue;
+
+            poItem.Defected = Math.Max(0m, poItem.Defected - item.Quantity);
+            if (poItem.PlanLineId is int planLineId && planLines.TryGetValue(planLineId, out var planLine))
+            {
+                planLine.DefectQty = Math.Max(0m, planLine.DefectQty - item.Quantity);
+                planLine.PurchaseStatus = ResolvePurchaseStatus(planLine);
+            }
+        }
+
+        order.DeliveryStatus = ResolveDeliveryStatus(order.Items);
+        order.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private async Task ReverseStockDefectApprovalAsync(PurchaseDefect d, CancellationToken ct)
+    {
+        foreach (var item in d.Items)
+        {
+            if (string.IsNullOrWhiteSpace(item.MaterialCode)) continue;
+
+            var inv = await db.ProjectInventories
+                .FirstOrDefaultAsync(
+                    pi => pi.ProjectCode == d.ProjectCode
+                        && pi.MaterialCode == item.MaterialCode
+                        && pi.DeletedAt == null,
+                    ct);
+            if (inv is null) continue;
+
+            if (inv.ActualExportQty < item.Quantity)
+                throw new PurchasingConflictException(
+                    $"'{item.Name}': xuất thực tế hiện tại {inv.ActualExportQty:0.##} nhỏ hơn {item.Quantity:0.##}, không thể hủy duyệt phiếu HL.");
+            inv.ReverseActualExport(item.Quantity);
+        }
+    }
+
     private async Task EnsureWithinAvailabilityAsync(PurchaseDefect defect, CancellationToken ct)
     {
         if (defect.IsFromStock)
@@ -497,6 +581,8 @@ public sealed partial class PurchaseDefectApplicationService
     private static string ResolvePurchaseStatus(PurchasePlanLine line)
     {
         var closed = line.ReceivedQty + line.DefectQty;
+        if (closed <= 0 && line.OrderedQty <= 0)
+            return PurchaseLineStatuses.NotPurchased;
         if (closed <= 0 && line.OrderedQty > 0)
             return PurchaseLineStatuses.Ordered;
         if (closed > 0 && closed < line.Quantity)

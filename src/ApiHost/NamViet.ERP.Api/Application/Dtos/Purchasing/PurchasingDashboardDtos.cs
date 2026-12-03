@@ -40,3 +40,34 @@ public record PurchasingActivityPagedResponse(
     bool HasMore);
 
 public record PurchasingActivityActorDto(Guid UserId, string Name);
+
+public record FactoryPurchasingSummaryDto(
+    decimal TotalPoAmount,
+    decimal TotalImportedValue,
+    decimal TotalPaidAmount,
+    decimal CurrentStockQty,
+    decimal CurrentStockValue,
+    decimal TotalAllocatedToProjectsValue);
+
+public record FactoryStockItemDto(
+    string MaterialCode,
+    string MaterialName,
+    string Unit,
+    decimal ActualQty,
+    decimal AvailableQty,
+    decimal Wac3Price,
+    decimal TotalValue);
+
+public record FactoryProjectPlanLineDto(
+    int PlanLineId,
+    string PlanCode,
+    int LineNo,
+    string MaterialCode,
+    string ProductName,
+    string Unit,
+    decimal PlannedQty,
+    decimal OrderedQty,
+    decimal FactoryIssuedQty,
+    decimal RemainingOrderableQty,
+    decimal FactoryAvailableQty,
+    decimal FactoryWac3Price);

@@ -4,7 +4,9 @@ using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Api.Services.Storage;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
+using NamViet.ERP.Modules.Warehouse.Domain.Services;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
 using NamViet.ERP.SharedKernel.Interfaces;
 using System.Text.Json;
 using NamViet.ERP.SharedKernel.Common;
@@ -20,8 +22,11 @@ public sealed partial class PurchaseOrderService(
     IActivityEventWriter activity,
     IFileStorage fileStorage,
     IValidator<CreatePurchaseOrderRequest> createValidator,
-    IValidator<UpdatePurchaseOrderRequest> updateValidator) : IPurchaseOrderService
+    IValidator<UpdatePurchaseOrderRequest> updateValidator,
+    IInventoryDomainService? inventory = null) : IPurchaseOrderService
 {
+    private IInventoryDomainService Inventory => inventory ?? new InventoryDomainService(db);
+
     public async Task<PurchaseOrderPagedResponse> ListAsync(
         int page,
         int pageSize,
@@ -33,6 +38,7 @@ public sealed partial class PurchaseOrderService(
         string? paymentStatus,
         bool? paymentWarning,
         string? search,
+        string? targetScope = null,
         CancellationToken ct = default)
     {
         (page, pageSize) = Paging.Normalize(page, pageSize);
@@ -41,6 +47,15 @@ public sealed partial class PurchaseOrderService(
             .Include(o => o.Project)
             .Include(o => o.Supplier)
             .AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(targetScope))
+        {
+            var scope = targetScope.Trim();
+            if (!PurchaseTargetScopes.IsValid(scope))
+                throw new PurchasingConflictException($"Phạm vi đơn hàng không hợp lệ: {scope}.");
+            var normalizedScope = PurchaseTargetScopes.Normalize(scope);
+            q = q.Where(o => o.TargetScope == normalizedScope);
+        }
 
         if (supplierId is not null)
             q = q.Where(o => o.SupplierId == supplierId);
@@ -383,6 +398,7 @@ public sealed partial class PurchaseOrderService(
             .Include(o => o.Project)
             .Include(o => o.Supplier)
             .Include(o => o.Items)
+                .ThenInclude(i => i.PlanLine)
             .Include(o => o.Installments)
                 .ThenInclude(i => i.Documents)
             .FirstOrDefaultAsync(o => o.Code == code, ct);

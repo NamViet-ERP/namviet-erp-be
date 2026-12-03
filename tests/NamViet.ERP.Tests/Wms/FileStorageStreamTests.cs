@@ -138,6 +138,7 @@ public class FileStorageStreamTests
         public Task<ExportReturnDto> CreateAsync(CreateExportReturnDto dto, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ExportReturnDto?> UpdateAsync(string id, CreateExportReturnDto dto, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ExportReturnDto?> ApproveAsync(string id, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<ExportReturnDto?> UnapproveAsync(string id, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ExportReturnDto?> SubmitAsync(string id, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<bool> DeleteAsync(string id, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ImportAttachmentDto?> UploadAttachmentAsync(string id, string kind, string fileName, string contentType, Stream content, CancellationToken ct = default) => throw new NotImplementedException();

@@ -27,6 +27,7 @@ public interface IPurchaseDefectApplicationService
         CancellationToken ct = default);
     Task<PurchaseDefectDto?> SubmitAsync(string id, CancellationToken ct = default);
     Task<PurchaseDefectDto?> ApproveAsync(string id, CancellationToken ct = default);
+    Task<PurchaseDefectDto?> UnapproveAsync(string id, CancellationToken ct = default);
     Task<PurchaseDefectDto?> UpdateReasonAsync(string id, string? reason, CancellationToken ct = default);
     Task<PurchaseDefectDto?> UpdateItemsAsync(string id, UpdateDefectItemsRequest request, CancellationToken ct = default);
     Task<PurchaseDefectDto?> CancelAsync(string id, CancellationToken ct = default);

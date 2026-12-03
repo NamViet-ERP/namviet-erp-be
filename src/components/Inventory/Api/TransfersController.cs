@@ -127,6 +127,15 @@ public class TransfersController(
         return await WmsVoucherControllerResponses.ExecuteAsync(() => transfers.ApproveAsync(id, ct), ct);
     }
 
+    [HttpPost("{id}/unapprove")]
+    [RequirePermission("wms.transfers.approve")]
+    public async Task<ActionResult<TransferDto>> Unapprove(string id, CancellationToken ct)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+        return await WmsVoucherControllerResponses.ExecuteAsync(() => transfers.UnapproveAsync(id, ct), ct);
+    }
+
     [HttpPost("{id}/submit")]
     [RequirePermission("wms.transfers.create")]
     public Task<ActionResult<TransferDto>> Submit(string id, CancellationToken ct) =>
