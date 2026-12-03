@@ -201,6 +201,7 @@ builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.ISupp
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.ISupplierExcelService, NamViet.ERP.Api.Application.Services.Purchasing.SupplierExcelService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.ISupplierDirectoryService, NamViet.ERP.Api.Application.Services.Purchasing.SupplierDirectoryService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Shared.IActivityEventWriter, NamViet.ERP.Api.Application.Services.Shared.ActivityEventWriter>();
+builder.Services.AddSingleton<NamViet.ERP.Api.Application.Services.Shared.ISystemErrorLogWriter, NamViet.ERP.Api.Application.Services.Shared.SystemErrorLogWriter>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Hr.IEmployeeAccountLinkSynchronizer, NamViet.ERP.Api.Application.Services.Hr.EmployeeAccountLinkSynchronizer>();
 builder.Services.AddScoped<IAdminUserQueryService, AdminUserQueryService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Hr.IEmployeeAccessService, NamViet.ERP.Api.Application.Services.Hr.EmployeeAccessService>();

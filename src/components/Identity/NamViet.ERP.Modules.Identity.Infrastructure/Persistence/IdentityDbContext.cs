@@ -10,6 +10,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
     : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>(options)
 {
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<SystemErrorLog> SystemErrorLogs => Set<SystemErrorLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -51,6 +52,28 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
              .WithMany(u => u.RefreshTokens)
              .HasForeignKey(t => t.UserId)
              .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<SystemErrorLog>(e =>
+        {
+            e.ToTable("system_error_logs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TraceId).HasMaxLength(40).IsRequired();
+            e.Property(x => x.ErrorCode).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            e.Property(x => x.UserMessage).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.TechnicalDetail).HasMaxLength(4000).IsRequired();
+            e.Property(x => x.ConstraintName).HasMaxLength(200);
+            e.Property(x => x.HttpMethod).HasMaxLength(16).IsRequired();
+            e.Property(x => x.RequestPath).HasMaxLength(500).IsRequired();
+            e.Property(x => x.UserName).HasMaxLength(200);
+            e.Property(x => x.UserEmail).HasMaxLength(200);
+            e.Property(x => x.ResolvedByName).HasMaxLength(200);
+            e.Property(x => x.ResolutionNote).HasMaxLength(1000);
+            e.HasIndex(x => x.TraceId).IsUnique();
+            e.HasIndex(x => x.CreatedAt);
+            e.HasIndex(x => x.ErrorCode);
+            e.HasIndex(x => x.IsResolved);
         });
     }
 }
