@@ -394,6 +394,98 @@ public class AdminUnapproveWmsTests : IDisposable
         await Assert.ThrowsAsync<StocktakeFreezeConflictException>(() => _imports.UnapproveAsync(imp.Id));
     }
 
+    [Fact]
+    public async Task Import_Delete_Pending_AllowedForAdmin_ReleasesPlannedInventoryAndPoAvailability()
+    {
+        var (_, po) = await SeedPlacedPoAsync(qty: 10m);
+        var imp = await _imports.CreateDraftFromPurchaseOrderAsync(po.Code);
+        await _imports.SubmitAsync(imp.Id);
+
+        var previewWhilePending = await _poReceipt.PreviewImportFromPoAsync(po.Code);
+        Assert.Equal(10m, previewWhilePending.Lines.Single().ReservedPending);
+        Assert.Equal(0m, previewWhilePending.Lines.Single().Available);
+        var invWhilePending = await _db.ProjectInventories.AsNoTracking()
+            .FirstAsync(pi => pi.ProjectCode == "DA-1" && pi.MaterialCode == "MAT-001");
+        Assert.Equal(10m, invWhilePending.PlannedImportQty);
+
+        var access = new ProjectWarehouseAccessService(_db, _user);
+        var ctrl = new ImportsController(
+            _imports, null!, null!, null!, new FakeFileStorage(), access, _db, _user)
+        { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+
+        var res = await ctrl.Delete(imp.Id, CancellationToken.None);
+        Assert.IsType<NoContentResult>(res);
+
+        Assert.Null(await _imports.GetByIdAsync(imp.Id));
+        var invAfterDelete = await _db.ProjectInventories.AsNoTracking()
+            .FirstAsync(pi => pi.ProjectCode == "DA-1" && pi.MaterialCode == "MAT-001");
+        Assert.Equal(0m, invAfterDelete.PlannedImportQty);
+
+        var previewAfterDelete = await _poReceipt.PreviewImportFromPoAsync(po.Code);
+        Assert.Equal(0m, previewAfterDelete.Lines.Single().ReservedPending);
+        Assert.Equal(10m, previewAfterDelete.Lines.Single().Available);
+    }
+
+    [Fact]
+    public async Task Import_Delete_Pending_BlockedForNonAdmin()
+    {
+        var imp = await _imports.CreateAsync(MakeImportDto(10m, status: "pending"));
+
+        _user.SetNonAdmin();
+        var access = new ProjectWarehouseAccessService(_db, _user);
+        var ctrl = new ImportsController(
+            _imports, null!, null!, null!, new FakeFileStorage(), access, _db, _user)
+        { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+
+        var res = await ctrl.Delete(imp.Id, CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(res);
+        Assert.NotNull(await _imports.GetByIdAsync(imp.Id));
+    }
+
+    [Fact]
+    public async Task Import_Delete_PendingDirect_BlockedWhenLinkedExportApproved_OtherwiseRemovesBoth()
+    {
+        var imp = await _imports.CreateAsync(MakeImportDto(6m, isDirect: true, status: "pending"));
+        var linkedExport = await _db.WarehouseTransactions
+            .FirstAsync(x => x.TransactionType == TransactionType.Export && x.TicketCode == imp.LinkedTicketCode);
+        linkedExport.ApprovalStatus = ApprovalStatus.Approved;
+        await _db.SaveChangesAsync();
+
+        var ex = await Assert.ThrowsAsync<DomainRuleException>(
+            () => _imports.DeleteAsync(imp.Id, allowPendingForAdmin: true, CancellationToken.None));
+        Assert.Contains("xuất thẳng liên kết đã được duyệt", ex.Message);
+
+        linkedExport.ApprovalStatus = ApprovalStatus.Pending;
+        await _db.SaveChangesAsync();
+
+        var deleted = await _imports.DeleteAsync(imp.Id, allowPendingForAdmin: true, CancellationToken.None);
+        Assert.True(deleted);
+        Assert.Null(await _imports.GetByIdAsync(imp.Id));
+        Assert.False(await _db.WarehouseTransactions.AnyAsync(x => x.TicketCode == linkedExport.TicketCode));
+    }
+
+    [Fact]
+    public async Task Import_Unapprove_Pending_RevertsToDraft_DeletesUnapprovedLinkedExport_AndReleasesPo()
+    {
+        var (_, po) = await SeedPlacedPoAsync(qty: 10m);
+        var imp = await _imports.CreateDraftFromPurchaseOrderAsync(
+            po.Code, new CreateImportFromPoRequest(IsDirectProcurement: true));
+        await _imports.SubmitAsync(imp.Id);
+
+        var submitted = await _imports.GetByIdAsync(imp.Id);
+        Assert.Equal("pending", submitted!.Status);
+        Assert.False(string.IsNullOrWhiteSpace(submitted.LinkedTicketCode));
+        Assert.Equal(0m, (await _poReceipt.PreviewImportFromPoAsync(po.Code)).Lines.Single().Available);
+
+        var reverted = await _imports.UnapproveAsync(imp.Id);
+        Assert.NotNull(reverted);
+        Assert.Equal("draft", reverted!.Status);
+        Assert.Equal("pending", reverted.WarehouseApproval);
+        Assert.Null(reverted.LinkedTicketCode);
+        Assert.False(await _db.WarehouseTransactions.AnyAsync(x => x.TicketCode == submitted.LinkedTicketCode));
+        Assert.Equal(10m, (await _poReceipt.PreviewImportFromPoAsync(po.Code)).Lines.Single().Available);
+    }
+
     // ---------- 2. Export ----------
 
     [Fact]

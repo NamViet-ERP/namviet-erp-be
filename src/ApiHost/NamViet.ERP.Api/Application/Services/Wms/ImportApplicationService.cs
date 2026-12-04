@@ -29,6 +29,7 @@ public interface IImportApplicationService
     Task<ImportDto?> UnapproveAsync(string id, CancellationToken ct = default);
     Task<ImportDto?> SubmitAsync(string id, CancellationToken ct = default);
     Task<bool> DeleteAsync(string id, CancellationToken ct = default);
+    Task<bool> DeleteAsync(string id, bool allowPendingForAdmin, CancellationToken ct = default);
     Task<ImportDto> CreateDraftFromPurchaseOrderAsync(
         string poCode,
         CreateImportFromPoRequest? request = null,
@@ -297,8 +298,12 @@ public sealed class ImportApplicationService(
     {
         var t = await FindImportAsync(id, ct);
         if (t is null) return null;
+
+        if (t.ApprovalStatus == ApprovalStatus.Pending)
+            return await RevertPendingToDraftAsync(t, ct);
+
         if (t.ApprovalStatus != ApprovalStatus.Approved)
-            throw new DomainRuleException("Chỉ phiếu đã duyệt mới được hủy duyệt.");
+            throw new DomainRuleException("Chỉ phiếu đã duyệt hoặc chờ duyệt mới được hủy duyệt.");
 
         await stocktakeFreeze.EnsureProjectsNotFrozenAsync([t.BeneficiaryProjectCode ?? t.ProjectCode], ct);
 
@@ -604,37 +609,82 @@ public sealed class ImportApplicationService(
         return WmsMapper.ToImport(t);
     }
 
-    public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
+    public Task<bool> DeleteAsync(string id, CancellationToken ct = default) =>
+        DeleteAsync(id, allowPendingForAdmin: false, ct);
+
+    public async Task<bool> DeleteAsync(string id, bool allowPendingForAdmin, CancellationToken ct = default)
     {
         var t = await FindImportAsync(id, ct);
         if (t is null) return false;
-        if (t.ApprovalStatus != ApprovalStatus.Draft)
-            throw new DomainRuleException(
-                t.ApprovalStatus == ApprovalStatus.Approved
-                    ? "Phiếu đã duyệt, không thể xóa."
-                    : "Chỉ phiếu nháp mới được xóa. Phiếu chờ duyệt không thể xóa.");
+        if (t.ApprovalStatus == ApprovalStatus.Approved)
+            throw new DomainRuleException("Phiếu đã duyệt, không thể xóa. Admin vui lòng hủy duyệt trước.");
+        if (t.ApprovalStatus == ApprovalStatus.Pending && !allowPendingForAdmin)
+            throw new DomainRuleException("Chỉ phiếu nháp mới được xóa. Phiếu chờ duyệt không thể xóa.");
+        if (t.ApprovalStatus != ApprovalStatus.Draft && t.ApprovalStatus != ApprovalStatus.Pending)
+            throw new DomainRuleException("Chỉ phiếu nháp mới được xóa.");
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var linkedExport = await LoadUnapprovedLinkedExportAsync(t, ct);
+
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
         if (HasPlannedInventory(t.ApprovalStatus))
         {
             await inventory.CancelReservationsAsync(t.TicketCode, ct);
             await inventory.CancelProjectImportPlannedAsync(t, ct);
         }
-        if (!string.IsNullOrWhiteSpace(t.LinkedTicketCode))
-        {
-            var linkedExport = await db.WarehouseTransactions
-                .FirstOrDefaultAsync(
-                    x => x.TransactionType == TransactionType.Export
-                         && x.TicketCode == t.LinkedTicketCode
-                         && x.ApprovalStatus != ApprovalStatus.Approved,
-                    ct);
-            if (linkedExport is not null)
-                db.WarehouseTransactions.Remove(linkedExport);
-        }
+        if (linkedExport is not null)
+            db.WarehouseTransactions.Remove(linkedExport);
         db.WarehouseTransactions.Remove(t);
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         return true;
+    }
+
+    private async Task<ImportDto> RevertPendingToDraftAsync(WarehouseTransaction t, CancellationToken ct)
+    {
+        await stocktakeFreeze.EnsureProjectsNotFrozenAsync([t.BeneficiaryProjectCode ?? t.ProjectCode], ct);
+        var linkedExport = await LoadUnapprovedLinkedExportAsync(t, ct);
+
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        if (linkedExport is not null)
+        {
+            db.WarehouseTransactions.Remove(linkedExport);
+            t.LinkedTicketCode = null;
+        }
+
+        t.ApprovalStatus = ApprovalStatus.Draft;
+        t.WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Pending;
+        t.ApprovedById = null;
+        t.ApprovedByName = null;
+        t.ApprovedAt = null;
+        t.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+
+        await WritePurchasingImportActivityAsync(
+            t,
+            ActivityActions.ImportApproved,
+            $"Hủy chờ duyệt phiếu nhập hàng [{t.TicketCode}] về Nháp",
+            ct);
+
+        return WmsMapper.ToImport(t);
+    }
+
+    private async Task<WarehouseTransaction?> LoadUnapprovedLinkedExportAsync(
+        WarehouseTransaction t, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(t.LinkedTicketCode))
+            return null;
+
+        var linkedExport = await db.WarehouseTransactions
+            .FirstOrDefaultAsync(
+                x => x.TransactionType == TransactionType.Export
+                     && x.TicketCode == t.LinkedTicketCode,
+                ct);
+        if (linkedExport is not null && linkedExport.ApprovalStatus == ApprovalStatus.Approved)
+            throw new DomainRuleException(
+                "Phiếu xuất thẳng liên kết đã được duyệt. Vui lòng hủy duyệt phiếu xuất kho trước.");
+        return linkedExport;
     }
 
     private IQueryable<WarehouseTransaction> ImportQuery() =>

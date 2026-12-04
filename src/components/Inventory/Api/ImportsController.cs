@@ -395,8 +395,12 @@ public class ImportsController(
 
     [HttpDelete("{id}")]
     [RequirePermission("wms.imports.create")]
-    public Task<IActionResult> Delete(string id, CancellationToken ct) =>
-        WmsVoucherControllerResponses.ExecuteDeleteAsync(() => imports.DeleteAsync(id, ct), ct);
+    public Task<IActionResult> Delete(string id, CancellationToken ct)
+    {
+        var isAdmin = AdminRoleCheck.IsAdmin(currentUser, User);
+        return WmsVoucherControllerResponses.ExecuteDeleteAsync(
+            () => imports.DeleteAsync(id, allowPendingForAdmin: isAdmin, ct), ct);
+    }
 
     [HttpGet("import-template")]
     [RequirePermission("wms.imports.create")]

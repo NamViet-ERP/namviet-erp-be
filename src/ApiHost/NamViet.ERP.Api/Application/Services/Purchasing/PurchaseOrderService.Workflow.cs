@@ -25,7 +25,8 @@ public sealed partial class PurchaseOrderService
 
         if (request.Lines is null || request.Lines.Count == 0)
             throw new PurchasingConflictException("PO phải có ít nhất một dòng.");
-        var installmentSpecs = BuildInstallmentSpecs(request.InstallmentCount, request.Installments);
+        var maxInstallments = (await InstallmentSettings.GetAsync(ct)).MaxInstallments;
+        var installmentSpecs = BuildInstallmentSpecs(request.InstallmentCount, request.Installments, maxInstallments);
 
         var planCode = request.PlanCode?.Trim()
             ?? throw new PurchasingConflictException("PlanCode là bắt buộc.");
@@ -225,9 +226,12 @@ public sealed partial class PurchaseOrderService
             throw new PurchasingConflictException("PO phải có ít nhất một dòng.");
         EnsureUniquePlanLines(request.Lines);
         var replaceInstallments = request.InstallmentCount is not null || request.Installments is not null;
-        var installmentSpecs = replaceInstallments
-            ? BuildInstallmentSpecs(request.InstallmentCount, request.Installments)
-            : [];
+        List<PurchaseOrderInstallmentRequest> installmentSpecs = [];
+        if (replaceInstallments)
+        {
+            var maxInstallments = (await InstallmentSettings.GetAsync(ct)).MaxInstallments;
+            installmentSpecs = BuildInstallmentSpecs(request.InstallmentCount, request.Installments, maxInstallments);
+        }
         if (replaceInstallments && order.Installments.Any(i =>
                 i.Documents.Count > 0 ||
                 string.Equals(i.Status, PurchaseOrderInstallmentStatuses.Completed, StringComparison.OrdinalIgnoreCase)))

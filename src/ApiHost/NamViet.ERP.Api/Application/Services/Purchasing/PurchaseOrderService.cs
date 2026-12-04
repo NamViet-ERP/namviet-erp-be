@@ -23,9 +23,12 @@ public sealed partial class PurchaseOrderService(
     IFileStorage fileStorage,
     IValidator<CreatePurchaseOrderRequest> createValidator,
     IValidator<UpdatePurchaseOrderRequest> updateValidator,
-    IInventoryDomainService? inventory = null) : IPurchaseOrderService
+    IInventoryDomainService? inventory = null,
+    IPoInstallmentSettingsService? installmentSettings = null) : IPurchaseOrderService
 {
     private IInventoryDomainService Inventory => inventory ?? new InventoryDomainService(db);
+    private IPoInstallmentSettingsService InstallmentSettings =>
+        installmentSettings ?? new PoInstallmentSettingsService(db, currentUser);
 
     public async Task<PurchaseOrderPagedResponse> ListAsync(
         int page,
@@ -202,7 +205,8 @@ public sealed partial class PurchaseOrderService(
 
     private static List<PurchaseOrderInstallmentRequest> BuildInstallmentSpecs(
         int? installmentCount,
-        List<PurchaseOrderInstallmentRequest>? installments)
+        List<PurchaseOrderInstallmentRequest>? installments,
+        int maxInstallments)
     {
         if (installmentCount is not null && installments is not null)
             throw new PurchasingConflictException(
@@ -213,14 +217,14 @@ public sealed partial class PurchaseOrderService(
 
         if (installmentCount is int count)
         {
-            if (count is < 1 or > 4)
-                throw new PurchasingConflictException("InstallmentCount phải từ 1 đến 4.");
+            if (count < 1 || count > maxInstallments)
+                throw new PurchasingConflictException($"InstallmentCount phải từ 1 đến {maxInstallments}.");
             throw new PurchasingConflictException(
                 "Phải gửi installments kèm requiredDocTypes (mỗi đợt ≥ 1 loại chứng từ). Không dùng installmentCount thuần.");
         }
 
-        if (installments is null || installments.Count is < 1 or > 4)
-            throw new PurchasingConflictException("Installments phải có từ 1 đến 4 đợt.");
+        if (installments is null || installments.Count < 1 || installments.Count > maxInstallments)
+            throw new PurchasingConflictException($"Installments phải có từ 1 đến {maxInstallments} đợt.");
 
         var ordered = installments.OrderBy(i => i.StageNumber).ToList();
         var expectedStages = Enumerable.Range(1, ordered.Count).ToArray();

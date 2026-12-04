@@ -184,4 +184,43 @@ public class WmsNotificationServiceTests
         Assert.Equal("import", result.Items[0].Kind);
         Assert.Equal("PN-001", result.Items[0].VoucherCode);
     }
+
+    [Fact]
+    public async Task Notifications_convert_utc_to_vietnam_time_and_sort_by_actual_datetime_across_months()
+    {
+        await using var db = CreateDb();
+        db.WarehouseTransactions.AddRange(
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = "PN-NOV",
+                TransactionType = TransactionType.Import,
+                ApprovalStatus = ApprovalStatus.Pending,
+                IsDirectProcurement = false,
+                ProjectCode = "PRJ-01",
+                CreatedByName = "Thủ kho A",
+                CreatedAt = new DateTime(2026, 11, 30, 10, 0, 0, DateTimeKind.Utc),
+            },
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = "PN-DEC",
+                TransactionType = TransactionType.Import,
+                ApprovalStatus = ApprovalStatus.Pending,
+                IsDirectProcurement = false,
+                ProjectCode = "PRJ-01",
+                CreatedByName = "Thủ kho B",
+                CreatedAt = new DateTime(2026, 12, 3, 7, 40, 0, DateTimeKind.Utc),
+            });
+        await db.SaveChangesAsync();
+
+        var svc = new WmsNotificationService(db);
+        var result = await svc.GetPendingAsync(["wms.imports.view:all"]);
+
+        Assert.Equal(2, result.Items.Count);
+        Assert.Equal("PN-DEC", result.Items[0].VoucherCode);
+        Assert.Equal("03/12/2026 14:40", result.Items[0].TimeLabel);
+        Assert.Equal("PN-NOV", result.Items[1].VoucherCode);
+        Assert.Equal("30/11/2026 17:00", result.Items[1].TimeLabel);
+    }
 }

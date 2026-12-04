@@ -10,6 +10,9 @@ public static class WmsSettingsKeys
 
     /// <summary>Cấu hình hệ số markup chào thầu của sổ giá (Boss Markup Settings).</summary>
     public const string PriceBookMarkup = "pricebook_markup_settings";
+
+    /// <summary>Cấu hình số đợt thanh toán tối đa của đơn mua hàng (PO).</summary>
+    public const string PoInstallmentSettings = "po_installment_settings";
 }
 
 public static class WmsWarehouseIds

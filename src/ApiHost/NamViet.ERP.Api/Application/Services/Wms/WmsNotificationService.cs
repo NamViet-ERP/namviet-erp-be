@@ -28,7 +28,7 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var canApproveOrder = permissions.Contains("purchasing.orders.approve");
         var canPayPayment = permissions.Contains("purchasing.payments.pay");
 
-        var items = new List<WmsNotificationItemDto>();
+        var items = new List<(DateTime SortAt, WmsNotificationItemDto Dto)>();
         var importCount = 0;
         var exportCount = 0;
         var transferCount = 0;
@@ -355,8 +355,9 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         }
 
         var ordered = items
-            .OrderByDescending(i => i.TimeLabel)
+            .OrderByDescending(x => x.SortAt)
             .Take(30)
+            .Select(x => x.Dto)
             .ToList();
 
         return new WmsPendingNotificationsDto(
@@ -372,7 +373,32 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             paymentCount);
     }
 
-    private static WmsNotificationItemDto ToItem(
+    private static readonly TimeZoneInfo VietnamTimeZone = ResolveVietnamTimeZone();
+
+    private static TimeZoneInfo ResolveVietnamTimeZone()
+    {
+        foreach (var id in new[] { "Asia/Ho_Chi_Minh", "SE Asia Standard Time" })
+        {
+            try
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById(id);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+            }
+            catch (InvalidTimeZoneException)
+            {
+            }
+        }
+
+        return TimeZoneInfo.CreateCustomTimeZone(
+            "GMT+7",
+            TimeSpan.FromHours(7),
+            "Vietnam Standard Time",
+            "Vietnam Standard Time");
+    }
+
+    private static (DateTime SortAt, WmsNotificationItemDto Dto) ToItem(
         string id,
         string kind,
         string voucherCode,
@@ -382,21 +408,31 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         string? contextLabel,
         string? createdByName)
     {
+        var utc = createdAt.Kind switch
+        {
+            DateTimeKind.Utc => createdAt,
+            DateTimeKind.Local => createdAt.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(createdAt, DateTimeKind.Utc),
+        };
+        var vnTime = TimeZoneInfo.ConvertTimeFromUtc(utc, VietnamTimeZone);
+
         var context = string.IsNullOrWhiteSpace(contextLabel) ? null : contextLabel.Trim();
         var actor = string.IsNullOrWhiteSpace(createdByName) ? null : createdByName.Trim();
         var message = string.Join(
             " - ",
             new[] { voucherCode, context, actor }.Where(part => !string.IsNullOrWhiteSpace(part)));
 
-        return new WmsNotificationItemDto(
+        var dto = new WmsNotificationItemDto(
             id,
             kind,
             voucherCode,
             title,
             message,
             route,
-            createdAt.ToString("dd/MM/yyyy HH:mm"),
+            vnTime.ToString("dd/MM/yyyy HH:mm"),
             context,
             actor);
+
+        return (utc, dto);
     }
 }
