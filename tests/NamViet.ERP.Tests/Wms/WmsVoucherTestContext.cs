@@ -100,9 +100,29 @@ internal sealed class FakePurchaseWarrantyService : IPurchaseWarrantyService
     public Task<PurchaseWarrantyClaimDto?> SubmitClaimAsync(Guid claimId, CancellationToken ct = default) =>
         Task.FromResult<PurchaseWarrantyClaimDto?>(null);
 
+    public Task<PurchaseWarrantyClaimDto?> UpdateClaimProgressAsync(
+        Guid claimId, UpdatePurchaseWarrantyClaimProgressRequest request, CancellationToken ct = default) =>
+        Task.FromResult<PurchaseWarrantyClaimDto?>(null);
+
     public Task<PurchaseWarrantyClaimDto?> CloseClaimAsync(
         Guid claimId, ClosePurchaseWarrantyClaimRequest request, CancellationToken ct = default) =>
         Task.FromResult<PurchaseWarrantyClaimDto?>(null);
+
+    public Task<PurchaseWarrantyClaimAttachmentDto?> UploadClaimAttachmentAsync(
+        Guid claimId, string fileName, string contentType, long sizeBytes, Stream content,
+        CancellationToken ct = default) =>
+        Task.FromResult<PurchaseWarrantyClaimAttachmentDto?>(null);
+
+    public Task<(string FileName, string ContentType, string StorageKey)?> GetClaimAttachmentFileAsync(
+        Guid claimId, Guid attachmentId, CancellationToken ct = default) =>
+        Task.FromResult<(string FileName, string ContentType, string StorageKey)?>(null);
+
+    public Task<bool> DeleteClaimAttachmentAsync(Guid claimId, Guid attachmentId, CancellationToken ct = default) =>
+        Task.FromResult(false);
+
+    public Task<SupplierWarrantySummaryDto> GetSupplierWarrantySummaryAsync(
+        int supplierId, CancellationToken ct = default) =>
+        Task.FromResult(new SupplierWarrantySummaryDto(supplierId, 0, 0, 0, 0, 0, null, 0));
 
     public Task<(string FileName, string StorageKey)?> GetEvidenceFileAsync(
         Guid warrantyId, Guid attachmentId, CancellationToken ct = default) =>

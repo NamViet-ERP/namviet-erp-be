@@ -3,6 +3,7 @@ using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Api.Application.Services.Wms;
 
@@ -27,6 +28,7 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var canApprovePlanL2 = permissions.Contains("purchasing.plans.approve_l2");
         var canApproveOrder = permissions.Contains("purchasing.orders.approve");
         var canPayPayment = permissions.Contains("purchasing.payments.pay");
+        var canViewWarranty = permissions.Contains("purchasing.warranties.view");
 
         var items = new List<(DateTime SortAt, WmsNotificationItemDto Dto)>();
         var importCount = 0;
@@ -37,6 +39,7 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var planCount = 0;
         var orderCount = 0;
         var paymentCount = 0;
+        var warrantyExpiringCount = 0;
 
         if (canImport)
         {
@@ -354,6 +357,48 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
                 r.CreatedByName)));
         }
 
+        if (canViewWarranty)
+        {
+            var today = VietnamClock.Today;
+            var expiringCutoff = today.AddDays(30);
+            var expiringQuery = db.PurchaseWarranties
+                .AsNoTracking()
+                .Where(w => w.Status != PurchaseWarrantyStatuses.Void
+                            && w.WarrantyEndDate != null
+                            && w.WarrantyEndDate >= today
+                            && w.WarrantyEndDate <= expiringCutoff);
+
+            warrantyExpiringCount = await expiringQuery.CountAsync(ct);
+
+            var rows = await expiringQuery
+                .OrderBy(w => w.WarrantyEndDate)
+                .ThenBy(w => w.Code)
+                .Take(10)
+                .Select(w => new
+                {
+                    w.Code,
+                    w.MaterialName,
+                    w.WarrantyEndDate,
+                    w.SupplierName,
+                    w.UpdatedAt,
+                })
+                .ToListAsync(ct);
+
+            items.AddRange(rows.Select(w =>
+            {
+                var days = w.WarrantyEndDate!.Value.DayNumber - today.DayNumber;
+                return ToItem(
+                    $"warranty-expiring:{w.Code}",
+                    "warranty_expiring",
+                    w.Code,
+                    "Bảo hành sắp hết hạn",
+                    "/purchasing/warranties",
+                    w.UpdatedAt,
+                    $"{w.MaterialName} · Còn {days} ngày ({w.WarrantyEndDate:dd/MM/yyyy})",
+                    w.SupplierName);
+            }));
+        }
+
         var ordered = items
             .OrderByDescending(x => x.SortAt)
             .Take(30)
@@ -361,7 +406,7 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             .ToList();
 
         return new WmsPendingNotificationsDto(
-            importCount + exportCount + transferCount + stocktakeCount + estimateCount + planCount + orderCount + paymentCount,
+            importCount + exportCount + transferCount + stocktakeCount + estimateCount + planCount + orderCount + paymentCount + warrantyExpiringCount,
             importCount,
             exportCount,
             transferCount,
@@ -370,7 +415,8 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             estimateCount,
             planCount,
             orderCount,
-            paymentCount);
+            paymentCount,
+            warrantyExpiringCount);
     }
 
     private static readonly TimeZoneInfo VietnamTimeZone = ResolveVietnamTimeZone();

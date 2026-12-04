@@ -94,6 +94,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
     public DbSet<PurchasePayment> PurchasePayments => Set<PurchasePayment>();
     public DbSet<PurchaseWarranty> PurchaseWarranties => Set<PurchaseWarranty>();
     public DbSet<PurchaseWarrantyClaim> PurchaseWarrantyClaims => Set<PurchaseWarrantyClaim>();
+    public DbSet<PurchaseWarrantyClaimAttachment> PurchaseWarrantyClaimAttachments => Set<PurchaseWarrantyClaimAttachment>();
     public DbSet<PurchaseContract> PurchaseContracts => Set<PurchaseContract>();
     public DbSet<PurchaseEstimate> PurchaseEstimates => Set<PurchaseEstimate>();
     public DbSet<PurchaseEstimateVersion> PurchaseEstimateVersions => Set<PurchaseEstimateVersion>();
@@ -823,6 +824,11 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(c => c.DefectType).HasMaxLength(20);
             e.Property(c => c.Severity).HasMaxLength(20);
             e.Property(c => c.ServiceNote).HasMaxLength(2000);
+            e.Property(c => c.AffectedQuantity).HasColumnType("numeric(18,4)");
+            e.Property(c => c.SerialNumber).HasMaxLength(150);
+            e.Property(c => c.SupplierContact).HasMaxLength(255);
+            e.Property(c => c.Resolution).HasMaxLength(30);
+            e.Property(c => c.ResolutionNote).HasMaxLength(2000);
             e.Property(c => c.CreatedByName).HasMaxLength(200).IsRequired();
             e.HasIndex(c => c.TicketCode).IsUnique().HasFilter("\"DeletedAt\" IS NULL");
             e.HasIndex(c => c.WarrantyId);
@@ -830,6 +836,20 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.HasQueryFilter(c => c.DeletedAt == null);
             e.HasOne(c => c.Warranty).WithMany(w => w.Claims)
              .HasForeignKey(c => c.WarrantyId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        model.Entity<PurchaseWarrantyClaimAttachment>(e =>
+        {
+            e.ToTable("purchase_warranty_claim_attachments");
+            e.HasKey(a => a.Id);
+            e.Property(a => a.FileName).HasMaxLength(255).IsRequired();
+            e.Property(a => a.ContentType).HasMaxLength(150).IsRequired();
+            e.Property(a => a.StorageKey).HasMaxLength(500).IsRequired();
+            e.Property(a => a.UploadedByName).HasMaxLength(200).IsRequired();
+            e.HasIndex(a => a.ClaimId);
+            e.HasQueryFilter(a => a.DeletedAt == null);
+            e.HasOne(a => a.Claim).WithMany(c => c.Attachments)
+             .HasForeignKey(a => a.ClaimId).OnDelete(DeleteBehavior.Cascade);
         });
 
         model.Entity<PurchaseContract>(e =>

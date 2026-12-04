@@ -81,12 +81,38 @@ public class PurchaseWarrantyClaim : BaseEntity
     public int? ServiceRating { get; set; }
     public string? ServiceNote { get; set; }
 
+    // Phase 2: Real-world claim tracking & supplier progress
+    public decimal? AffectedQuantity { get; set; }
+    public string? SerialNumber { get; set; }
+    public DateOnly? SentToSupplierDate { get; set; }
+    public string? SupplierContact { get; set; }
+    public DateOnly? ExpectedReturnDate { get; set; }
+    /// <summary><see cref="PurchaseWarrantyResolutions"/> — repair | replace | refund | reject.</summary>
+    public string? Resolution { get; set; }
+    public string? ResolutionNote { get; set; }
+
     public PurchaseWarranty? Warranty { get; set; }
+    public ICollection<PurchaseWarrantyClaimAttachment> Attachments { get; set; } = [];
 
     public static string GenerateTicketCode(int sequence, string kind) =>
         string.Equals(kind, PurchaseWarrantyClaimKinds.Complaint, StringComparison.OrdinalIgnoreCase)
             ? $"KN-{sequence:D4}"
             : $"PBH-{sequence:D4}";
+}
+
+/// <summary>Tài liệu / ảnh minh chứng đính kèm phiếu bảo hành hoặc khiếu nại.</summary>
+public class PurchaseWarrantyClaimAttachment : BaseEntity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ClaimId { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public string ContentType { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    public string StorageKey { get; set; } = string.Empty;
+    public string UploadedByName { get; set; } = string.Empty;
+    public DateTime UploadedAt { get; set; } = DateTime.UtcNow;
+
+    public PurchaseWarrantyClaim? Claim { get; set; }
 }
 
 public static class PurchaseWarrantyAnchorTypes
@@ -112,8 +138,27 @@ public static class PurchaseWarrantyClaimStatuses
 {
     public const string Draft = "draft";
     public const string Submitted = "submitted";
+    public const string InProgress = "in_progress";
     public const string Closed = "closed";
     public const string Cancelled = "cancelled";
+
+    public static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase)
+    {
+        Draft, Submitted, InProgress, Closed, Cancelled,
+    };
+}
+
+public static class PurchaseWarrantyResolutions
+{
+    public const string Repair = "repair";
+    public const string Replace = "replace";
+    public const string Refund = "refund";
+    public const string Reject = "reject";
+
+    public static readonly HashSet<string> Allowed = new(StringComparer.OrdinalIgnoreCase)
+    {
+        Repair, Replace, Refund, Reject,
+    };
 }
 
 public static class PurchaseWarrantyClaimKinds

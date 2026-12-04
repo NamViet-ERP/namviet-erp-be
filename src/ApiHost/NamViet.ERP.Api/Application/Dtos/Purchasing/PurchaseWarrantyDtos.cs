@@ -21,7 +21,9 @@ public record PurchaseWarrantyDto(
     string Status,
     string? ImportTicketCode,
     int ClaimCount,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    int? DaysRemaining = null,
+    bool IsExpiringSoon = false);
 
 public record PurchaseWarrantyDetailDto(
     Guid Id,
@@ -45,7 +47,18 @@ public record PurchaseWarrantyDetailDto(
     string? ImportTicketCode,
     DateTime CreatedAt,
     IReadOnlyList<PurchaseWarrantyClaimDto> Claims,
-    IReadOnlyList<PurchaseWarrantyEvidenceDto> Evidence);
+    IReadOnlyList<PurchaseWarrantyEvidenceDto> Evidence,
+    int? DaysRemaining = null,
+    bool IsExpiringSoon = false);
+
+public record PurchaseWarrantyClaimAttachmentDto(
+    Guid Id,
+    Guid ClaimId,
+    string FileName,
+    string ContentType,
+    long SizeBytes,
+    string UploadedByName,
+    DateTime UploadedAt);
 
 public record PurchaseWarrantyClaimDto(
     Guid Id,
@@ -63,7 +76,16 @@ public record PurchaseWarrantyClaimDto(
     string? ServiceNote = null,
     string Kind = "warranty",
     string? DefectType = null,
-    string? Severity = null);
+    string? Severity = null,
+    decimal? AffectedQuantity = null,
+    string? SerialNumber = null,
+    DateOnly? SentToSupplierDate = null,
+    string? SupplierContact = null,
+    DateOnly? ExpectedReturnDate = null,
+    string? Resolution = null,
+    string? ResolutionNote = null,
+    bool IsOverdueReturn = false,
+    IReadOnlyList<PurchaseWarrantyClaimAttachmentDto>? Attachments = null);
 
 public record PurchaseWarrantyClaimListDto(
     Guid Id,
@@ -89,7 +111,16 @@ public record PurchaseWarrantyClaimListDto(
     string? MaterialCode,
     string MaterialName,
     DateOnly? WarrantyEndDate,
-    string WarrantyStatus);
+    string WarrantyStatus,
+    decimal? AffectedQuantity = null,
+    string? SerialNumber = null,
+    DateOnly? SentToSupplierDate = null,
+    string? SupplierContact = null,
+    DateOnly? ExpectedReturnDate = null,
+    string? Resolution = null,
+    string? ResolutionNote = null,
+    bool IsOverdueReturn = false,
+    IReadOnlyList<PurchaseWarrantyClaimAttachmentDto>? Attachments = null);
 
 public record UpdatePurchaseWarrantyRequest(
     int? WarrantyMonths,
@@ -103,11 +134,37 @@ public record CreatePurchaseWarrantyClaimRequest(
     bool Submit = true,
     string Kind = "warranty",
     string? DefectType = null,
-    string? Severity = null);
+    string? Severity = null,
+    decimal? AffectedQuantity = null,
+    string? SerialNumber = null,
+    DateOnly? SentToSupplierDate = null,
+    string? SupplierContact = null,
+    DateOnly? ExpectedReturnDate = null,
+    string? Resolution = null);
+
+public record UpdatePurchaseWarrantyClaimProgressRequest(
+    string? Status = null,
+    decimal? AffectedQuantity = null,
+    string? SerialNumber = null,
+    DateOnly? SentToSupplierDate = null,
+    string? SupplierContact = null,
+    DateOnly? ExpectedReturnDate = null,
+    string? Resolution = null,
+    string? ResolutionNote = null);
 
 public record ClosePurchaseWarrantyClaimRequest(
     int ServiceRating,
     string? ServiceNote = null);
+
+public record SupplierWarrantySummaryDto(
+    int SupplierId,
+    int TotalWarranties,
+    int ActiveWarranties,
+    int ExpiringSoonWarranties,
+    int TotalClaims,
+    int OpenClaims,
+    decimal? AvgServiceRating,
+    int RatedClaimsCount);
 
 public record SyncPurchaseWarrantiesResult(int Created, int Updated);
 

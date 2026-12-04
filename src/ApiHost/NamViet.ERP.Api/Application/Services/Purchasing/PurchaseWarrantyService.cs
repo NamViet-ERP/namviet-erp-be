@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Services.Storage;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -39,9 +40,36 @@ public interface IPurchaseWarrantyService
 
     Task<PurchaseWarrantyClaimDto?> SubmitClaimAsync(Guid claimId, CancellationToken ct = default);
 
+    Task<PurchaseWarrantyClaimDto?> UpdateClaimProgressAsync(
+        Guid claimId,
+        UpdatePurchaseWarrantyClaimProgressRequest request,
+        CancellationToken ct = default);
+
     Task<PurchaseWarrantyClaimDto?> CloseClaimAsync(
         Guid claimId,
         ClosePurchaseWarrantyClaimRequest request,
+        CancellationToken ct = default);
+
+    Task<PurchaseWarrantyClaimAttachmentDto?> UploadClaimAttachmentAsync(
+        Guid claimId,
+        string fileName,
+        string contentType,
+        long sizeBytes,
+        Stream content,
+        CancellationToken ct = default);
+
+    Task<(string FileName, string ContentType, string StorageKey)?> GetClaimAttachmentFileAsync(
+        Guid claimId,
+        Guid attachmentId,
+        CancellationToken ct = default);
+
+    Task<bool> DeleteClaimAttachmentAsync(
+        Guid claimId,
+        Guid attachmentId,
+        CancellationToken ct = default);
+
+    Task<SupplierWarrantySummaryDto> GetSupplierWarrantySummaryAsync(
+        int supplierId,
         CancellationToken ct = default);
 
     Task<(string FileName, string StorageKey)?> GetEvidenceFileAsync(
@@ -61,8 +89,28 @@ public interface IPurchaseWarrantyService
 
 public sealed class PurchaseWarrantyService(
     WarehouseDbContext db,
-    ICurrentUser currentUser) : IPurchaseWarrantyService
+    ICurrentUser currentUser,
+    IFileStorage? fileStorage = null) : IPurchaseWarrantyService
 {
+    private const long MaxClaimAttachmentBytes = 15L * 1024 * 1024;
+
+    private static readonly HashSet<string> AllowedClaimAttachmentExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".pdf", ".mp4", ".doc", ".docx", ".xls", ".xlsx",
+    };
+
+    private static readonly HashSet<string> OpenClaimStatuses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        PurchaseWarrantyClaimStatuses.Draft,
+        PurchaseWarrantyClaimStatuses.Submitted,
+        PurchaseWarrantyClaimStatuses.InProgress,
+    };
+
+    private static readonly HashSet<string> ProgressTargetStatuses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        PurchaseWarrantyClaimStatuses.Submitted,
+        PurchaseWarrantyClaimStatuses.InProgress,
+    };
     public async Task<IReadOnlyList<PurchaseWarrantyDto>> ListAsync(
         string? projectCode,
         string? materialCode,
@@ -72,6 +120,7 @@ public sealed class PurchaseWarrantyService(
         CancellationToken ct = default)
     {
         var today = VietnamClock.Today;
+        var expiringCutoff = today.AddDays(30);
         var query = db.PurchaseWarranties.AsNoTracking().AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(projectCode))
@@ -81,7 +130,30 @@ public sealed class PurchaseWarrantyService(
         if (supplierId is int sid)
             query = query.Where(w => w.SupplierId == sid);
         if (!string.IsNullOrWhiteSpace(status))
-            query = query.Where(w => w.Status == status.Trim().ToLowerInvariant());
+        {
+            var st = status.Trim().ToLowerInvariant();
+            query = st switch
+            {
+                PurchaseWarrantyStatuses.Void =>
+                    query.Where(w => w.Status == PurchaseWarrantyStatuses.Void),
+                PurchaseWarrantyStatuses.PendingAnchor =>
+                    query.Where(w => w.Status == PurchaseWarrantyStatuses.PendingAnchor && w.WarrantyEndDate == null),
+                PurchaseWarrantyStatuses.Expired =>
+                    query.Where(w => w.Status != PurchaseWarrantyStatuses.Void
+                                     && w.WarrantyEndDate != null
+                                     && w.WarrantyEndDate < today),
+                "expiring_soon" =>
+                    query.Where(w => w.Status != PurchaseWarrantyStatuses.Void
+                                     && w.WarrantyEndDate != null
+                                     && w.WarrantyEndDate >= today
+                                     && w.WarrantyEndDate <= expiringCutoff),
+                PurchaseWarrantyStatuses.Active =>
+                    query.Where(w => w.Status != PurchaseWarrantyStatuses.Void
+                                     && w.WarrantyEndDate != null
+                                     && w.WarrantyEndDate >= today),
+                _ => query.Where(w => w.Status == st),
+            };
+        }
         var q = VietnameseTextSearch.Fold(search);
         if (q.Length > 0)
         {
@@ -127,11 +199,14 @@ public sealed class PurchaseWarrantyService(
         return rows.Select(w =>
         {
             var statusResolved = ResolveListStatus(w.Status, w.WarrantyEndDate, today);
+            int? daysRemaining = w.WarrantyEndDate is DateOnly end ? end.DayNumber - today.DayNumber : null;
+            var isExpiringSoon = statusResolved == PurchaseWarrantyStatuses.Active && daysRemaining is >= 0 and <= 30;
             return new PurchaseWarrantyDto(
                 w.Id, w.Code, w.PoCode, w.PoItemId, w.ProjectCode, w.PlanCode,
                 w.SupplierId, w.SupplierName, w.MaterialCode, w.MaterialName, w.Unit,
                 w.Quantity, w.WarrantyMonths, w.AnchorType, w.DeliveryDate, w.AcceptanceDate,
-                w.WarrantyEndDate, statusResolved, w.ImportTicketCode, w.ClaimCount, w.CreatedAt);
+                w.WarrantyEndDate, statusResolved, w.ImportTicketCode, w.ClaimCount, w.CreatedAt,
+                daysRemaining, isExpiringSoon);
         }).ToList();
     }
 
@@ -142,7 +217,11 @@ public sealed class PurchaseWarrantyService(
         CancellationToken ct = default)
     {
         var today = VietnamClock.Today;
-        var query = db.PurchaseWarrantyClaims.AsNoTracking().Include(c => c.Warranty).AsQueryable();
+        var query = db.PurchaseWarrantyClaims
+            .AsNoTracking()
+            .Include(c => c.Warranty)
+            .Include(c => c.Attachments)
+            .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(kind))
         {
@@ -180,12 +259,16 @@ public sealed class PurchaseWarrantyService(
             var warrantyStatus = w is null
                 ? ""
                 : ResolveListStatus(w.Status, w.WarrantyEndDate, today);
+            var isOverdueReturn = IsClaimOverdueReturn(c, today);
+            var attachments = MapAttachments(c);
             return new PurchaseWarrantyClaimListDto(
                 c.Id, c.TicketCode, c.WarrantyId, c.Kind, c.Status, c.Reason, c.Note,
                 c.DefectType, c.Severity, c.CreatedById, c.CreatedByName,
                 c.SubmittedAt, c.ClosedAt, c.CreatedAt, c.ServiceRating, c.ServiceNote,
                 w?.Code ?? "", w?.PoCode ?? "", w?.ProjectCode, w?.SupplierName,
-                w?.MaterialCode, w?.MaterialName ?? "", w?.WarrantyEndDate, warrantyStatus);
+                w?.MaterialCode, w?.MaterialName ?? "", w?.WarrantyEndDate, warrantyStatus,
+                c.AffectedQuantity, c.SerialNumber, c.SentToSupplierDate, c.SupplierContact,
+                c.ExpectedReturnDate, c.Resolution, c.ResolutionNote, isOverdueReturn, attachments);
         }).ToList();
     }
 
@@ -194,6 +277,7 @@ public sealed class PurchaseWarrantyService(
         var w = await db.PurchaseWarranties
             .AsNoTracking()
             .Include(x => x.Claims)
+                .ThenInclude(c => c.Attachments)
             .FirstOrDefaultAsync(x => x.Id == id, ct);
         if (w is null) return null;
 
@@ -208,6 +292,7 @@ public sealed class PurchaseWarrantyService(
     {
         var w = await db.PurchaseWarranties
             .Include(x => x.Claims)
+                .ThenInclude(c => c.Attachments)
             .FirstOrDefaultAsync(x => x.Id == id, ct);
         if (w is null) return null;
 
@@ -278,12 +363,19 @@ public sealed class PurchaseWarrantyService(
         var kind = NormalizeKind(request.Kind);
         var defectType = NormalizeOptional(request.DefectType, PurchaseWarrantyDefectTypes.Allowed, "Loại lỗi");
         var severity = NormalizeOptional(request.Severity, PurchaseWarrantySeverities.Allowed, "Mức độ");
+        var resolution = NormalizeOptional(request.Resolution, PurchaseWarrantyResolutions.Allowed, "Phương án xử lý");
         if (kind == PurchaseWarrantyClaimKinds.Complaint)
         {
             if (defectType is null)
                 throw new PurchasingConflictException("Phiếu khiếu nại cần chọn loại lỗi.");
             if (severity is null)
                 throw new PurchasingConflictException("Phiếu khiếu nại cần chọn mức độ.");
+        }
+
+        if (request.AffectedQuantity is decimal affectedQty)
+        {
+            if (affectedQty <= 0 || affectedQty > w.Quantity)
+                throw new PurchasingConflictException($"Số lượng lỗi phải lớn hơn 0 và không vượt quá số lượng bảo hành ({w.Quantity}).");
         }
 
         var seq = await db.PurchaseWarrantyClaims.IgnoreQueryFilters().CountAsync(ct) + 1;
@@ -296,6 +388,12 @@ public sealed class PurchaseWarrantyService(
             Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
             DefectType = kind == PurchaseWarrantyClaimKinds.Complaint ? defectType : null,
             Severity = kind == PurchaseWarrantyClaimKinds.Complaint ? severity : null,
+            AffectedQuantity = request.AffectedQuantity,
+            SerialNumber = string.IsNullOrWhiteSpace(request.SerialNumber) ? null : request.SerialNumber.Trim(),
+            SentToSupplierDate = request.SentToSupplierDate,
+            SupplierContact = string.IsNullOrWhiteSpace(request.SupplierContact) ? null : request.SupplierContact.Trim(),
+            ExpectedReturnDate = request.ExpectedReturnDate,
+            Resolution = resolution,
             CreatedById = currentUser.Id,
             CreatedByName = currentUser.IsAuthenticated ? (currentUser.Name ?? "-") : "-",
             Status = PurchaseWarrantyClaimStatuses.Draft,
@@ -309,12 +407,14 @@ public sealed class PurchaseWarrantyService(
 
         db.PurchaseWarrantyClaims.Add(claim);
         await db.SaveChangesAsync(ct);
-        return ToClaimDto(claim);
+        return ToClaimDto(claim, VietnamClock.Today);
     }
 
     public async Task<PurchaseWarrantyClaimDto?> SubmitClaimAsync(Guid claimId, CancellationToken ct = default)
     {
-        var claim = await db.PurchaseWarrantyClaims.FirstOrDefaultAsync(c => c.Id == claimId, ct);
+        var claim = await db.PurchaseWarrantyClaims
+            .Include(c => c.Attachments)
+            .FirstOrDefaultAsync(c => c.Id == claimId, ct);
         if (claim is null) return null;
         if (!string.Equals(claim.Status, PurchaseWarrantyClaimStatuses.Draft, StringComparison.OrdinalIgnoreCase))
             throw new PurchasingConflictException("Chỉ gửi phiếu ở trạng thái nháp.");
@@ -322,7 +422,65 @@ public sealed class PurchaseWarrantyService(
         claim.SubmittedAt = DateTime.UtcNow;
         claim.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        return ToClaimDto(claim);
+        return ToClaimDto(claim, VietnamClock.Today);
+    }
+
+    public async Task<PurchaseWarrantyClaimDto?> UpdateClaimProgressAsync(
+        Guid claimId,
+        UpdatePurchaseWarrantyClaimProgressRequest request,
+        CancellationToken ct = default)
+    {
+        var claim = await db.PurchaseWarrantyClaims
+            .Include(c => c.Warranty)
+            .Include(c => c.Attachments)
+            .FirstOrDefaultAsync(c => c.Id == claimId, ct);
+        if (claim is null) return null;
+
+        if (!OpenClaimStatuses.Contains(claim.Status))
+            throw new PurchasingConflictException("Chỉ cập nhật tiến độ cho phiếu đang mở (nháp, đã gửi hoặc đang xử lý).");
+
+        if (!string.IsNullOrWhiteSpace(request.Status))
+        {
+            var nextStatus = request.Status.Trim().ToLowerInvariant();
+            if (!ProgressTargetStatuses.Contains(nextStatus))
+                throw new PurchasingConflictException("Trạng thái cập nhật chỉ chấp nhận submitted hoặc in_progress.");
+
+            if (string.Equals(claim.Status, PurchaseWarrantyClaimStatuses.Draft, StringComparison.OrdinalIgnoreCase))
+                claim.SubmittedAt ??= DateTime.UtcNow;
+
+            claim.Status = nextStatus;
+        }
+
+        if (request.AffectedQuantity is decimal affectedQty)
+        {
+            if (affectedQty <= 0)
+                throw new PurchasingConflictException("Số lượng lỗi phải lớn hơn 0.");
+            if (claim.Warranty is not null && affectedQty > claim.Warranty.Quantity)
+                throw new PurchasingConflictException($"Số lượng lỗi không được vượt quá số lượng bảo hành ({claim.Warranty.Quantity}).");
+            claim.AffectedQuantity = affectedQty;
+        }
+
+        if (request.SerialNumber is not null)
+            claim.SerialNumber = string.IsNullOrWhiteSpace(request.SerialNumber) ? null : request.SerialNumber.Trim();
+
+        if (request.SentToSupplierDate is not null)
+            claim.SentToSupplierDate = request.SentToSupplierDate;
+
+        if (request.SupplierContact is not null)
+            claim.SupplierContact = string.IsNullOrWhiteSpace(request.SupplierContact) ? null : request.SupplierContact.Trim();
+
+        if (request.ExpectedReturnDate is not null)
+            claim.ExpectedReturnDate = request.ExpectedReturnDate;
+
+        if (request.Resolution is not null)
+            claim.Resolution = NormalizeOptional(request.Resolution, PurchaseWarrantyResolutions.Allowed, "Phương án xử lý");
+
+        if (request.ResolutionNote is not null)
+            claim.ResolutionNote = string.IsNullOrWhiteSpace(request.ResolutionNote) ? null : request.ResolutionNote.Trim();
+
+        claim.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return ToClaimDto(claim, VietnamClock.Today);
     }
 
     public async Task<PurchaseWarrantyClaimDto?> CloseClaimAsync(
@@ -330,10 +488,15 @@ public sealed class PurchaseWarrantyService(
         ClosePurchaseWarrantyClaimRequest request,
         CancellationToken ct = default)
     {
-        var claim = await db.PurchaseWarrantyClaims.FirstOrDefaultAsync(c => c.Id == claimId, ct);
+        var claim = await db.PurchaseWarrantyClaims
+            .Include(c => c.Attachments)
+            .FirstOrDefaultAsync(c => c.Id == claimId, ct);
         if (claim is null) return null;
-        if (!string.Equals(claim.Status, PurchaseWarrantyClaimStatuses.Submitted, StringComparison.OrdinalIgnoreCase))
-            throw new PurchasingConflictException("Chỉ đóng phiếu đã gửi.");
+        if (!string.Equals(claim.Status, PurchaseWarrantyClaimStatuses.Submitted, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(claim.Status, PurchaseWarrantyClaimStatuses.InProgress, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new PurchasingConflictException("Chỉ đóng phiếu đã gửi hoặc đang xử lý.");
+        }
         if (request.ServiceRating is < 1 or > 5)
             throw new PurchasingConflictException("Đánh giá dịch vụ BH phải từ 1 đến 5.");
 
@@ -345,7 +508,121 @@ public sealed class PurchaseWarrantyService(
         claim.ClosedAt = DateTime.UtcNow;
         claim.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        return ToClaimDto(claim);
+        return ToClaimDto(claim, VietnamClock.Today);
+    }
+
+    public async Task<PurchaseWarrantyClaimAttachmentDto?> UploadClaimAttachmentAsync(
+        Guid claimId,
+        string fileName,
+        string contentType,
+        long sizeBytes,
+        Stream content,
+        CancellationToken ct = default)
+    {
+        var claim = await db.PurchaseWarrantyClaims.FirstOrDefaultAsync(c => c.Id == claimId, ct);
+        if (claim is null) return null;
+
+        if (sizeBytes <= 0 || sizeBytes > MaxClaimAttachmentBytes)
+            throw new PurchasingConflictException("Kích thước tệp đính kèm phải lớn hơn 0 và không vượt quá 15MB.");
+
+        var safeFileName = Path.GetFileName(fileName ?? string.Empty).Trim();
+        var ext = Path.GetExtension(safeFileName).ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(safeFileName) || !AllowedClaimAttachmentExtensions.Contains(ext))
+            throw new PurchasingConflictException("Định dạng tệp không được hỗ trợ. Chỉ chấp nhận: jpg, jpeg, png, webp, pdf, mp4, doc, docx, xls, xlsx.");
+
+        if (fileStorage is null)
+            throw new InvalidOperationException("IFileStorage chưa được cấu hình cho PurchaseWarrantyService.");
+
+        var normalizedContentType = string.IsNullOrWhiteSpace(contentType)
+            ? StoredFileStream.GuessContentType(safeFileName)
+            : contentType.Trim();
+        var relativePath = $"purchasing/warranty-claims/{claim.TicketCode}/{Guid.NewGuid():N}{ext}";
+        var stored = await fileStorage.SaveAsync(content, relativePath, normalizedContentType, ct);
+
+        var attachment = new PurchaseWarrantyClaimAttachment
+        {
+            ClaimId = claim.Id,
+            FileName = safeFileName,
+            ContentType = normalizedContentType,
+            SizeBytes = stored.Size > 0 ? stored.Size : sizeBytes,
+            StorageKey = stored.StorageKey,
+            UploadedByName = currentUser.IsAuthenticated ? (currentUser.Name ?? "-") : "-",
+            UploadedAt = DateTime.UtcNow,
+        };
+
+        db.PurchaseWarrantyClaimAttachments.Add(attachment);
+        claim.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return ToAttachmentDto(attachment);
+    }
+
+    public async Task<(string FileName, string ContentType, string StorageKey)?> GetClaimAttachmentFileAsync(
+        Guid claimId,
+        Guid attachmentId,
+        CancellationToken ct = default)
+    {
+        var att = await db.PurchaseWarrantyClaimAttachments
+            .AsNoTracking()
+            .FirstOrDefaultAsync(a => a.ClaimId == claimId && a.Id == attachmentId, ct);
+        if (att is null) return null;
+        return (att.FileName, att.ContentType, att.StorageKey);
+    }
+
+    public async Task<bool> DeleteClaimAttachmentAsync(
+        Guid claimId,
+        Guid attachmentId,
+        CancellationToken ct = default)
+    {
+        var att = await db.PurchaseWarrantyClaimAttachments
+            .FirstOrDefaultAsync(a => a.ClaimId == claimId && a.Id == attachmentId, ct);
+        if (att is null) return false;
+
+        var now = DateTime.UtcNow;
+        att.DeletedAt = now;
+        att.UpdatedAt = now;
+        await db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    public async Task<SupplierWarrantySummaryDto> GetSupplierWarrantySummaryAsync(
+        int supplierId,
+        CancellationToken ct = default)
+    {
+        var today = VietnamClock.Today;
+        var expiringCutoff = today.AddDays(30);
+
+        var warranties = await db.PurchaseWarranties
+            .AsNoTracking()
+            .Include(w => w.Claims)
+            .Where(w => w.SupplierId == supplierId && w.Status != PurchaseWarrantyStatuses.Void)
+            .ToListAsync(ct);
+
+        var totalWarranties = warranties.Count;
+        var activeWarranties = warranties.Count(w => w.WarrantyEndDate is DateOnly end && end >= today);
+        var expiringSoonWarranties = warranties.Count(w => w.WarrantyEndDate is DateOnly end && end >= today && end <= expiringCutoff);
+
+        var allClaims = warranties
+            .SelectMany(w => w.Claims)
+            .Where(c => c.DeletedAt == null)
+            .ToList();
+
+        var totalClaims = allClaims.Count;
+        var openClaims = allClaims.Count(c => OpenClaimStatuses.Contains(c.Status));
+        var ratedClaims = allClaims.Where(c => c.ServiceRating.HasValue).ToList();
+        var ratedClaimsCount = ratedClaims.Count;
+        decimal? avgServiceRating = ratedClaimsCount > 0
+            ? Math.Round((decimal)ratedClaims.Average(c => c.ServiceRating!.Value), 2)
+            : null;
+
+        return new SupplierWarrantySummaryDto(
+            supplierId,
+            totalWarranties,
+            activeWarranties,
+            expiringSoonWarranties,
+            totalClaims,
+            openClaims,
+            avgServiceRating,
+            ratedClaimsCount);
     }
 
     public async Task UpsertFromApprovedImportAsync(WarehouseTransaction import, CancellationToken ct = default)
@@ -590,7 +867,11 @@ public sealed class PurchaseWarrantyService(
 
     private async Task<PurchaseWarrantyDetailDto> ToDetailDtoAsync(PurchaseWarranty w, CancellationToken ct)
     {
+        var today = VietnamClock.Today;
         var evidence = await LoadEvidenceAsync(w, ct);
+        int? daysRemaining = w.WarrantyEndDate is DateOnly end ? end.DayNumber - today.DayNumber : null;
+        var isExpiringSoon = string.Equals(w.Status, PurchaseWarrantyStatuses.Active, StringComparison.OrdinalIgnoreCase)
+            && daysRemaining is >= 0 and <= 30;
         return new PurchaseWarrantyDetailDto(
             w.Id, w.Code, w.PoCode, w.PoItemId, w.ProjectCode, w.PlanCode,
             w.SupplierId, w.SupplierName, w.MaterialCode, w.MaterialName, w.Unit,
@@ -599,9 +880,11 @@ public sealed class PurchaseWarrantyService(
             w.Claims
                 .Where(c => c.DeletedAt == null)
                 .OrderByDescending(c => c.CreatedAt)
-                .Select(ToClaimDto)
+                .Select(c => ToClaimDto(c, today))
                 .ToList(),
-            evidence);
+            evidence,
+            daysRemaining,
+            isExpiringSoon);
     }
 
     private async Task<IReadOnlyList<PurchaseWarrantyEvidenceDto>> LoadEvidenceAsync(
@@ -646,10 +929,29 @@ public sealed class PurchaseWarrantyService(
         string.Equals(kind, "nameplate", StringComparison.OrdinalIgnoreCase)
         || string.Equals(kind, "photo", StringComparison.OrdinalIgnoreCase);
 
-    private static PurchaseWarrantyClaimDto ToClaimDto(PurchaseWarrantyClaim c) => new(
+    private static bool IsClaimOverdueReturn(PurchaseWarrantyClaim c, DateOnly today) =>
+        OpenClaimStatuses.Contains(c.Status)
+        && c.ExpectedReturnDate is DateOnly expected
+        && expected < today;
+
+    private static IReadOnlyList<PurchaseWarrantyClaimAttachmentDto> MapAttachments(PurchaseWarrantyClaim c) =>
+        c.Attachments
+            .Where(a => a.DeletedAt == null)
+            .OrderByDescending(a => a.UploadedAt)
+            .Select(ToAttachmentDto)
+            .ToList();
+
+    private static PurchaseWarrantyClaimAttachmentDto ToAttachmentDto(PurchaseWarrantyClaimAttachment a) => new(
+        a.Id, a.ClaimId, a.FileName, a.ContentType, a.SizeBytes, a.UploadedByName, a.UploadedAt);
+
+    private static PurchaseWarrantyClaimDto ToClaimDto(PurchaseWarrantyClaim c, DateOnly today) => new(
         c.Id, c.TicketCode, c.WarrantyId, c.Status, c.Reason, c.Note,
         c.CreatedById, c.CreatedByName, c.SubmittedAt, c.ClosedAt, c.CreatedAt,
-        c.ServiceRating, c.ServiceNote, c.Kind, c.DefectType, c.Severity);
+        c.ServiceRating, c.ServiceNote, c.Kind, c.DefectType, c.Severity,
+        c.AffectedQuantity, c.SerialNumber, c.SentToSupplierDate, c.SupplierContact,
+        c.ExpectedReturnDate, c.Resolution, c.ResolutionNote,
+        IsClaimOverdueReturn(c, today),
+        MapAttachments(c));
 
     private static string NormalizeKind(string? kind)
     {

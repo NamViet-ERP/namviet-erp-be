@@ -21,4 +21,5 @@ public record WmsPendingNotificationsDto(
     int EstimateCount = 0,
     int PlanCount = 0,
     int OrderCount = 0,
-    int PaymentCount = 0);
+    int PaymentCount = 0,
+    int WarrantyExpiringCount = 0);
