@@ -37,6 +37,7 @@ public static class ActivityActions
 {
     public const string PlanCreated = "plan.created";
     public const string PlanUpdated = "plan.updated";
+    public const string PlanDeleted = "plan.deleted";
     public const string PoCreated = "po.created";
     public const string PoUpdated = "po.updated";
     public const string PoSubmitted = "po.submitted";

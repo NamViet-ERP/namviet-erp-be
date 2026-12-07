@@ -7,7 +7,7 @@ namespace NamViet.ERP.Api.Application.Mappers.Purchasing;
 
 public static class PurchasingMapper
 {
-    public static PurchasePlanDto ToPlanDto(PurchasePlan plan, decimal? paidTotal = null) => new(
+    public static PurchasePlanDto ToPlanDto(PurchasePlan plan, decimal? paidTotal = null, bool isUsed = false) => new(
         plan.Code,
         plan.ProjectCode,
         plan.Project?.ProjectName,
@@ -33,14 +33,16 @@ public static class PurchasingMapper
         plan.SupersededByPlanCode,
         plan.IsLatestRevision,
         TargetScope: plan.TargetScope,
-        TargetWarehouseId: plan.TargetWarehouseId);
+        TargetWarehouseId: plan.TargetWarehouseId,
+        IsUsed: isUsed);
 
     public static PurchasePlanDetailDto ToPlanDetailDto(
         PurchasePlan plan,
         decimal? paidTotal = null,
         IReadOnlyDictionary<int, decimal>? pendingOrderedByLineId = null,
         IReadOnlyDictionary<int, List<PurchasePlanLinePoDto>>? posByLineId = null,
-        IReadOnlyList<PurchasePlanRelatedPoDto>? relatedOrders = null) => new(
+        IReadOnlyList<PurchasePlanRelatedPoDto>? relatedOrders = null,
+        bool isUsed = false) => new(
         plan.Code,
         plan.ProjectCode,
         plan.Project?.ProjectName,
@@ -80,7 +82,8 @@ public static class PurchasingMapper
         plan.SupersededByPlanCode,
         plan.IsLatestRevision,
         TargetScope: plan.TargetScope,
-        TargetWarehouseId: plan.TargetWarehouseId);
+        TargetWarehouseId: plan.TargetWarehouseId,
+        IsUsed: isUsed);
 
     public static PurchasePlanLineDto ToPlanLineDto(PurchasePlanLine line) =>
         ToPlanLineDto(line, line.RemainingOrderableQty);

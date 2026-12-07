@@ -31,7 +31,8 @@ public record PurchasePlanDto(
     string? PendingRevisionCode = null,
     string? PendingRevisionStatus = null,
     string TargetScope = PurchaseTargetScopes.Project,
-    string? TargetWarehouseId = null);
+    string? TargetWarehouseId = null,
+    bool IsUsed = false);
 
 public record PurchasePlanRevisionSummaryDto(
     string Code,
@@ -78,7 +79,8 @@ public record PurchasePlanDetailDto(
     bool IsLatestRevision = true,
     List<PurchasePlanRevisionSummaryDto>? Revisions = null,
     string TargetScope = PurchaseTargetScopes.Project,
-    string? TargetWarehouseId = null);
+    string? TargetWarehouseId = null,
+    bool IsUsed = false);
 
 public record PurchasePlanRelatedPoDto(
     string Code,

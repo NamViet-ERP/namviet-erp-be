@@ -110,6 +110,30 @@ public class PurchasePlansController(
             .ToListAsync(ct))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var txLinkedPlanCodes = (await db.WarehouseTransactions
+            .Where(t => t.PurchasePlanCode != null)
+            .Select(t => t.PurchasePlanCode!)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var lineUsedPlanCodes = (await db.PurchasePlanLines
+            .Where(l => l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0)
+            .Select(l => l.PlanCode)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var childSupersedingParentCodes = allPlans
+            .Where(p => !string.IsNullOrWhiteSpace(p.SupersedesPlanCode))
+            .Select(p => p.SupersedesPlanCode!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var childRemakeParentCodes = allPlans
+            .Where(p => !string.IsNullOrWhiteSpace(p.RemadeFromCode))
+            .Select(p => p.RemadeFromCode!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var deletable = new List<PurchasePlan>();
         var skippedCount = 0;
 
@@ -119,7 +143,15 @@ public class PurchasePlansController(
                                     || string.Equals(plan.Status, PurchasePlanStatuses.Rejected, StringComparison.OrdinalIgnoreCase)
                                     || string.Equals(plan.Status, "cancelled", StringComparison.OrdinalIgnoreCase);
 
-            if (isDeletableStatus && !poLinkedPlanCodes.Contains(plan.Code))
+            var isUsedOrReferenced = poLinkedPlanCodes.Contains(plan.Code)
+                || txLinkedPlanCodes.Contains(plan.Code)
+                || lineUsedPlanCodes.Contains(plan.Code)
+                || !string.IsNullOrWhiteSpace(plan.SupersededByPlanCode)
+                || !string.IsNullOrWhiteSpace(plan.RemadeToCode)
+                || childSupersedingParentCodes.Contains(plan.Code)
+                || childRemakeParentCodes.Contains(plan.Code);
+
+            if (isDeletableStatus && !isUsedOrReferenced)
                 deletable.Add(plan);
             else
                 skippedCount++;
@@ -128,6 +160,27 @@ public class PurchasePlansController(
         if (deletable.Count > 0)
         {
             var deletableCodes = deletable.Select(p => p.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var now = DateTime.UtcNow;
+
+            var linkedEstimates = await db.PurchaseEstimates
+                .Where(e => e.ConvertedPlanCode != null && deletableCodes.Contains(e.ConvertedPlanCode))
+                .ToListAsync(ct);
+            foreach (var estimate in linkedEstimates)
+            {
+                estimate.ConvertedPlanCode = null;
+                estimate.UpdatedAt = now;
+            }
+
+            foreach (var surviving in allPlans.Where(p => !deletableCodes.Contains(p.Code)))
+            {
+                if (!string.IsNullOrWhiteSpace(surviving.RemadeToCode)
+                    && deletableCodes.Contains(surviving.RemadeToCode))
+                {
+                    surviving.RemadeToCode = null;
+                    surviving.UpdatedAt = now;
+                }
+            }
+
             var lines = await db.PurchasePlanLines
                 .Where(l => deletableCodes.Contains(l.PlanCode))
                 .ToListAsync(ct);

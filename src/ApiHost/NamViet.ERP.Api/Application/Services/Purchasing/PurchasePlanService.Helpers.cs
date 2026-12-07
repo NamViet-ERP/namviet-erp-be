@@ -156,6 +156,67 @@ public sealed partial class PurchasePlanService
             StringComparer.Ordinal);
     }
 
+    private async Task<HashSet<string>> LoadUsedPlanCodesAsync(
+        IReadOnlyCollection<PurchasePlan> plans,
+        CancellationToken ct)
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (plans.Count == 0)
+            return used;
+
+        var codes = plans
+            .Select(p => p.Code)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var plan in plans)
+        {
+            if (!string.IsNullOrWhiteSpace(plan.SupersededByPlanCode)
+                || !string.IsNullOrWhiteSpace(plan.RemadeToCode))
+            {
+                used.Add(plan.Code);
+            }
+        }
+
+        var poUsed = await db.PurchaseOrders.AsNoTracking()
+            .Where(o => codes.Contains(o.PlanCode))
+            .Select(o => o.PlanCode)
+            .Distinct()
+            .ToListAsync(ct);
+        used.UnionWith(poUsed);
+
+        var txUsed = await db.WarehouseTransactions.AsNoTracking()
+            .Where(t => t.PurchasePlanCode != null && codes.Contains(t.PurchasePlanCode))
+            .Select(t => t.PurchasePlanCode!)
+            .Distinct()
+            .ToListAsync(ct);
+        used.UnionWith(txUsed);
+
+        var lineUsed = await db.PurchasePlanLines.AsNoTracking()
+            .Where(l => codes.Contains(l.PlanCode)
+                        && (l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0))
+            .Select(l => l.PlanCode)
+            .Distinct()
+            .ToListAsync(ct);
+        used.UnionWith(lineUsed);
+
+        var childSuperseding = await db.PurchasePlans.AsNoTracking()
+            .Where(p => p.SupersedesPlanCode != null && codes.Contains(p.SupersedesPlanCode))
+            .Select(p => p.SupersedesPlanCode!)
+            .Distinct()
+            .ToListAsync(ct);
+        used.UnionWith(childSuperseding);
+
+        var childRemade = await db.PurchasePlans.AsNoTracking()
+            .Where(p => p.RemadeFromCode != null && codes.Contains(p.RemadeFromCode))
+            .Select(p => p.RemadeFromCode!)
+            .Distinct()
+            .ToListAsync(ct);
+        used.UnionWith(childRemade);
+
+        return used;
+    }
+
     private async Task<PurchasePlan?> LoadDetailAsync(string code, CancellationToken ct) =>
         await db.PurchasePlans
             .AsNoTracking()

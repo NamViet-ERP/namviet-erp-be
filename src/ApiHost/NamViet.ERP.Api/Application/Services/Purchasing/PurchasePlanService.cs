@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
@@ -184,6 +185,7 @@ public sealed partial class PurchasePlanService(
                 .ToDictionaryAsync(p => p.Code, ct);
 
             var groupedPaidByPlan = await LoadPaidTotalsByPlanCodesAsync(repCodes, ct);
+            var groupedUsedPlans = await LoadUsedPlanCodesAsync(plansByCode.Values.ToList(), ct);
 
             var familyMembers = await db.PurchasePlans.AsNoTracking()
                 .Where(p =>
@@ -225,7 +227,7 @@ public sealed partial class PurchasePlanService(
                     .FirstOrDefault();
 
                 var paid = groupedPaidByPlan.TryGetValue(plan.Code, out var pAmt) ? pAmt : 0m;
-                groupedDtos.Add(PurchasingMapper.ToPlanDto(plan, paid) with
+                groupedDtos.Add(PurchasingMapper.ToPlanDto(plan, paid, groupedUsedPlans.Contains(plan.Code)) with
                 {
                     RevisionCount = revisionCount,
                     PendingRevisionCode = pendingRev?.Code,
@@ -244,12 +246,14 @@ public sealed partial class PurchasePlanService(
             .ToListAsync(ct);
 
         var paidByPlan = await LoadPaidTotalsByPlanCodesAsync(items.Select(p => p.Code), ct);
+        var usedPlans = await LoadUsedPlanCodesAsync(items, ct);
 
         var totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
         return new PurchasePlanPagedResponse(
             items.Select(p => PurchasingMapper.ToPlanDto(
                 p,
-                paidByPlan.TryGetValue(p.Code, out var paid) ? paid : 0m)).ToList(),
+                paidByPlan.TryGetValue(p.Code, out var paid) ? paid : 0m,
+                usedPlans.Contains(p.Code))).ToList(),
             total, page, pageSize, totalPages);
     }
 
@@ -311,7 +315,14 @@ public sealed partial class PurchasePlanService(
                 p.RejectReason))
             .ToListAsync(ct);
 
-        return PurchasingMapper.ToPlanDetailDto(plan, paid, pendingByLineId, posByLineId, relatedOrders) with
+        var isUsed = relatedOrders.Count > 0
+            || plan.Lines.Any(l => l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0)
+            || !string.IsNullOrWhiteSpace(plan.SupersededByPlanCode)
+            || !string.IsNullOrWhiteSpace(plan.RemadeToCode)
+            || await db.WarehouseTransactions.AsNoTracking().AnyAsync(t => t.PurchasePlanCode == code, ct)
+            || await db.PurchasePlans.AsNoTracking().AnyAsync(p => p.SupersedesPlanCode == code || p.RemadeFromCode == code, ct);
+
+        return PurchasingMapper.ToPlanDetailDto(plan, paid, pendingByLineId, posByLineId, relatedOrders, isUsed) with
         {
             Revisions = revisions,
         };
@@ -592,19 +603,90 @@ public sealed partial class PurchasePlanService(
 
     public async Task<bool> DeleteAsync(string code, CancellationToken ct = default)
     {
-        var plan = await db.PurchasePlans.FirstOrDefaultAsync(p => p.Code == code, ct);
+        var plan = await db.PurchasePlans
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == code, ct);
         if (plan is null) return false;
 
-        if (!string.Equals(plan.Status, PurchasePlanStatuses.Draft, StringComparison.OrdinalIgnoreCase))
-            throw new PurchasingConflictException("Chỉ xóa được kế hoạch ở trạng thái draft.");
+        var isAdmin = AdminRoleCheck.IsAdmin(currentUser, null);
+        if (!isAdmin && !string.Equals(plan.Status, PurchasePlanStatuses.Draft, StringComparison.OrdinalIgnoreCase))
+            throw new PurchasingConflictException("Chỉ xóa được kế hoạch ở trạng thái nháp.");
 
         var hasOrders = await db.PurchaseOrders.AnyAsync(o => o.PlanCode == code, ct);
         if (hasOrders)
             throw new PurchasingConflictException("Không thể xóa kế hoạch đã có đơn mua hàng.");
 
-        plan.DeletedAt = DateTime.UtcNow;
-        plan.UpdatedAt = DateTime.UtcNow;
+        if (plan.Lines.Any(l => l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0))
+            throw new PurchasingConflictException("Không thể xóa kế hoạch đã phát sinh đặt hàng, nhận hàng hoặc cấp vật tư.");
+
+        var hasWarehouseTx = await db.WarehouseTransactions.AnyAsync(t => t.PurchasePlanCode == code, ct);
+        if (hasWarehouseTx)
+            throw new PurchasingConflictException("Không thể xóa kế hoạch đã phát sinh phiếu kho.");
+
+        if (!string.IsNullOrWhiteSpace(plan.SupersededByPlanCode)
+            || await db.PurchasePlans.AnyAsync(p => p.SupersedesPlanCode == code, ct))
+            throw new PurchasingConflictException("Không thể xóa kế hoạch đã có phiên bản điều chỉnh kế thừa.");
+
+        if (!string.IsNullOrWhiteSpace(plan.RemadeToCode)
+            || await db.PurchasePlans.AnyAsync(p => p.RemadeFromCode == code, ct))
+            throw new PurchasingConflictException("Không thể xóa kế hoạch đã được lập lại thành phiếu mới.");
+
+        await using var tx = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(ct)
+            : null;
+
+        var now = DateTime.UtcNow;
+
+        if (!string.IsNullOrWhiteSpace(plan.SupersedesPlanCode))
+        {
+            var oldPlan = await db.PurchasePlans
+                .FirstOrDefaultAsync(p => p.Code == plan.SupersedesPlanCode, ct);
+            if (oldPlan is not null
+                && string.Equals(oldPlan.SupersededByPlanCode, code, StringComparison.OrdinalIgnoreCase))
+            {
+                oldPlan.Status = PurchasePlanStatuses.Approved;
+                oldPlan.IsLatestRevision = true;
+                oldPlan.SupersededByPlanCode = null;
+                oldPlan.UpdatedAt = now;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(plan.RemadeFromCode))
+        {
+            var sourcePlan = await db.PurchasePlans
+                .FirstOrDefaultAsync(p => p.Code == plan.RemadeFromCode, ct);
+            if (sourcePlan is not null
+                && string.Equals(sourcePlan.RemadeToCode, code, StringComparison.OrdinalIgnoreCase))
+            {
+                sourcePlan.RemadeToCode = null;
+                sourcePlan.UpdatedAt = now;
+            }
+        }
+
+        var linkedEstimates = await db.PurchaseEstimates
+            .Where(e => e.ConvertedPlanCode == code)
+            .ToListAsync(ct);
+        foreach (var estimate in linkedEstimates)
+        {
+            estimate.ConvertedPlanCode = null;
+            estimate.UpdatedAt = now;
+        }
+
+        plan.DeletedAt = now;
+        plan.UpdatedAt = now;
+
         await db.SaveChangesAsync(ct);
+        if (tx is not null)
+            await tx.CommitAsync(ct);
+
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Purchasing,
+            ActivityActions.PlanDeleted,
+            $"Xóa kế hoạch mua hàng [{code}]",
+            ActivityCategories.Plan,
+            EntityType: "purchase_plan",
+            EntityCode: code), ct);
+
         return true;
     }
 }

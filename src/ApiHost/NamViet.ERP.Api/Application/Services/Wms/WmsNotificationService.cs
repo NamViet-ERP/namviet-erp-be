@@ -514,7 +514,7 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             code,
             ResolveHistoryTitle(ev.Action, context),
             ev.Message,
-            ResolveHistoryRoute(ev.EntityType, code, ev.Module),
+            ResolveHistoryRoute(ev.EntityType, code, ev.Module, ev.Action),
             vnTime.ToString("dd/MM/yyyy HH:mm"),
             context,
             actor);
@@ -571,6 +571,7 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             ActivityActions.PoCommented => "Bình luận đơn hàng (PO)",
             ActivityActions.PlanCreated => "Tạo kế hoạch mua hàng",
             ActivityActions.PlanUpdated => "Cập nhật kế hoạch mua hàng",
+            ActivityActions.PlanDeleted => "Xóa kế hoạch mua hàng",
             ActivityActions.PaymentCreated => "Tạo đề nghị thanh toán",
             ActivityActions.PaymentSubmitted => "Gửi duyệt đề nghị thanh toán",
             ActivityActions.PaymentPaid => "Thanh toán ĐNTT",
@@ -581,17 +582,18 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             _ => !string.IsNullOrWhiteSpace(fallbackCategory) ? fallbackCategory : "Hoạt động hệ thống",
         };
 
-    private static string ResolveHistoryRoute(string? entityType, string code, string module)
+    private static string ResolveHistoryRoute(string? entityType, string code, string module, string action)
     {
         var hasCode = !string.IsNullOrWhiteSpace(code);
+        var isAdhoc = code.StartsWith("MHPS-", StringComparison.OrdinalIgnoreCase);
         return entityType?.Trim().ToLowerInvariant() switch
         {
             "purchase_order" => hasCode ? $"/purchasing/orders/{code}" : "/purchasing/orders",
-            "purchase_plan" => hasCode
-                ? (code.StartsWith("MHPS-", StringComparison.OrdinalIgnoreCase)
-                    ? $"/purchasing/adhoc/{code}"
-                    : $"/purchasing/plans/{code}")
-                : "/purchasing/plans",
+            "purchase_plan" => string.Equals(action, ActivityActions.PlanDeleted, StringComparison.OrdinalIgnoreCase)
+                ? (isAdhoc ? "/purchasing/adhoc" : "/purchasing/plans")
+                : hasCode
+                    ? (isAdhoc ? $"/purchasing/adhoc/{code}" : $"/purchasing/plans/{code}")
+                    : "/purchasing/plans",
             "purchase_payment" => hasCode ? $"/purchasing/payments/{code}" : "/purchasing/payments",
             "purchase_estimate" => hasCode ? $"/purchasing/estimates/{code}" : "/purchasing/estimates",
             "warehouse_import" => "/warehouse/import",

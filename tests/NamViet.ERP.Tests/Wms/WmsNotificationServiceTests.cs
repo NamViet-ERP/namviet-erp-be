@@ -354,4 +354,45 @@ public class WmsNotificationServiceTests
         var unauthorized = await svc.GetHistoryAsync(["projects.view"]);
         Assert.Empty(unauthorized.Items);
     }
+
+    [Fact]
+    public async Task History_maps_plan_deleted_to_vietnamese_title_and_list_route()
+    {
+        await using var db = CreateDb();
+        db.ActivityEvents.AddRange(
+            new ActivityEvent
+            {
+                Id = 301,
+                OccurredAt = new DateTime(2026, 12, 5, 1, 0, 0, DateTimeKind.Utc),
+                ActorName = "Admin",
+                Module = ActivityModules.Purchasing,
+                Action = ActivityActions.PlanDeleted,
+                EntityType = "purchase_plan",
+                EntityCode = "KHMH-2026-099",
+                Message = "Xóa kế hoạch mua hàng [KHMH-2026-099]",
+                CategoryLabel = ActivityCategories.Plan,
+            },
+            new ActivityEvent
+            {
+                Id = 302,
+                OccurredAt = new DateTime(2026, 12, 5, 2, 0, 0, DateTimeKind.Utc),
+                ActorName = "Admin",
+                Module = ActivityModules.Purchasing,
+                Action = ActivityActions.PlanDeleted,
+                EntityType = "purchase_plan",
+                EntityCode = "MHPS-2026-011",
+                Message = "Xóa kế hoạch mua hàng [MHPS-2026-011]",
+                CategoryLabel = ActivityCategories.Plan,
+            });
+        await db.SaveChangesAsync();
+
+        var svc = new WmsNotificationService(db);
+        var result = await svc.GetHistoryAsync(["purchasing.plans.view"]);
+
+        Assert.Equal(2, result.Items.Count);
+        Assert.Equal("Xóa kế hoạch mua hàng", result.Items[0].Title);
+        Assert.Equal("/purchasing/adhoc", result.Items[0].Route);
+        Assert.Equal("Xóa kế hoạch mua hàng", result.Items[1].Title);
+        Assert.Equal("/purchasing/plans", result.Items[1].Route);
+    }
 }
