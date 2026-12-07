@@ -174,7 +174,8 @@ public sealed partial class PurchasePlanService
         var items = await db.PurchaseOrderItems.AsNoTracking()
             .Where(i => i.PlanLineId.HasValue && ids.Contains(i.PlanLineId.Value))
             .Where(i => i.PurchaseOrder.OrderPlacementStatus != PurchaseOrderPlacementStatuses.Placed
-                        && i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled)
+                        && i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled
+                        && i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Rejected)
             .GroupBy(i => i.PlanLineId!.Value)
             .Select(g => new { LineId = g.Key, Qty = g.Sum(x => x.Ordered) })
             .ToListAsync(ct);

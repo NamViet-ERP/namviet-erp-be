@@ -39,6 +39,10 @@ public static class ActivityActions
     public const string PlanUpdated = "plan.updated";
     public const string PoCreated = "po.created";
     public const string PoUpdated = "po.updated";
+    public const string PoSubmitted = "po.submitted";
+    public const string PoApprovedL1 = "po.approved_l1";
+    public const string PoApprovedL2 = "po.approved_l2";
+    public const string PoRejected = "po.rejected";
     public const string PoApproved = "po.approved";
     public const string PoUnapproved = "po.unapproved";
     public const string PoPlaced = "po.placed";

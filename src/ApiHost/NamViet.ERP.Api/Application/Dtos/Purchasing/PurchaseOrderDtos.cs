@@ -26,7 +26,19 @@ public record PurchaseOrderDto(
     DateTime? PlacedAt,
     string? CreatedByName,
     string TargetScope = PurchaseTargetScopes.Project,
-    string? TargetWarehouseId = null);
+    string? TargetWarehouseId = null,
+    string? SubmittedByName = null,
+    DateTime? SubmittedAt = null,
+    string? L1ApprovedByName = null,
+    DateTime? L1ApprovedAt = null,
+    string? L2ApprovedByName = null,
+    DateTime? L2ApprovedAt = null,
+    string? RejectedByName = null,
+    DateTime? RejectedAt = null,
+    string? RejectReason = null,
+    decimal PlanTotalAmount = 0m,
+    decimal PriceVarianceAmount = 0m,
+    decimal? PriceVariancePercent = null);
 
 public record PurchaseOrderDetailDto(
     string Code,
@@ -56,7 +68,19 @@ public record PurchaseOrderDetailDto(
     List<PurchaseOrderInstallmentDto> Installments,
     string? SupplierTaxCode = null,
     string TargetScope = PurchaseTargetScopes.Project,
-    string? TargetWarehouseId = null);
+    string? TargetWarehouseId = null,
+    string? SubmittedByName = null,
+    DateTime? SubmittedAt = null,
+    string? L1ApprovedByName = null,
+    DateTime? L1ApprovedAt = null,
+    string? L2ApprovedByName = null,
+    DateTime? L2ApprovedAt = null,
+    string? RejectedByName = null,
+    DateTime? RejectedAt = null,
+    string? RejectReason = null,
+    decimal PlanTotalAmount = 0m,
+    decimal PriceVarianceAmount = 0m,
+    decimal? PriceVariancePercent = null);
 
 public record PurchaseOrderLineDto(
     int Id,
@@ -79,7 +103,11 @@ public record PurchaseOrderLineDto(
     decimal AcceptedServiceQty = 0m,
     string? ServiceAcceptanceNote = null,
     DateTime? ServiceAcceptedAt = null,
-    string? ServiceAcceptedByName = null);
+    string? ServiceAcceptedByName = null,
+    decimal PlanUnitPrice = 0m,
+    decimal PlanLineAmount = 0m,
+    decimal? BudgetUnitPrice = null,
+    decimal PriceVarianceAmount = 0m);
 
 public record AcceptServiceLineRequest(int PoItemId, decimal AcceptedQty);
 
@@ -121,6 +149,8 @@ public record UpdatePurchaseOrderRequest(
     int? SupplierId = null);
 
 public record CancelPurchaseOrderRequest(string? Reason = null);
+
+public record RejectPurchaseOrderRequest(string? Reason = null);
 
 public record PurchaseOrderInstallmentRequest(
     int StageNumber,

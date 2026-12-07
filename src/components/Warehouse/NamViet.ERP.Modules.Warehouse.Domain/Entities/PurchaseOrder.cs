@@ -26,6 +26,23 @@ public class PurchaseOrder : BaseEntity
     public string? SupplierNameSnapshot { get; set; }
     public DateOnly? PaymentDueDate { get; set; }
 
+    public Guid? SubmittedById { get; set; }
+    public string? SubmittedByName { get; set; }
+    public DateTime? SubmittedAt { get; set; }
+
+    public Guid? L1ApprovedById { get; set; }
+    public string? L1ApprovedByName { get; set; }
+    public DateTime? L1ApprovedAt { get; set; }
+
+    public Guid? L2ApprovedById { get; set; }
+    public string? L2ApprovedByName { get; set; }
+    public DateTime? L2ApprovedAt { get; set; }
+
+    public Guid? RejectedById { get; set; }
+    public string? RejectedByName { get; set; }
+    public DateTime? RejectedAt { get; set; }
+    public string? RejectReason { get; set; }
+
     public Guid? ApprovedById { get; set; }
     public string? ApprovedByName { get; set; }
     public DateTime? ApprovedAt { get; set; }
@@ -97,7 +114,10 @@ public class PurchaseOrderItem
 public static class PurchaseOrderApprovalStatuses
 {
     public const string Draft = "draft";
+    public const string PendingL1 = "pending_l1";
+    public const string PendingL2 = "pending_l2";
     public const string Approved = "approved";
+    public const string Rejected = "rejected";
     public const string Cancelled = "cancelled";
 }
 

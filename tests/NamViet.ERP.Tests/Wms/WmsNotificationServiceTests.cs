@@ -55,15 +55,25 @@ public class WmsNotificationServiceTests
                 UpdatedAt = now,
             });
 
-        db.PurchaseOrders.Add(new PurchaseOrder
-        {
-            Code = "PO-001",
-            ApprovalStatus = "draft",
-            ProjectCode = "PRJ-01",
-            SupplierNameSnapshot = "NCC Hòa Phát",
-            CreatedByName = "NV Cung ứng",
-            UpdatedAt = now,
-        });
+        db.PurchaseOrders.AddRange(
+            new PurchaseOrder
+            {
+                Code = "PO-L1",
+                ApprovalStatus = PurchaseOrderApprovalStatuses.PendingL1,
+                ProjectCode = "PRJ-01",
+                SupplierNameSnapshot = "NCC Hòa Phát",
+                CreatedByName = "NV Cung ứng",
+                UpdatedAt = now,
+            },
+            new PurchaseOrder
+            {
+                Code = "PO-001",
+                ApprovalStatus = PurchaseOrderApprovalStatuses.PendingL2,
+                ProjectCode = "PRJ-01",
+                SupplierNameSnapshot = "NCC Hòa Phát",
+                CreatedByName = "NV Cung ứng",
+                UpdatedAt = now,
+            });
 
         var estL2Id = Guid.NewGuid();
         db.PurchaseEstimates.Add(new PurchaseEstimate
@@ -123,7 +133,7 @@ public class WmsNotificationServiceTests
 
         Assert.Contains(result.Items, i => i.Kind == "plan" && i.Title == "KHMH chờ duyệt cấp 2" && i.Route == "/purchasing/factory");
         Assert.Contains(result.Items, i => i.Kind == "estimate" && i.Title == "Dự toán chờ duyệt cấp 2" && i.Route == "/operations/estimate-procurement/DT-L2");
-        Assert.Contains(result.Items, i => i.Kind == "order" && i.Title == "Đơn hàng (PO) chờ duyệt" && i.Route == "/purchasing/orders/PO-001");
+        Assert.Contains(result.Items, i => i.Kind == "order" && i.Title == "Đơn hàng (PO) chờ duyệt cấp 2" && i.Route == "/purchasing/orders/PO-001");
         Assert.Contains(result.Items, i => i.Kind == "payment" && i.Title == "DNTT chờ thanh toán" && i.Route == "/purchasing/payments/DNTT-001");
     }
 
@@ -145,7 +155,7 @@ public class WmsNotificationServiceTests
         Assert.Equal(0, result.PaymentCount);
 
         Assert.Contains(result.Items, i => i.Kind == "plan" && i.Title == "KHMH chờ duyệt cấp 1" && i.Route == "/purchasing/plans/KHMH-L1");
-        Assert.Contains(result.Items, i => i.Kind == "order" && i.Title == "Đơn hàng (PO) chờ duyệt" && i.Route == "/purchasing/orders/PO-001");
+        Assert.Contains(result.Items, i => i.Kind == "order" && i.Title == "Đơn hàng (PO) chờ duyệt cấp 2" && i.Route == "/purchasing/orders/PO-001");
     }
 
     [Fact]

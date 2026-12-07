@@ -16,11 +16,16 @@ public interface IPurchaseOrderService
         bool? paymentWarning,
         string? search,
         string? targetScope = null,
+        string? approvalStatus = null,
         CancellationToken ct = default);
 
     Task<PurchaseOrderDetailDto?> GetByCodeAsync(string code, CancellationToken ct = default);
     Task<PurchaseOrderDetailDto> CreateAsync(CreatePurchaseOrderRequest request, CancellationToken ct = default);
     Task<PurchaseOrderDetailDto?> UpdateAsync(string code, UpdatePurchaseOrderRequest request, CancellationToken ct = default);
+    Task<PurchaseOrderDetailDto?> SubmitAsync(string code, CancellationToken ct = default);
+    Task<PurchaseOrderDetailDto?> ApproveL1Async(string code, CancellationToken ct = default);
+    Task<PurchaseOrderDetailDto?> ApproveL2Async(string code, CancellationToken ct = default);
+    Task<PurchaseOrderDetailDto?> RejectAsync(string code, string? reason, CancellationToken ct = default);
     Task<PurchaseOrderDetailDto?> ApproveAsync(string code, CancellationToken ct = default);
     Task<PurchaseOrderDetailDto?> UnapproveAsync(string code, CancellationToken ct = default);
     Task<PurchaseOrderDetailDto?> PlaceAsync(string code, CancellationToken ct = default);

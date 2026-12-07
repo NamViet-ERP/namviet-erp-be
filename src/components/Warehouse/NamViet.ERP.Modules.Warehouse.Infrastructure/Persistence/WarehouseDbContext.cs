@@ -737,6 +737,11 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(p => p.Note).HasMaxLength(2000);
             e.Property(p => p.TotalAmount).HasColumnType("numeric(18,2)");
             e.Property(p => p.SupplierNameSnapshot).HasMaxLength(300);
+            e.Property(p => p.SubmittedByName).HasMaxLength(200);
+            e.Property(p => p.L1ApprovedByName).HasMaxLength(200);
+            e.Property(p => p.L2ApprovedByName).HasMaxLength(200);
+            e.Property(p => p.RejectedByName).HasMaxLength(200);
+            e.Property(p => p.RejectReason).HasMaxLength(1000);
             e.Property(p => p.ApprovedByName).HasMaxLength(200);
             e.Property(p => p.PlacedByName).HasMaxLength(200);
             e.Property(p => p.CreatedByName).HasMaxLength(200);
@@ -749,6 +754,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.HasIndex(p => p.PlanCode);
             e.HasIndex(p => p.ProjectCode);
             e.HasIndex(p => p.TargetScope);
+            e.HasIndex(p => p.ApprovalStatus);
             e.HasIndex(p => p.OrderPlacementStatus);
             e.HasIndex(p => p.DeliveryStatus);
             e.HasIndex(p => p.PaymentStatus);

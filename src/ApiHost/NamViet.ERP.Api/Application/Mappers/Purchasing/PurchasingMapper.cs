@@ -140,64 +140,96 @@ public static class PurchasingMapper
         line.SelectedKgPerUnit,
         line.FactoryIssuedQty);
 
-    public static PurchaseOrderDto ToOrderDto(PurchaseOrder order) => new(
-        order.Code,
-        order.PlanCode,
-        order.ProjectCode,
-        order.Project?.ProjectName,
-        order.SupplierId,
-        order.SupplierNameSnapshot ?? order.Supplier?.SupplierName,
-        order.OrderDate,
-        order.CreatedAt,
-        order.TotalAmount,
-        order.ApprovalStatus,
-        order.OrderPlacementStatus,
-        order.DeliveryStatus,
-        order.PaymentStatus,
-        ComputePaymentWarning(order),
-        order.Note,
-        order.SupplierPaymentTermsDays,
-        order.PaymentDueDate,
-        order.ApprovedByName,
-        order.ApprovedAt,
-        order.PlacedByName,
-        order.PlacedAt,
-        order.CreatedByName,
-        order.TargetScope,
-        order.TargetWarehouseId);
+    public static PurchaseOrderDto ToOrderDto(PurchaseOrder order)
+    {
+        var (planTotal, varianceAmount, variancePercent) = ComputeOrderPriceComparison(order);
+        return new(
+            order.Code,
+            order.PlanCode,
+            order.ProjectCode,
+            order.Project?.ProjectName,
+            order.SupplierId,
+            order.SupplierNameSnapshot ?? order.Supplier?.SupplierName,
+            order.OrderDate,
+            order.CreatedAt,
+            order.TotalAmount,
+            order.ApprovalStatus,
+            order.OrderPlacementStatus,
+            order.DeliveryStatus,
+            order.PaymentStatus,
+            ComputePaymentWarning(order),
+            order.Note,
+            order.SupplierPaymentTermsDays,
+            order.PaymentDueDate,
+            order.ApprovedByName,
+            order.ApprovedAt,
+            order.PlacedByName,
+            order.PlacedAt,
+            order.CreatedByName,
+            order.TargetScope,
+            order.TargetWarehouseId,
+            order.SubmittedByName,
+            order.SubmittedAt,
+            order.L1ApprovedByName,
+            order.L1ApprovedAt,
+            order.L2ApprovedByName,
+            order.L2ApprovedAt,
+            order.RejectedByName,
+            order.RejectedAt,
+            order.RejectReason,
+            planTotal,
+            varianceAmount,
+            variancePercent);
+    }
 
-    public static PurchaseOrderDetailDto ToOrderDetailDto(PurchaseOrder order) => new(
-        order.Code,
-        order.PlanCode,
-        order.ProjectCode,
-        order.Project?.ProjectName,
-        order.SupplierId,
-        order.SupplierNameSnapshot ?? order.Supplier?.SupplierName,
-        order.OrderDate,
-        order.CreatedAt,
-        order.UpdatedAt,
-        order.TotalAmount,
-        order.ApprovalStatus,
-        order.OrderPlacementStatus,
-        order.DeliveryStatus,
-        order.PaymentStatus,
-        ComputePaymentWarning(order),
-        order.Note,
-        order.SupplierPaymentTermsDays,
-        order.PaymentDueDate,
-        order.ApprovedByName,
-        order.ApprovedAt,
-        order.PlacedByName,
-        order.PlacedAt,
-        order.CreatedByName,
-        order.Items.Select(ToOrderLineDto).ToList(),
-        order.Installments
-            .OrderBy(i => i.StageNumber)
-            .Select(ToInstallmentDto)
-            .ToList(),
-        order.Supplier?.TaxCode,
-        order.TargetScope,
-        order.TargetWarehouseId);
+    public static PurchaseOrderDetailDto ToOrderDetailDto(PurchaseOrder order)
+    {
+        var (planTotal, varianceAmount, variancePercent) = ComputeOrderPriceComparison(order);
+        return new(
+            order.Code,
+            order.PlanCode,
+            order.ProjectCode,
+            order.Project?.ProjectName,
+            order.SupplierId,
+            order.SupplierNameSnapshot ?? order.Supplier?.SupplierName,
+            order.OrderDate,
+            order.CreatedAt,
+            order.UpdatedAt,
+            order.TotalAmount,
+            order.ApprovalStatus,
+            order.OrderPlacementStatus,
+            order.DeliveryStatus,
+            order.PaymentStatus,
+            ComputePaymentWarning(order),
+            order.Note,
+            order.SupplierPaymentTermsDays,
+            order.PaymentDueDate,
+            order.ApprovedByName,
+            order.ApprovedAt,
+            order.PlacedByName,
+            order.PlacedAt,
+            order.CreatedByName,
+            order.Items.Select(ToOrderLineDto).ToList(),
+            order.Installments
+                .OrderBy(i => i.StageNumber)
+                .Select(ToInstallmentDto)
+                .ToList(),
+            order.Supplier?.TaxCode,
+            order.TargetScope,
+            order.TargetWarehouseId,
+            order.SubmittedByName,
+            order.SubmittedAt,
+            order.L1ApprovedByName,
+            order.L1ApprovedAt,
+            order.L2ApprovedByName,
+            order.L2ApprovedAt,
+            order.RejectedByName,
+            order.RejectedAt,
+            order.RejectReason,
+            planTotal,
+            varianceAmount,
+            variancePercent);
+    }
 
     public static PurchaseOrderInstallmentDto ToInstallmentDto(PurchaseOrderInstallment installment) => new(
         installment.Id,
@@ -236,28 +268,59 @@ public static class PurchasingMapper
         return order.PaymentDueDate.Value < today;
     }
 
-    public static PurchaseOrderLineDto ToOrderLineDto(PurchaseOrderItem item) => new(
-        item.Id,
-        item.PlanLineId,
-        item.MaterialCode,
-        item.Sku,
-        item.Name,
-        item.Spec,
-        item.Unit,
-        item.Ordered,
-        item.Received,
-        item.PoPrice,
-        item.EstPrice,
-        Math.Round(item.Ordered * item.PoPrice, 2),
-        item.ExpectedDeliveryDate,
-        item.Note,
-        item.WarrantyMonths,
-        string.IsNullOrWhiteSpace(item.WarrantyAnchorType) ? "delivery" : item.WarrantyAnchorType,
-        item.PlanLine?.LineType ?? PurchasePlanLineTypes.Material,
-        item.AcceptedServiceQty,
-        item.ServiceAcceptanceNote,
-        item.ServiceAcceptedAt,
-        item.ServiceAcceptedByName);
+    public static decimal ResolvePlanUnitPrice(PurchaseOrderItem item) =>
+        item.PlanLine?.SelectedUnitPrice
+        ?? item.PlanLine?.ProposalUnitPrice
+        ?? item.PlanLine?.BudgetUnitPrice
+        ?? (item.EstPrice > 0m ? item.EstPrice : 0m);
+
+    public static (decimal PlanTotalAmount, decimal PriceVarianceAmount, decimal? PriceVariancePercent) ComputeOrderPriceComparison(
+        PurchaseOrder order)
+    {
+        var planTotal = Math.Round(
+            order.Items.Sum(i => Math.Round(i.Ordered * ResolvePlanUnitPrice(i), 2)),
+            2);
+        var varianceAmount = Math.Round(order.TotalAmount - planTotal, 2);
+        decimal? variancePercent = planTotal > 0m
+            ? Math.Round(varianceAmount / planTotal * 100m, 2)
+            : null;
+        return (planTotal, varianceAmount, variancePercent);
+    }
+
+    public static PurchaseOrderLineDto ToOrderLineDto(PurchaseOrderItem item)
+    {
+        var lineAmount = Math.Round(item.Ordered * item.PoPrice, 2);
+        var planUnitPrice = ResolvePlanUnitPrice(item);
+        var planLineAmount = Math.Round(item.Ordered * planUnitPrice, 2);
+        var priceVarianceAmount = Math.Round(lineAmount - planLineAmount, 2);
+
+        return new(
+            item.Id,
+            item.PlanLineId,
+            item.MaterialCode,
+            item.Sku,
+            item.Name,
+            item.Spec,
+            item.Unit,
+            item.Ordered,
+            item.Received,
+            item.PoPrice,
+            item.EstPrice,
+            lineAmount,
+            item.ExpectedDeliveryDate,
+            item.Note,
+            item.WarrantyMonths,
+            string.IsNullOrWhiteSpace(item.WarrantyAnchorType) ? "delivery" : item.WarrantyAnchorType,
+            item.PlanLine?.LineType ?? PurchasePlanLineTypes.Material,
+            item.AcceptedServiceQty,
+            item.ServiceAcceptanceNote,
+            item.ServiceAcceptedAt,
+            item.ServiceAcceptedByName,
+            planUnitPrice,
+            planLineAmount,
+            item.PlanLine?.BudgetUnitPrice,
+            priceVarianceAmount);
+    }
 
     public static PurchasePaymentDto ToPaymentDto(PurchasePayment payment) => new(
         payment.Code,

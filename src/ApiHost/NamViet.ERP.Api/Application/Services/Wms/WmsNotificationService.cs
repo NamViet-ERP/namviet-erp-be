@@ -26,7 +26,8 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var canApproveEstimateL2 = permissions.Contains("purchasing.estimates.approve_l2");
         var canApprovePlanL1 = permissions.Contains("purchasing.plans.approve_l1");
         var canApprovePlanL2 = permissions.Contains("purchasing.plans.approve_l2");
-        var canApproveOrder = permissions.Contains("purchasing.orders.approve");
+        var canApproveOrderL1 = permissions.Contains("purchasing.orders.approve_l1");
+        var canApproveOrderL2 = permissions.Contains("purchasing.orders.approve_l2");
         var canPayPayment = permissions.Contains("purchasing.payments.pay");
         var canViewWarranty = permissions.Contains("purchasing.warranties.view");
 
@@ -298,13 +299,14 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
                 r.CreatedByName)));
         }
 
-        if (canApproveOrder)
+        if (canApproveOrderL1)
         {
-            orderCount = await db.PurchaseOrders.CountAsync(o => o.ApprovalStatus == "draft", ct);
+            orderCount += await db.PurchaseOrders.CountAsync(
+                o => o.ApprovalStatus == PurchaseOrderApprovalStatuses.PendingL1, ct);
 
             var rows = await db.PurchaseOrders
                 .AsNoTracking()
-                .Where(o => o.ApprovalStatus == "draft")
+                .Where(o => o.ApprovalStatus == PurchaseOrderApprovalStatuses.PendingL1)
                 .OrderByDescending(o => o.UpdatedAt)
                 .Take(15)
                 .Select(o => new
@@ -318,10 +320,41 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
                 .ToListAsync(ct);
 
             items.AddRange(rows.Select(r => ToItem(
-                $"order:{r.Code}",
+                $"order-l1:{r.Code}",
                 "order",
                 r.Code,
-                "Đơn hàng (PO) chờ duyệt",
+                "Đơn hàng (PO) chờ duyệt cấp 1",
+                $"/purchasing/orders/{r.Code}",
+                r.UpdatedAt,
+                string.IsNullOrWhiteSpace(r.SupplierNameSnapshot) ? r.ProjectCode : $"{r.ProjectCode} · {r.SupplierNameSnapshot}",
+                r.CreatedByName)));
+        }
+
+        if (canApproveOrderL2)
+        {
+            orderCount += await db.PurchaseOrders.CountAsync(
+                o => o.ApprovalStatus == PurchaseOrderApprovalStatuses.PendingL2, ct);
+
+            var rows = await db.PurchaseOrders
+                .AsNoTracking()
+                .Where(o => o.ApprovalStatus == PurchaseOrderApprovalStatuses.PendingL2)
+                .OrderByDescending(o => o.UpdatedAt)
+                .Take(15)
+                .Select(o => new
+                {
+                    o.Code,
+                    o.ProjectCode,
+                    o.SupplierNameSnapshot,
+                    o.CreatedByName,
+                    o.UpdatedAt,
+                })
+                .ToListAsync(ct);
+
+            items.AddRange(rows.Select(r => ToItem(
+                $"order-l2:{r.Code}",
+                "order",
+                r.Code,
+                "Đơn hàng (PO) chờ duyệt cấp 2",
                 $"/purchasing/orders/{r.Code}",
                 r.UpdatedAt,
                 string.IsNullOrWhiteSpace(r.SupplierNameSnapshot) ? r.ProjectCode : $"{r.ProjectCode} · {r.SupplierNameSnapshot}",

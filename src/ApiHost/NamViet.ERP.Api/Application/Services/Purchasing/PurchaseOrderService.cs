@@ -42,6 +42,7 @@ public sealed partial class PurchaseOrderService(
         bool? paymentWarning,
         string? search,
         string? targetScope = null,
+        string? approvalStatus = null,
         CancellationToken ct = default)
     {
         (page, pageSize) = Paging.Normalize(page, pageSize);
@@ -49,6 +50,8 @@ public sealed partial class PurchaseOrderService(
         var q = db.PurchaseOrders.AsNoTracking()
             .Include(o => o.Project)
             .Include(o => o.Supplier)
+            .Include(o => o.Items)
+                .ThenInclude(i => i.PlanLine)
             .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(targetScope))
@@ -66,6 +69,8 @@ public sealed partial class PurchaseOrderService(
             q = q.Where(o => o.PlanCode == planCode.Trim());
         if (!string.IsNullOrWhiteSpace(projectCode))
             q = q.Where(o => o.ProjectCode == projectCode.Trim());
+        if (!string.IsNullOrWhiteSpace(approvalStatus))
+            q = q.Where(o => o.ApprovalStatus == approvalStatus.Trim());
         if (!string.IsNullOrWhiteSpace(orderPlacementStatus))
             q = q.Where(o => o.OrderPlacementStatus == orderPlacementStatus.Trim());
         if (!string.IsNullOrWhiteSpace(deliveryStatus))

@@ -44,7 +44,8 @@ public class RolePermissionTemplatesTests
         Assert.Contains("purchasing.plans.reject", permSet);
         Assert.Contains("purchasing.estimates.approve_l2", permSet);
         Assert.Contains("wms.suppliers.approve", permSet);
-        Assert.Contains("purchasing.orders.approve", permSet);
+        Assert.Contains("purchasing.orders.approve_l2", permSet);
+        Assert.Contains("purchasing.orders.reject", permSet);
         Assert.Contains("purchasing.payments.pay", permSet);
         Assert.Contains("hrm.leaves.approve", permSet);
         Assert.Contains("wms.transactions.approve", permSet);
@@ -91,7 +92,8 @@ public class RolePermissionTemplatesTests
         Assert.Contains("purchasing.plans.reject", permSet);
         Assert.Contains("purchasing.estimates.approve_l1", permSet);
         Assert.Contains("purchasing.orders.view", permSet);
-        Assert.Contains("purchasing.orders.approve", permSet);
+        Assert.Contains("purchasing.orders.approve_l2", permSet);
+        Assert.Contains("purchasing.orders.reject", permSet);
         Assert.Contains("wms.projects.create", permSet);
         Assert.Contains("wms.projects.update", permSet);
 
@@ -120,14 +122,39 @@ public class RolePermissionTemplatesTests
         Assert.True(RolePermissionTemplates.ByIdentityRoleName.ContainsKey(RolePermissionTemplates.DepartmentManagerRole));
     }
 
+    [Fact]
+    public void Procurement_role_can_submit_po_but_cannot_self_approve()
+    {
+        var permissions = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementRole);
+        Assert.Contains("purchasing.orders.view", permissions);
+        Assert.Contains("purchasing.orders.submit", permissions);
+        Assert.DoesNotContain("purchasing.orders.approve", permissions);
+        Assert.DoesNotContain("purchasing.orders.approve_l1", permissions);
+        Assert.DoesNotContain("purchasing.orders.approve_l2", permissions);
+        Assert.DoesNotContain("purchasing.orders.reject", permissions);
+    }
+
+    [Fact]
+    public void ProcurementLead_role_has_po_approve_l1_and_reject_only()
+    {
+        var permissions = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementLeadRole);
+        Assert.Contains("purchasing.orders.view", permissions);
+        Assert.Contains("purchasing.orders.submit", permissions);
+        Assert.Contains("purchasing.orders.approve_l1", permissions);
+        Assert.Contains("purchasing.orders.reject", permissions);
+        Assert.DoesNotContain("purchasing.orders.approve_l2", permissions);
+        Assert.DoesNotContain("purchasing.orders.approve", permissions);
+    }
+
     [Theory]
     [InlineData(RolePermissionTemplates.DepartmentManagerRole)]
-    [InlineData(RolePermissionTemplates.ProcurementLeadRole)]
     [InlineData(RolePermissionTemplates.BodRole)]
-    public void Po_approver_roles_have_purchasing_orders_approve_and_view(string roleName)
+    [InlineData(RolePermissionTemplates.ProcurementBossRole)]
+    public void Po_l2_approver_roles_have_approve_l2_reject_and_view(string roleName)
     {
         var permissions = RolePermissionTemplates.ForIdentityRole(roleName);
         Assert.Contains("purchasing.orders.view", permissions);
-        Assert.Contains("purchasing.orders.approve", permissions);
+        Assert.Contains("purchasing.orders.approve_l2", permissions);
+        Assert.Contains("purchasing.orders.reject", permissions);
     }
 }

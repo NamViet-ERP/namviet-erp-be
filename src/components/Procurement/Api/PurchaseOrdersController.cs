@@ -36,10 +36,11 @@ public class PurchaseOrdersController(
         [FromQuery] bool? paymentWarning = null,
         [FromQuery] string? search = null,
         [FromQuery] string? targetScope = null,
+        [FromQuery] string? approvalStatus = null,
         CancellationToken ct = default) =>
         Ok(await orders.ListAsync(
             page, pageSize, supplierId, planCode, projectCode,
-            orderPlacementStatus, deliveryStatus, paymentStatus, paymentWarning, search, targetScope, ct));
+            orderPlacementStatus, deliveryStatus, paymentStatus, paymentWarning, search, targetScope, approvalStatus, ct));
 
     [HttpGet("{code}")]
     [RequirePermission("purchasing.orders.view")]
@@ -65,6 +66,39 @@ public class PurchaseOrdersController(
     {
         var updated = await orders.UpdateAsync(code, request, ct);
         return updated is null ? NotFound() : Ok(updated);
+    }
+
+    [HttpPost("{code}/submit")]
+    [RequirePermission("purchasing.orders.submit")]
+    public async Task<ActionResult<PurchaseOrderDetailDto>> Submit(string code, CancellationToken ct)
+    {
+        var item = await orders.SubmitAsync(code, ct);
+        return item is null ? NotFound() : Ok(item);
+    }
+
+    [HttpPost("{code}/approve-l1")]
+    [RequirePermission("purchasing.orders.approve_l1")]
+    public async Task<ActionResult<PurchaseOrderDetailDto>> ApproveL1(string code, CancellationToken ct)
+    {
+        var item = await orders.ApproveL1Async(code, ct);
+        return item is null ? NotFound() : Ok(item);
+    }
+
+    [HttpPost("{code}/approve-l2")]
+    [RequirePermission("purchasing.orders.approve_l2")]
+    public async Task<ActionResult<PurchaseOrderDetailDto>> ApproveL2(string code, CancellationToken ct)
+    {
+        var item = await orders.ApproveL2Async(code, ct);
+        return item is null ? NotFound() : Ok(item);
+    }
+
+    [HttpPost("{code}/reject")]
+    [RequirePermission("purchasing.orders.reject")]
+    public async Task<ActionResult<PurchaseOrderDetailDto>> Reject(
+        string code, [FromBody] RejectPurchaseOrderRequest? request, CancellationToken ct)
+    {
+        var item = await orders.RejectAsync(code, request?.Reason, ct);
+        return item is null ? NotFound() : Ok(item);
     }
 
     [HttpPost("{code}/approve")]
@@ -337,7 +371,8 @@ public class PurchaseOrdersController(
         foreach (var po in allPos)
         {
             var isDeletableStatus = string.Equals(po.ApprovalStatus, PurchaseOrderApprovalStatuses.Draft, StringComparison.OrdinalIgnoreCase)
-                                    || string.Equals(po.ApprovalStatus, "cancelled", StringComparison.OrdinalIgnoreCase);
+                                    || string.Equals(po.ApprovalStatus, PurchaseOrderApprovalStatuses.Rejected, StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(po.ApprovalStatus, PurchaseOrderApprovalStatuses.Cancelled, StringComparison.OrdinalIgnoreCase);
             var isUntouched = string.Equals(po.DeliveryStatus, PurchaseOrderDeliveryStatuses.None, StringComparison.OrdinalIgnoreCase)
                               && string.Equals(po.PaymentStatus, PurchaseOrderPaymentStatuses.Unpaid, StringComparison.OrdinalIgnoreCase);
             var hasNoLinks = !importPoCodes.Contains(po.Code)

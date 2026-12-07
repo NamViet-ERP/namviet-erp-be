@@ -146,7 +146,7 @@ public static class RolePermissionTemplates
         "purchasing.orders.view",
         "purchasing.orders.create",
         "purchasing.orders.update",
-        "purchasing.orders.approve",
+        "purchasing.orders.submit",
         "purchasing.orders.unapprove",
         "purchasing.orders.place",
         "purchasing.deliveries.view",
@@ -297,7 +297,8 @@ public static class RolePermissionTemplates
         "purchasing.plans.reject",
         "purchasing.estimates.approve_l2",
         "wms.suppliers.approve",
-        "purchasing.orders.approve",
+        "purchasing.orders.approve_l2",
+        "purchasing.orders.reject",
         "purchasing.payments.pay",
         "hrm.leaves.approve",
         "wms.transactions.approve",
@@ -315,7 +316,8 @@ public static class RolePermissionTemplates
         "purchasing.plans.approve_l1",
         "purchasing.plans.reject",
         "purchasing.estimates.approve_l1",
-        "purchasing.orders.approve",
+        "purchasing.orders.approve_l2",
+        "purchasing.orders.reject",
         "wms.projects.create",
         "wms.projects.update",
     ];
@@ -342,15 +344,17 @@ public static class RolePermissionTemplates
         "wms.imports.update",
     ];
 
-    /** Trưởng cung ứng: quyền cung ứng + duyệt L1 KHMH + từ chối. */
+    /** Trưởng cung ứng: quyền cung ứng + duyệt L1 KHMH/PO + từ chối. */
     private static readonly string[] ProcurementLeadPermissions =
     [
         ..ProcurementPermissions,
         "purchasing.plans.approve_l1",
         "purchasing.plans.reject",
+        "purchasing.orders.approve_l1",
+        "purchasing.orders.reject",
     ];
 
-    /** Sếp: xem mua hàng + duyệt L2 + từ chối. */
+    /** Sếp: xem mua hàng + duyệt L2 KHMH/PO + từ chối. */
     private static readonly string[] ProcurementBossPermissions =
     [
         ..CorePermissions,
@@ -359,6 +363,8 @@ public static class RolePermissionTemplates
         ..PurchasingViewOnlyPermissions,
         "purchasing.plans.approve_l2",
         "purchasing.plans.reject",
+        "purchasing.orders.approve_l2",
+        "purchasing.orders.reject",
         "purchasing.estimates.approve_l2",
         "wms.suppliers.approve",
         ..WmsViewOnlyPermissions,
