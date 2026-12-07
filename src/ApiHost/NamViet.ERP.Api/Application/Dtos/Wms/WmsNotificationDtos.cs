@@ -23,3 +23,6 @@ public record WmsPendingNotificationsDto(
     int OrderCount = 0,
     int PaymentCount = 0,
     int WarrantyExpiringCount = 0);
+
+public record WmsNotificationHistoryDto(
+    IReadOnlyList<WmsNotificationItemDto> Items);

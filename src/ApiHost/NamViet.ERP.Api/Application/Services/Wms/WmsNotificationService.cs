@@ -11,6 +11,9 @@ public interface IWmsNotificationService
 {
     Task<WmsPendingNotificationsDto> GetPendingAsync(
         IReadOnlyCollection<string> permissions, CancellationToken ct = default);
+
+    Task<WmsNotificationHistoryDto> GetHistoryAsync(
+        IReadOnlyCollection<string> permissions, int limit = 30, CancellationToken ct = default);
 }
 
 public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotificationService
@@ -452,6 +455,163 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             warrantyExpiringCount);
     }
 
+    private static readonly string[] PurchasingHistoryPermissions =
+    [
+        "purchasing.orders.view",
+        "purchasing.orders.approve_l1",
+        "purchasing.orders.approve_l2",
+        "purchasing.plans.view",
+        "purchasing.plans.approve_l1",
+        "purchasing.plans.approve_l2",
+        "purchasing.estimates.view",
+        "purchasing.estimates.approve_l1",
+        "purchasing.estimates.approve_l2",
+        "purchasing.payments.view",
+    ];
+
+    public async Task<WmsNotificationHistoryDto> GetHistoryAsync(
+        IReadOnlyCollection<string> permissions, int limit = 30, CancellationToken ct = default)
+    {
+        var clampedLimit = Math.Clamp(limit, 1, 50);
+
+        var allowedModules = new List<string>(2);
+        if (PurchasingHistoryPermissions.Any(permissions.Contains))
+            allowedModules.Add(ActivityModules.Purchasing);
+
+        if (permissions.Any(p =>
+                p.StartsWith("wms.", StringComparison.Ordinal)
+                && p.EndsWith(".view:all", StringComparison.Ordinal)))
+        {
+            allowedModules.Add(ActivityModules.Wms);
+        }
+
+        if (allowedModules.Count == 0)
+            return new WmsNotificationHistoryDto([]);
+
+        var events = await db.ActivityEvents
+            .AsNoTracking()
+            .Where(e => allowedModules.Contains(e.Module))
+            .OrderByDescending(e => e.OccurredAt)
+            .ThenByDescending(e => e.Id)
+            .Take(clampedLimit)
+            .ToListAsync(ct);
+
+        var items = events.Select(ToHistoryItem).ToList();
+        return new WmsNotificationHistoryDto(items);
+    }
+
+    private static WmsNotificationItemDto ToHistoryItem(ActivityEvent ev)
+    {
+        var utc = NormalizeUtc(ev.OccurredAt);
+        var vnTime = TimeZoneInfo.ConvertTimeFromUtc(utc, VietnamTimeZone);
+        var code = ev.EntityCode?.Trim() ?? string.Empty;
+        var context = string.IsNullOrWhiteSpace(ev.CategoryLabel) ? null : ev.CategoryLabel.Trim();
+        var actor = string.IsNullOrWhiteSpace(ev.ActorName) ? null : ev.ActorName.Trim();
+
+        return new WmsNotificationItemDto(
+            $"hist:{ev.Id}",
+            ResolveHistoryKind(ev.EntityType, ev.Action),
+            code,
+            ResolveHistoryTitle(ev.Action, context),
+            ev.Message,
+            ResolveHistoryRoute(ev.EntityType, code, ev.Module),
+            vnTime.ToString("dd/MM/yyyy HH:mm"),
+            context,
+            actor);
+    }
+
+    private static string ResolveHistoryKind(string? entityType, string action)
+    {
+        var normalizedType = entityType?.Trim().ToLowerInvariant();
+        if (normalizedType is not null)
+        {
+            return normalizedType switch
+            {
+                "purchase_order" => "order",
+                "purchase_plan" => "plan",
+                "purchase_payment" => "payment",
+                "purchase_estimate" => "estimate",
+                "warehouse_import" => "import",
+                "warehouse_export" => "export",
+                "warehouse_transfer" => "transfer",
+                "warehouse_stocktake" or "stocktake" => "stocktake",
+                _ => ResolveHistoryKindFromAction(action),
+            };
+        }
+
+        return ResolveHistoryKindFromAction(action);
+    }
+
+    private static string ResolveHistoryKindFromAction(string action)
+    {
+        if (action.StartsWith("po.", StringComparison.OrdinalIgnoreCase)) return "order";
+        if (action.StartsWith("plan.", StringComparison.OrdinalIgnoreCase)) return "plan";
+        if (action.StartsWith("payment.", StringComparison.OrdinalIgnoreCase)) return "payment";
+        if (action.StartsWith("estimate.", StringComparison.OrdinalIgnoreCase)) return "estimate";
+        if (action.StartsWith("import.", StringComparison.OrdinalIgnoreCase)) return "import";
+        if (action.StartsWith("export.", StringComparison.OrdinalIgnoreCase)) return "export";
+        if (action.StartsWith("transfer.", StringComparison.OrdinalIgnoreCase)) return "transfer";
+        if (action.StartsWith("stocktake.", StringComparison.OrdinalIgnoreCase)) return "stocktake";
+        return "activity";
+    }
+
+    private static string ResolveHistoryTitle(string action, string? fallbackCategory) =>
+        action switch
+        {
+            ActivityActions.PoCreated => "Tạo đơn hàng (PO)",
+            ActivityActions.PoUpdated => "Cập nhật đơn hàng (PO)",
+            ActivityActions.PoSubmitted => "Gửi duyệt đơn hàng (PO)",
+            ActivityActions.PoApprovedL1 => "Duyệt cấp 1 đơn hàng (PO)",
+            ActivityActions.PoApprovedL2 => "Duyệt cấp 2 đơn hàng (PO)",
+            ActivityActions.PoApproved => "Duyệt đơn hàng (PO)",
+            ActivityActions.PoUnapproved => "Hủy duyệt đơn hàng (PO)",
+            ActivityActions.PoRejected => "Từ chối đơn hàng (PO)",
+            ActivityActions.PoPlaced => "Đặt hàng nhà cung cấp",
+            ActivityActions.PoCancelled => "Hủy đơn hàng (PO)",
+            ActivityActions.PoCommented => "Bình luận đơn hàng (PO)",
+            ActivityActions.PlanCreated => "Tạo kế hoạch mua hàng",
+            ActivityActions.PlanUpdated => "Cập nhật kế hoạch mua hàng",
+            ActivityActions.PaymentCreated => "Tạo đề nghị thanh toán",
+            ActivityActions.PaymentSubmitted => "Gửi duyệt đề nghị thanh toán",
+            ActivityActions.PaymentPaid => "Thanh toán ĐNTT",
+            ActivityActions.PaymentCancelled => "Hủy đề nghị thanh toán",
+            ActivityActions.ImportCreated => "Tạo phiếu nhập kho",
+            ActivityActions.ImportSubmitted => "Gửi duyệt phiếu nhập kho",
+            ActivityActions.ImportApproved => "Duyệt phiếu nhập kho",
+            _ => !string.IsNullOrWhiteSpace(fallbackCategory) ? fallbackCategory : "Hoạt động hệ thống",
+        };
+
+    private static string ResolveHistoryRoute(string? entityType, string code, string module)
+    {
+        var hasCode = !string.IsNullOrWhiteSpace(code);
+        return entityType?.Trim().ToLowerInvariant() switch
+        {
+            "purchase_order" => hasCode ? $"/purchasing/orders/{code}" : "/purchasing/orders",
+            "purchase_plan" => hasCode
+                ? (code.StartsWith("MHPS-", StringComparison.OrdinalIgnoreCase)
+                    ? $"/purchasing/adhoc/{code}"
+                    : $"/purchasing/plans/{code}")
+                : "/purchasing/plans",
+            "purchase_payment" => hasCode ? $"/purchasing/payments/{code}" : "/purchasing/payments",
+            "purchase_estimate" => hasCode ? $"/purchasing/estimates/{code}" : "/purchasing/estimates",
+            "warehouse_import" => "/warehouse/import",
+            "warehouse_export" => "/warehouse/export",
+            "warehouse_transfer" => "/warehouse/transfer",
+            "warehouse_stocktake" or "stocktake" => "/stocktake/list",
+            _ => string.Equals(module, ActivityModules.Purchasing, StringComparison.OrdinalIgnoreCase)
+                ? "/purchasing/orders"
+                : "/warehouse/import",
+        };
+    }
+
+    private static DateTime NormalizeUtc(DateTime value) =>
+        value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc),
+        };
+
     private static readonly TimeZoneInfo VietnamTimeZone = ResolveVietnamTimeZone();
 
     private static TimeZoneInfo ResolveVietnamTimeZone()
@@ -487,12 +647,7 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         string? contextLabel,
         string? createdByName)
     {
-        var utc = createdAt.Kind switch
-        {
-            DateTimeKind.Utc => createdAt,
-            DateTimeKind.Local => createdAt.ToUniversalTime(),
-            _ => DateTime.SpecifyKind(createdAt, DateTimeKind.Utc),
-        };
+        var utc = NormalizeUtc(createdAt);
         var vnTime = TimeZoneInfo.ConvertTimeFromUtc(utc, VietnamTimeZone);
 
         var context = string.IsNullOrWhiteSpace(contextLabel) ? null : contextLabel.Trim();

@@ -233,4 +233,125 @@ public class WmsNotificationServiceTests
         Assert.Equal("PN-NOV", result.Items[1].VoucherCode);
         Assert.Equal("30/11/2026 17:00", result.Items[1].TimeLabel);
     }
+
+    [Fact]
+    public async Task History_returns_recent_events_in_descending_order_with_vietnamese_titles_and_routes()
+    {
+        await using var db = CreateDb();
+        db.ActivityEvents.AddRange(
+            new ActivityEvent
+            {
+                Id = 101,
+                OccurredAt = new DateTime(2026, 12, 1, 2, 15, 0, DateTimeKind.Utc),
+                ActorName = "Nguyễn Văn A",
+                Module = ActivityModules.Purchasing,
+                Action = ActivityActions.PlanCreated,
+                EntityType = "purchase_plan",
+                EntityCode = "MHPS-2026-001",
+                Message = "Tạo phiếu mua hàng phát sinh [MHPS-2026-001]",
+                CategoryLabel = ActivityCategories.Plan,
+            },
+            new ActivityEvent
+            {
+                Id = 102,
+                OccurredAt = new DateTime(2026, 12, 2, 3, 30, 0, DateTimeKind.Utc),
+                ActorName = "Trần Thị B",
+                Module = ActivityModules.Wms,
+                Action = ActivityActions.ImportApproved,
+                EntityType = "warehouse_import",
+                EntityCode = "PN-2026-009",
+                Message = "Duyệt phiếu nhập [PN-2026-009]",
+                CategoryLabel = ActivityCategories.Import,
+            },
+            new ActivityEvent
+            {
+                Id = 103,
+                OccurredAt = new DateTime(2026, 12, 3, 8, 5, 0, DateTimeKind.Utc),
+                ActorName = "Lê Minh C",
+                Module = ActivityModules.Purchasing,
+                Action = ActivityActions.PoApprovedL2,
+                EntityType = "purchase_order",
+                EntityCode = "PO-2026-042",
+                Message = "Duyệt cấp 2 đơn hàng [PO-2026-042]",
+                CategoryLabel = ActivityCategories.Order,
+            });
+        await db.SaveChangesAsync();
+
+        var svc = new WmsNotificationService(db);
+        var result = await svc.GetHistoryAsync(["purchasing.orders.view", "wms.imports.view:all"]);
+
+        Assert.Equal(3, result.Items.Count);
+
+        var first = result.Items[0];
+        Assert.Equal("hist:103", first.Id);
+        Assert.Equal("order", first.Kind);
+        Assert.Equal("PO-2026-042", first.VoucherCode);
+        Assert.Equal("Duyệt cấp 2 đơn hàng (PO)", first.Title);
+        Assert.Equal("Duyệt cấp 2 đơn hàng [PO-2026-042]", first.Message);
+        Assert.Equal("/purchasing/orders/PO-2026-042", first.Route);
+        Assert.Equal("03/12/2026 15:05", first.TimeLabel);
+        Assert.Equal("Lê Minh C", first.CreatedByName);
+
+        var second = result.Items[1];
+        Assert.Equal("hist:102", second.Id);
+        Assert.Equal("import", second.Kind);
+        Assert.Equal("PN-2026-009", second.VoucherCode);
+        Assert.Equal("Duyệt phiếu nhập kho", second.Title);
+        Assert.Equal("/warehouse/import", second.Route);
+        Assert.Equal("Trần Thị B", second.CreatedByName);
+
+        var third = result.Items[2];
+        Assert.Equal("hist:101", third.Id);
+        Assert.Equal("plan", third.Kind);
+        Assert.Equal("MHPS-2026-001", third.VoucherCode);
+        Assert.Equal("Tạo kế hoạch mua hàng", third.Title);
+        Assert.Equal("/purchasing/adhoc/MHPS-2026-001", third.Route);
+        Assert.Equal("Nguyễn Văn A", third.CreatedByName);
+    }
+
+    [Fact]
+    public async Task History_scopes_by_module_permissions_and_returns_empty_for_unauthorized_user()
+    {
+        await using var db = CreateDb();
+        db.ActivityEvents.AddRange(
+            new ActivityEvent
+            {
+                Id = 201,
+                OccurredAt = new DateTime(2026, 12, 4, 1, 0, 0, DateTimeKind.Utc),
+                ActorName = "NV Cung ứng",
+                Module = ActivityModules.Purchasing,
+                Action = ActivityActions.PoSubmitted,
+                EntityType = "purchase_order",
+                EntityCode = "PO-2026-050",
+                Message = "Gửi duyệt đơn hàng [PO-2026-050]",
+                CategoryLabel = ActivityCategories.Order,
+            },
+            new ActivityEvent
+            {
+                Id = 202,
+                OccurredAt = new DateTime(2026, 12, 4, 2, 0, 0, DateTimeKind.Utc),
+                ActorName = "Thủ kho",
+                Module = ActivityModules.Wms,
+                Action = ActivityActions.ImportSubmitted,
+                EntityType = "warehouse_import",
+                EntityCode = "PN-2026-050",
+                Message = "Chốt dự kiến phiếu nhập [PN-2026-050]",
+                CategoryLabel = ActivityCategories.Import,
+            });
+        await db.SaveChangesAsync();
+
+        var svc = new WmsNotificationService(db);
+
+        var purchasingOnly = await svc.GetHistoryAsync(["purchasing.orders.approve_l1"]);
+        Assert.Single(purchasingOnly.Items);
+        Assert.Equal("PO-2026-050", purchasingOnly.Items[0].VoucherCode);
+        Assert.Equal("Gửi duyệt đơn hàng (PO)", purchasingOnly.Items[0].Title);
+
+        var wmsOnly = await svc.GetHistoryAsync(["wms.exports.view:all"]);
+        Assert.Single(wmsOnly.Items);
+        Assert.Equal("PN-2026-050", wmsOnly.Items[0].VoucherCode);
+
+        var unauthorized = await svc.GetHistoryAsync(["projects.view"]);
+        Assert.Empty(unauthorized.Items);
+    }
 }
