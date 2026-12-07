@@ -269,7 +269,8 @@ public static class PurchasingMapper
     }
 
     public static decimal ResolvePlanUnitPrice(PurchaseOrderItem item) =>
-        item.PlanLine?.SelectedUnitPrice
+        item.PlanLine?.PurchaseUnitPrice
+        ?? item.PlanLine?.SelectedUnitPrice
         ?? item.PlanLine?.ProposalUnitPrice
         ?? item.PlanLine?.BudgetUnitPrice
         ?? (item.EstPrice > 0m ? item.EstPrice : 0m);

@@ -971,7 +971,11 @@ public sealed partial class PurchaseOrderService
     }
 
     private static decimal ResolvePlanLineEstPrice(PurchasePlanLine planLine) =>
-        planLine.SelectedUnitPrice ?? planLine.ProposalUnitPrice ?? planLine.BudgetUnitPrice ?? 0m;
+        planLine.PurchaseUnitPrice
+        ?? planLine.SelectedUnitPrice
+        ?? planLine.ProposalUnitPrice
+        ?? planLine.BudgetUnitPrice
+        ?? 0m;
 
     private string? CurrentActorName() =>
         currentUser.IsAuthenticated
@@ -979,8 +983,11 @@ public sealed partial class PurchaseOrderService
             : null;
 
     /// <summary>
-    /// Recalculates PurchaseAmount (sum of Ordered * PoPrice) and weighted-average PurchaseUnitPrice
-    /// across all non-cancelled Placed POs referencing each affected KHMH plan line.
+    /// Recalculates PurchaseAmount (sum of Ordered * PoPrice) across all non-cancelled Placed POs
+    /// referencing each affected KHMH plan line.
+    /// Preserves existing PurchaseUnitPrice (imported from KHMH Excel MUA HÀNG column) so placing,
+    /// cancelling, or unapproving a PO never overwrites or clears the baseline plan unit price;
+    /// only backfills PurchaseUnitPrice when it was null.
     /// Never modifies ProposalUnitPrice or SelectedUnitPrice.
     /// </summary>
     private async Task RecalculatePlanLinePurchasePricingAsync(
@@ -1026,12 +1033,11 @@ public sealed partial class PurchaseOrderService
             if (totalsByLine.TryGetValue(lineId, out var total) && total.Qty > 0m)
             {
                 planLine.PurchaseAmount = Math.Round(total.Amount, 2);
-                planLine.PurchaseUnitPrice = Math.Round(total.Amount / total.Qty, 10);
+                planLine.PurchaseUnitPrice ??= Math.Round(total.Amount / total.Qty, 10);
             }
             else
             {
                 planLine.PurchaseAmount = null;
-                planLine.PurchaseUnitPrice = null;
             }
         }
     }

@@ -249,37 +249,94 @@ public class PurchaseOrderTwoLevelApprovalAndPriceComparisonTests : IDisposable
         await _orders.ApproveL2Async(po2.Code);
         await _orders.PlaceAsync(po2.Code);
 
-        // Total placed: 10 qty, amount = 840,000, weighted avg = 84,000; Proposal & Selected untouched!
+        // Total placed: 10 qty, amount = 840,000; PurchaseUnitPrice was backfilled once on PO1 (90,000) and not overwritten; Proposal & Selected untouched!
         var lineAfterBoth = await _db.PurchasePlanLines.AsNoTracking().FirstAsync(l => l.Id == plan.Lines[0].Id);
         Assert.Equal(10m, lineAfterBoth.OrderedQty);
         Assert.Equal(840_000m, lineAfterBoth.PurchaseAmount);
-        Assert.Equal(84_000m, lineAfterBoth.PurchaseUnitPrice);
+        Assert.Equal(90_000m, lineAfterBoth.PurchaseUnitPrice);
         Assert.Equal(105_000m, lineAfterBoth.ProposalUnitPrice);
         Assert.Equal(100_000m, lineAfterBoth.SelectedUnitPrice);
 
-        // Cancel PO 2 -> reverts to PO 1 only: qty 4, amount 360,000, unit price 90,000
+        // Cancel PO 2 -> reverts PurchaseAmount to PO 1 only: qty 4, amount 360,000; PurchaseUnitPrice preserved
         await _orders.CancelAsync(po2.Code, "Hủy PO2");
         var lineAfterCancel = await _db.PurchasePlanLines.AsNoTracking().FirstAsync(l => l.Id == plan.Lines[0].Id);
         Assert.Equal(4m, lineAfterCancel.OrderedQty);
         Assert.Equal(360_000m, lineAfterCancel.PurchaseAmount);
         Assert.Equal(90_000m, lineAfterCancel.PurchaseUnitPrice);
 
-        // Admin unapproves placed PO 1 -> reverts to 0 qty, null purchase amount/price
+        // Admin unapproves placed PO 1 -> reverts to 0 qty, null PurchaseAmount; PurchaseUnitPrice preserved
         _user.Set("Admin", "admin@namviet.vn", ["Admin"]);
         await _orders.UnapproveAsync(po1.Code);
         var lineAfterUnapprove = await _db.PurchasePlanLines.AsNoTracking().FirstAsync(l => l.Id == plan.Lines[0].Id);
         Assert.Equal(0m, lineAfterUnapprove.OrderedQty);
         Assert.Null(lineAfterUnapprove.PurchaseAmount);
-        Assert.Null(lineAfterUnapprove.PurchaseUnitPrice);
+        Assert.Equal(90_000m, lineAfterUnapprove.PurchaseUnitPrice);
         Assert.Equal(105_000m, lineAfterUnapprove.ProposalUnitPrice);
         Assert.Equal(100_000m, lineAfterUnapprove.SelectedUnitPrice);
+    }
+
+    [Fact]
+    public async Task PriceComparison_PrioritizesPurchaseUnitPrice_AndPreservesBaselineAfterPlacement()
+    {
+        // KHMH Excel MUA HÀNG column (PurchaseUnitPrice) = 170,000 vs ProposalUnitPrice = 120,000
+        var plan = await SeedPlanAsync(
+            qty: 10m,
+            budgetPrice: 115_000m,
+            proposalPrice: 120_000m,
+            selectedPrice: 125_000m,
+            purchasePrice: 170_000m);
+
+        // Case 1: PO at exact KHMH MUA HÀNG price (170,000) -> 0 variance (0%)
+        var poExact = await _orders.CreateAsync(new CreatePurchaseOrderRequest(
+            plan.Code, 1, null, "PO đúng giá MUA HÀNG",
+            [new(plan.Lines[0].Id, 4m, 170_000m, null, null)],
+            Installments: OneInstallment()));
+
+        Assert.Equal(680_000m, poExact.PlanTotalAmount);
+        Assert.Equal(680_000m, poExact.TotalAmount);
+        Assert.Equal(0m, poExact.PriceVarianceAmount);
+        Assert.Equal(0m, poExact.PriceVariancePercent);
+        Assert.Equal(170_000m, poExact.Lines.Single().EstPrice);
+        Assert.Equal(170_000m, poExact.Lines.Single().PlanUnitPrice);
+
+        // Case 2: Negotiated lower deal price (160,000) -> -10,000/unit (-50,000 total for qty 5)
+        var poNegotiated = await _orders.CreateAsync(new CreatePurchaseOrderRequest(
+            plan.Code, 1, null, "PO thương lượng giảm giá",
+            [new(plan.Lines[0].Id, 5m, 160_000m, null, null)],
+            Installments: OneInstallment()));
+
+        Assert.Equal(850_000m, poNegotiated.PlanTotalAmount);
+        Assert.Equal(800_000m, poNegotiated.TotalAmount);
+        Assert.Equal(-50_000m, poNegotiated.PriceVarianceAmount);
+        Assert.Equal(-50_000m, poNegotiated.Lines.Single().PriceVarianceAmount);
+
+        // Place PO -> baseline PurchaseUnitPrice MUST stay 170,000 so savings variance is preserved
+        await _orders.SubmitAsync(poNegotiated.Code);
+        await _orders.ApproveL1Async(poNegotiated.Code);
+        await _orders.ApproveL2Async(poNegotiated.Code);
+        var placed = await _orders.PlaceAsync(poNegotiated.Code);
+
+        var lineAfterPlace = await _db.PurchasePlanLines.AsNoTracking().FirstAsync(l => l.Id == plan.Lines[0].Id);
+        Assert.Equal(170_000m, lineAfterPlace.PurchaseUnitPrice);
+        Assert.Equal(800_000m, lineAfterPlace.PurchaseAmount);
+
+        Assert.NotNull(placed);
+        Assert.Equal(850_000m, placed.PlanTotalAmount);
+        Assert.Equal(-50_000m, placed.PriceVarianceAmount);
+        Assert.Equal(170_000m, placed.Lines.Single().PlanUnitPrice);
+
+        // Cancel placed PO -> PurchaseUnitPrice baseline still remains 170,000
+        await _orders.CancelAsync(poNegotiated.Code, "Hủy test");
+        var lineAfterCancel = await _db.PurchasePlanLines.AsNoTracking().FirstAsync(l => l.Id == plan.Lines[0].Id);
+        Assert.Equal(170_000m, lineAfterCancel.PurchaseUnitPrice);
+        Assert.Null(lineAfterCancel.PurchaseAmount);
     }
 
     private static List<PurchaseOrderInstallmentRequest> OneInstallment() =>
         [new(1, 100m, ["IV"])];
 
     private async Task<PurchasePlanDetailDto> SeedPlanAsync(
-        decimal qty, decimal? budgetPrice, decimal? proposalPrice, decimal? selectedPrice)
+        decimal qty, decimal? budgetPrice, decimal? proposalPrice, decimal? selectedPrice, decimal? purchasePrice = null)
     {
         var created = await _plans.CreateAsync(new CreatePurchasePlanRequest("DA-2L", "test"), CancellationToken.None);
         var plan = await _db.PurchasePlans.Include(p => p.Lines).FirstAsync(p => p.Code == created.Code);
@@ -300,6 +357,8 @@ public class PurchaseOrderTwoLevelApprovalAndPriceComparisonTests : IDisposable
             ProposalAmount = proposalPrice.HasValue ? proposalPrice.Value * qty : null,
             SelectedUnitPrice = selectedPrice,
             SelectedAmount = selectedPrice.HasValue ? selectedPrice.Value * qty : null,
+            PurchaseUnitPrice = purchasePrice,
+            PurchaseAmount = purchasePrice.HasValue ? purchasePrice.Value * qty : null,
         });
         _plans.RecalcTotals(plan);
         await _db.SaveChangesAsync();
