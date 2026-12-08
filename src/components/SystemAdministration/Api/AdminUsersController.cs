@@ -118,7 +118,7 @@ public class AdminUsersController(
     public async Task<ActionResult<AdminUserDto>> CreateSystem(
         [FromBody] CreateSystemAccountRequest request, CancellationToken ct)
     {
-        var email = request.Email.Trim().ToLowerInvariant();
+        var email = request.Email.Trim();
         if (await userManager.FindByEmailAsync(email) is not null)
             return Conflict($"Email '{email}' đã được sử dụng.");
 
@@ -271,13 +271,13 @@ public class AdminUsersController(
         if (user is null) return NotFound();
 
         var name = (request.Name ?? string.Empty).Trim();
-        var email = (request.Email ?? string.Empty).Trim().ToLowerInvariant();
+        var email = (request.Email ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(name))
             return BadRequest("Họ tên là bắt buộc.");
         if (string.IsNullOrEmpty(email) || !email.Contains('@'))
             return BadRequest("Email không hợp lệ.");
 
-        var emailChanged = !string.Equals(user.Email, email, StringComparison.OrdinalIgnoreCase);
+        var emailChanged = !string.Equals(user.Email, email, StringComparison.Ordinal);
         if (emailChanged)
         {
             var taken = await userManager.Users.AnyAsync(

@@ -188,6 +188,42 @@ public sealed class AccountRoleValidationTests
         Assert.NotEmpty(auth.AccessToken);
     }
 
+    [Fact]
+    public async Task Admin_update_profile_preserves_email_casing()
+    {
+        await using var provider = CreateLockoutServices();
+        await using var scope = provider.CreateAsyncScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var controller = scope.ServiceProvider.GetRequiredService<AdminUsersController>();
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+
+        var user = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            UserName = "nguyenvu@namvietts.com",
+            Email = "nguyenvu@namvietts.com",
+            EmployeeCode = "SYS-CASE1",
+            Name = "Nguyen Vu",
+            IsActive = true
+        };
+        Assert.True((await userManager.CreateAsync(user, "Password123!")).Succeeded);
+
+        var result = await controller.UpdateProfile(
+            user.Id.ToString(),
+            "manual",
+            new UpdateAdminUserProfileRequest("Nguyen Vu", "Nguyenvu@namvietts.com"),
+            CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var dto = Assert.IsType<AdminUserDto>(ok.Value);
+        Assert.Equal("Nguyenvu@namvietts.com", dto.Email);
+
+        var reloaded = await userManager.FindByIdAsync(user.Id.ToString());
+        Assert.NotNull(reloaded);
+        Assert.Equal("Nguyenvu@namvietts.com", reloaded!.Email);
+        Assert.Equal("Nguyenvu@namvietts.com", reloaded.UserName);
+    }
+
     private static CreateSystemAccountRequest SystemRequest(string role) =>
         new("System test", "system@example.test", null, null, null, null, role, "Test-only-password123!");
 
