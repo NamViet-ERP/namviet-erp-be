@@ -124,15 +124,14 @@ public class WmsNotificationServiceTests
         var bodPerms = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.BodRole);
         var result = await svc.GetPendingAsync(bodPerms);
 
-        Assert.Equal(5, result.TotalCount);
+        Assert.Equal(4, result.TotalCount);
         Assert.Equal(1, result.ImportCount);
         Assert.Equal(1, result.PlanCount);
-        Assert.Equal(1, result.EstimateCount);
+        Assert.Equal(0, result.EstimateCount);
         Assert.Equal(1, result.OrderCount);
         Assert.Equal(1, result.PaymentCount);
 
         Assert.Contains(result.Items, i => i.Kind == "plan" && i.Title == "KHMH chờ duyệt cấp 2" && i.Route == "/purchasing/factory");
-        Assert.Contains(result.Items, i => i.Kind == "estimate" && i.Title == "Dự toán chờ duyệt cấp 2" && i.Route == "/operations/estimate-procurement/DT-L2");
         Assert.Contains(result.Items, i => i.Kind == "order" && i.Title == "Đơn hàng (PO) chờ duyệt cấp 2" && i.Route == "/purchasing/orders/PO-001");
         Assert.Contains(result.Items, i => i.Kind == "payment" && i.Title == "DNTT chờ thanh toán" && i.Route == "/purchasing/payments/DNTT-001");
     }

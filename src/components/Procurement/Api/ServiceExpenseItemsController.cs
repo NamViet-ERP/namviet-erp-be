@@ -63,7 +63,7 @@ public class ServiceExpenseItemsController(
 {
     private IServiceExpenseImportExcelService ExcelService => excelService ?? new ServiceExpenseImportExcelService(db);
     [HttpGet]
-    [RequireAnyPermission("wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view")]
+    [RequireAnyPermission("wms.services.view:all", "wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view")]
     public async Task<ActionResult<ServiceExpenseItemPagedResponse>> List(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 50,
@@ -137,7 +137,7 @@ public class ServiceExpenseItemsController(
     }
 
     [HttpGet("{id:int}")]
-    [RequireAnyPermission("wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view")]
+    [RequireAnyPermission("wms.services.view:all", "wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view")]
     public async Task<ActionResult<ServiceExpenseItemDto>> GetById(int id, CancellationToken ct)
     {
         var item = await db.ServiceExpenseItems
@@ -161,7 +161,7 @@ public class ServiceExpenseItemsController(
     }
 
     [HttpPost]
-    [RequireAnyPermission("wms.materials.create", "wms.projects.update", "purchasing.plans.create")]
+    [RequireAnyPermission("wms.services.create", "wms.materials.create", "wms.projects.update", "purchasing.plans.create")]
     public async Task<ActionResult<ServiceExpenseItemDto>> Create(
         [FromBody] CreateServiceExpenseItemRequest request,
         CancellationToken ct)
@@ -222,7 +222,7 @@ public class ServiceExpenseItemsController(
     }
 
     [HttpPut("{id:int}")]
-    [RequireAnyPermission("wms.materials.update", "wms.projects.update", "purchasing.plans.update")]
+    [RequireAnyPermission("wms.services.update", "wms.materials.update", "wms.projects.update", "purchasing.plans.update")]
     public async Task<ActionResult<ServiceExpenseItemDto>> Update(
         int id,
         [FromBody] UpdateServiceExpenseItemRequest request,
@@ -281,7 +281,7 @@ public class ServiceExpenseItemsController(
     }
 
     [HttpPatch("{id:int}/toggle-active")]
-    [RequireAnyPermission("wms.materials.update", "wms.projects.update", "purchasing.plans.update")]
+    [RequireAnyPermission("wms.services.update", "wms.materials.update", "wms.projects.update", "purchasing.plans.update")]
     public async Task<ActionResult<ServiceExpenseItemDto>> ToggleActive(int id, CancellationToken ct)
     {
         var entity = await db.ServiceExpenseItems
@@ -308,7 +308,7 @@ public class ServiceExpenseItemsController(
     }
 
     [HttpDelete("clear-all")]
-    [RequireAnyPermission("wms.materials.delete", "wms.projects.update", "purchasing.plans.update")]
+    [RequireAnyPermission("wms.services.delete", "wms.materials.delete", "wms.projects.update", "purchasing.plans.update")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {
         if (!AdminRoleCheck.IsAdmin(currentUser, User))
@@ -357,7 +357,7 @@ public class ServiceExpenseItemsController(
     }
 
     [HttpDelete("{id:int}")]
-    [RequireAnyPermission("wms.materials.delete", "wms.projects.update", "purchasing.plans.update")]
+    [RequireAnyPermission("wms.services.delete", "wms.materials.delete", "wms.projects.update", "purchasing.plans.update")]
     public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
         var entity = await db.ServiceExpenseItems
@@ -382,7 +382,7 @@ public class ServiceExpenseItemsController(
     }
 
     [HttpGet("import-template")]
-    [RequireAnyPermission("wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view")]
+    [RequireAnyPermission("wms.services.view:all", "wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view")]
     public async Task<IActionResult> DownloadImportTemplate(CancellationToken ct)
     {
         var bytes = await ExcelService.GenerateTemplateAsync(ct);
@@ -393,7 +393,7 @@ public class ServiceExpenseItemsController(
     }
 
     [HttpPost("parse-import-file")]
-    [RequireAnyPermission("wms.materials.create", "wms.projects.update", "purchasing.plans.create")]
+    [RequireAnyPermission("wms.services.create", "wms.materials.create", "wms.projects.update", "purchasing.plans.create")]
     [RequestSizeLimit(5 * 1024 * 1024 + 1024)]
     public async Task<ActionResult<ServiceExpenseImportParseResultDto>> ParseImportFile(IFormFile? file, CancellationToken ct)
     {
@@ -423,7 +423,7 @@ public class ServiceExpenseItemsController(
     }
 
     [HttpPost("import-batch")]
-    [RequireAnyPermission("wms.materials.create", "wms.projects.update", "purchasing.plans.create")]
+    [RequireAnyPermission("wms.services.create", "wms.materials.create", "wms.projects.update", "purchasing.plans.create")]
     public async Task<ActionResult<ServiceExpenseImportResultDto>> ImportBatch(
         [FromBody] ServiceExpenseImportBatchRequest request,
         CancellationToken ct)

@@ -19,7 +19,7 @@ public class CskhMasterDataController(WarehouseDbContext db) : ControllerBase
         "{\"industries\":[],\"boilerTypes\":[],\"statuses\":[],\"priorities\":[],\"phases\":[],\"schedules\":[]}";
 
     [HttpGet]
-    [RequirePermission("wms.projects.view:all")]
+    [RequireAnyPermission("cskh.dashboard.view", "wms.projects.view:all")]
     public async Task<IActionResult> GetMasterData(CancellationToken ct)
     {
         var setting = await db.WmsSettings
@@ -34,7 +34,7 @@ public class CskhMasterDataController(WarehouseDbContext db) : ControllerBase
     }
 
     [HttpPut]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.settings.update", "wms.projects.update")]
     public async Task<IActionResult> UpdateMasterData([FromBody] JsonElement payload, CancellationToken ct)
     {
         var jsonString = payload.GetRawText();
@@ -53,7 +53,7 @@ public class CskhMasterDataController(WarehouseDbContext db) : ControllerBase
     }
 
     [HttpGet("profiles")]
-    [RequirePermission("wms.projects.view:all")]
+    [RequireAnyPermission("cskh.dashboard.view", "wms.projects.view:all")]
     public async Task<IActionResult> GetProjectProfiles(CancellationToken ct)
     {
         var setting = await db.WmsSettings
@@ -63,7 +63,7 @@ public class CskhMasterDataController(WarehouseDbContext db) : ControllerBase
     }
 
     [HttpPut("profiles")]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<IActionResult> UpdateProjectProfiles([FromBody] JsonElement payload, CancellationToken ct)
     {
         var jsonString = payload.GetRawText();

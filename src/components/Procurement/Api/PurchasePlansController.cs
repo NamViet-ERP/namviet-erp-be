@@ -22,7 +22,7 @@ public class PurchasePlansController(
     ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
-    [RequirePermission("purchasing.plans.view")]
+    [RequireAnyPermission("purchasing.plans.view", "purchasing.factory.view")]
     public async Task<ActionResult<PurchasePlanPagedResponse>> List(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
@@ -41,7 +41,7 @@ public class PurchasePlansController(
             page, pageSize, code, projectCode, status, search, dateFrom, dateTo, kind, orderableOnly, groupByRoot, targetScope, ct));
 
     [HttpGet("variance")]
-    [RequirePermission("purchasing.plans.view")]
+    [RequireAnyPermission("purchasing.plans.view", "purchasing.factory.view")]
     public async Task<ActionResult<IReadOnlyList<PurchasePlanVarianceDto>>> GetVariance(
         [FromQuery] string? planCode = null,
         [FromQuery] string? projectCode = null,
@@ -53,14 +53,14 @@ public class PurchasePlansController(
     /// Không chặn lưu/duyệt.
     /// </summary>
     [HttpPost("supplier-material-risks")]
-    [RequirePermission("purchasing.plans.view")]
+    [RequireAnyPermission("purchasing.plans.view", "purchasing.factory.view")]
     public async Task<ActionResult<IReadOnlyList<SupplierMaterialRiskDto>>> LookupSupplierMaterialRisks(
         [FromBody] SupplierMaterialRiskLookupRequest request,
         CancellationToken ct = default) =>
         Ok(await supplierMaterialRisks.LookupAsync(request, ct));
 
     [HttpGet("{code}")]
-    [RequirePermission("purchasing.plans.view")]
+    [RequireAnyPermission("purchasing.plans.view", "purchasing.factory.view")]
     public async Task<ActionResult<PurchasePlanDetailDto>> GetByCode(string code, CancellationToken ct)
     {
         var item = await plans.GetByCodeAsync(code, ct);
@@ -68,7 +68,7 @@ public class PurchasePlansController(
     }
 
     [HttpPost]
-    [RequirePermission("purchasing.plans.create")]
+    [RequireAnyPermission("purchasing.plans.create", "purchasing.factory.create")]
     public async Task<ActionResult<PurchasePlanDetailDto>> Create(
         [FromBody] CreatePurchasePlanRequest request, CancellationToken ct)
     {
@@ -77,7 +77,7 @@ public class PurchasePlansController(
     }
 
     [HttpPut("{code}")]
-    [RequirePermission("purchasing.plans.update")]
+    [RequireAnyPermission("purchasing.plans.update", "purchasing.factory.update")]
     public async Task<ActionResult<PurchasePlanDetailDto>> Update(
         string code, [FromBody] UpdatePurchasePlanRequest request, CancellationToken ct)
     {
@@ -210,7 +210,7 @@ public class PurchasePlansController(
     }
 
     [HttpDelete("{code}")]
-    [RequirePermission("purchasing.plans.update")]
+    [RequireAnyPermission("purchasing.plans.update", "purchasing.factory.update")]
     public async Task<IActionResult> Delete(string code, CancellationToken ct)
     {
         var deleted = await plans.DeleteAsync(code, ct);
@@ -218,7 +218,7 @@ public class PurchasePlansController(
     }
 
     [HttpPost("{code}/submit")]
-    [RequirePermission("purchasing.plans.submit")]
+    [RequireAnyPermission("purchasing.plans.submit", "purchasing.factory.update")]
     public async Task<ActionResult<PurchasePlanDetailDto>> Submit(string code, CancellationToken ct)
     {
         var item = await plans.SubmitAsync(code, ct);
@@ -242,7 +242,7 @@ public class PurchasePlansController(
     }
 
     [HttpPost("{code}/unapprove")]
-    [RequirePermission("purchasing.plans.update")]
+    [RequireAnyPermission("purchasing.plans.update", "purchasing.factory.update")]
     public async Task<ActionResult<PurchasePlanDetailDto>> Unapprove(string code, CancellationToken ct)
     {
         if (!AdminRoleCheck.IsAdmin(currentUser, User))
@@ -269,7 +269,7 @@ public class PurchasePlansController(
     }
 
     [HttpPost("{code}/revise")]
-    [RequirePermission("purchasing.plans.update")]
+    [RequireAnyPermission("purchasing.plans.update", "purchasing.factory.update")]
     public async Task<ActionResult<PurchasePlanDetailDto>> Revise(string code, CancellationToken ct)
     {
         var created = await plans.ReviseAsync(code, ct);
@@ -277,7 +277,7 @@ public class PurchasePlansController(
     }
 
     [HttpGet("import/template")]
-    [RequirePermission("purchasing.plans.create")]
+    [RequireAnyPermission("purchasing.plans.create", "purchasing.factory.create")]
     public IActionResult DownloadImportTemplate()
     {
         var bytes = importService.BuildImportTemplate();
@@ -288,7 +288,7 @@ public class PurchasePlansController(
     }
 
     [HttpPost("import/preview")]
-    [RequirePermission("purchasing.plans.import")]
+    [RequireAnyPermission("purchasing.plans.import", "purchasing.factory.create")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(20_000_000)]
     public async Task<ActionResult<PurchasePlanImportPreviewDto>> ImportPreview(
@@ -315,7 +315,7 @@ public class PurchasePlansController(
     }
 
     [HttpPost("import/confirm")]
-    [RequirePermission("purchasing.plans.import")]
+    [RequireAnyPermission("purchasing.plans.import", "purchasing.factory.create")]
     public async Task<ActionResult<PurchasePlanDetailDto>> ImportConfirm(
         [FromBody] ConfirmPurchasePlanImportRequest request, CancellationToken ct)
     {

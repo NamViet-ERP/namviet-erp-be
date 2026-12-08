@@ -30,47 +30,47 @@ public sealed class BackendHardeningPhase1Tests
         {
             typeof(ServiceExpenseItemsController),
             nameof(ServiceExpenseItemsController.List),
-            ["wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view"]
+            ["wms.services.view:all", "wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view"]
         },
         {
             typeof(ServiceExpenseItemsController),
             nameof(ServiceExpenseItemsController.GetById),
-            ["wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view"]
+            ["wms.services.view:all", "wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view"]
         },
         {
             typeof(ServiceExpenseItemsController),
             nameof(ServiceExpenseItemsController.DownloadImportTemplate),
-            ["wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view"]
+            ["wms.services.view:all", "wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view"]
         },
         {
             typeof(ServiceExpenseItemsController),
             nameof(ServiceExpenseItemsController.Create),
-            ["wms.materials.create", "wms.projects.update", "purchasing.plans.create"]
+            ["wms.services.create", "wms.materials.create", "wms.projects.update", "purchasing.plans.create"]
         },
         {
             typeof(ServiceExpenseItemsController),
             nameof(ServiceExpenseItemsController.ParseImportFile),
-            ["wms.materials.create", "wms.projects.update", "purchasing.plans.create"]
+            ["wms.services.create", "wms.materials.create", "wms.projects.update", "purchasing.plans.create"]
         },
         {
             typeof(ServiceExpenseItemsController),
             nameof(ServiceExpenseItemsController.ImportBatch),
-            ["wms.materials.create", "wms.projects.update", "purchasing.plans.create"]
+            ["wms.services.create", "wms.materials.create", "wms.projects.update", "purchasing.plans.create"]
         },
         {
             typeof(ServiceExpenseItemsController),
             nameof(ServiceExpenseItemsController.Update),
-            ["wms.materials.update", "wms.projects.update", "purchasing.plans.update"]
+            ["wms.services.update", "wms.materials.update", "wms.projects.update", "purchasing.plans.update"]
         },
         {
             typeof(ServiceExpenseItemsController),
             nameof(ServiceExpenseItemsController.ToggleActive),
-            ["wms.materials.update", "wms.projects.update", "purchasing.plans.update"]
+            ["wms.services.update", "wms.materials.update", "wms.projects.update", "purchasing.plans.update"]
         },
         {
             typeof(ServiceExpenseItemsController),
             nameof(ServiceExpenseItemsController.Delete),
-            ["wms.materials.delete", "wms.projects.update", "purchasing.plans.update"]
+            ["wms.services.delete", "wms.materials.delete", "wms.projects.update", "purchasing.plans.update"]
         },
         {
             typeof(ServiceExpenseCategoriesController),

@@ -51,8 +51,10 @@ public class ArrivalPlansController(
 
         var query = db.PurchasePlanLines.AsNoTracking()
             .Include(l => l.Plan).ThenInclude(p => p!.Project)
+            .Where(l => l.Plan != null
+                        && (l.Plan.Status == PurchasePlanStatuses.Approved
+                            || l.Plan.Status == PurchasePlanStatuses.ActiveLegacy))
             .Where(l => l.ExpectedDeliveryDate != null)
-            .Where(l => l.ActualReceiptDate == null)
             .Where(l => l.ExpectedDeliveryDate!.Value >= windowFrom
                         && l.ExpectedDeliveryDate.Value <= windowTo)
             .Where(l => l.Quantity - l.ReceivedQty > 0);

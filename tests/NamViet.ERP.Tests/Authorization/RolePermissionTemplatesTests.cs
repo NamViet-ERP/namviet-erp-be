@@ -20,35 +20,31 @@ public class RolePermissionTemplatesTests
         }
 
         // Core permissions
-        Assert.Contains("core.dashboard.view", permSet);
         Assert.Contains("core.profile.view", permSet);
 
         // WMS & Purchasing & Price view
         Assert.Contains("wms.stock.view:all", permSet);
         Assert.Contains("wms.projects.view:all", permSet);
+        Assert.Contains("wms.services.view:all", permSet);
         Assert.Contains("wms.prices.view", permSet);
+        Assert.Contains("cskh.dashboard.view", permSet);
         Assert.Contains("purchasing.plans.view", permSet);
+        Assert.Contains("purchasing.factory.view", permSet);
         Assert.Contains("purchasing.orders.view", permSet);
         Assert.Contains("purchasing.pricebook.view", permSet);
 
         // HRM view
         Assert.Contains("hrm.employees.view:all", permSet);
-        Assert.Contains("hrm.leaves.view", permSet);
-        Assert.Contains("hrm.attendance.view", permSet);
-        Assert.Contains("hrm.kpi.view", permSet);
         Assert.Contains("hrm.recruitment.costs.view", permSet);
         Assert.Contains("hrm.recruitment.reports.view", permSet);
 
         // High-level executive approvals
         Assert.Contains("purchasing.plans.approve_l2", permSet);
         Assert.Contains("purchasing.plans.reject", permSet);
-        Assert.Contains("purchasing.estimates.approve_l2", permSet);
         Assert.Contains("wms.suppliers.approve", permSet);
         Assert.Contains("purchasing.orders.approve_l2", permSet);
         Assert.Contains("purchasing.orders.reject", permSet);
         Assert.Contains("purchasing.payments.pay", permSet);
-        Assert.Contains("hrm.leaves.approve", permSet);
-        Assert.Contains("wms.transactions.approve", permSet);
 
         // STRICTLY NO IT admin permissions
         Assert.DoesNotContain("admin.users.create", permSet);
@@ -76,7 +72,6 @@ public class RolePermissionTemplatesTests
         }
 
         // Core permissions
-        Assert.Contains("core.dashboard.view", permSet);
         Assert.Contains("core.profile.view", permSet);
 
         // WMS & Purchasing view
@@ -85,9 +80,9 @@ public class RolePermissionTemplatesTests
 
         // Department manager specific
         Assert.Contains("hrm.employees.view:all", permSet);
-        Assert.Contains("hrm.leaves.view", permSet);
-        Assert.Contains("hrm.leaves.create", permSet);
-        Assert.Contains("hrm.leaves.approve", permSet);
+        Assert.Contains("cskh.dashboard.view", permSet);
+        Assert.Contains("cskh.projects.update", permSet);
+        Assert.Contains("cskh.settings.update", permSet);
         Assert.Contains("purchasing.plans.approve_l1", permSet);
         Assert.Contains("purchasing.plans.reject", permSet);
         Assert.Contains("purchasing.estimates.approve_l1", permSet);
@@ -99,7 +94,6 @@ public class RolePermissionTemplatesTests
 
         // STRICTLY NO L2 executive approvals
         Assert.DoesNotContain("purchasing.plans.approve_l2", permSet);
-        Assert.DoesNotContain("purchasing.estimates.approve_l2", permSet);
         Assert.DoesNotContain("purchasing.payments.pay", permSet);
         Assert.DoesNotContain("wms.suppliers.approve", permSet);
 

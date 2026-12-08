@@ -141,22 +141,6 @@ public class PurchaseEstimatesController(
         }
     }
 
-    [HttpPost("{id:guid}/approve-l2")]
-    [RequirePermission("purchasing.estimates.approve_l2")]
-    public async Task<ActionResult<PurchaseEstimateDetailDto>> ApproveL2(
-        Guid id, [FromBody] RejectPurchaseEstimateRequest? request, CancellationToken ct)
-    {
-        try
-        {
-            var row = await estimates.ApproveLevelAsync(id, 2, request?.Note, ct);
-            return row is null ? NotFound() : Ok(row);
-        }
-        catch (PurchasingConflictException ex)
-        {
-            return Conflict(ex.Message);
-        }
-    }
-
     [HttpPost("{id:guid}/unapprove")]
     [RequirePermission("purchasing.estimates.update")]
     public async Task<ActionResult<PurchaseEstimateDetailDto>> Unapprove(Guid id, CancellationToken ct)
@@ -175,7 +159,7 @@ public class PurchaseEstimatesController(
     }
 
     [HttpPost("{id:guid}/reject")]
-    [RequireAnyPermission("purchasing.estimates.approve_l1", "purchasing.estimates.approve_l2")]
+    [RequirePermission("purchasing.estimates.approve_l1")]
     public async Task<ActionResult<PurchaseEstimateDetailDto>> Reject(
         Guid id, [FromBody] RejectPurchaseEstimateRequest? request, CancellationToken ct)
     {

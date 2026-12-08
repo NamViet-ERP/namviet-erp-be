@@ -26,7 +26,6 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var canTransfer = permissions.Contains("wms.transfers.view:all");
         var canStocktake = permissions.Contains("wms.stocktakes.view:all");
         var canApproveEstimateL1 = permissions.Contains("purchasing.estimates.approve_l1");
-        var canApproveEstimateL2 = permissions.Contains("purchasing.estimates.approve_l2");
         var canApprovePlanL1 = permissions.Contains("purchasing.plans.approve_l1");
         var canApprovePlanL2 = permissions.Contains("purchasing.plans.approve_l2");
         var canApproveOrderL1 = permissions.Contains("purchasing.orders.approve_l1");
@@ -200,41 +199,6 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
                 r.Code,
                 "Dự toán chờ duyệt",
                 $"/purchasing/estimate-procurement/{r.Id}",
-                r.UpdatedAt,
-                string.IsNullOrWhiteSpace(r.Title) ? r.ProjectCode : $"{r.ProjectCode} · {r.Title}",
-                r.UpdatedByName)));
-        }
-
-        if (canApproveEstimateL2)
-        {
-            var l2Query = db.PurchaseEstimates
-                .AsNoTracking()
-                .Where(e => e.Status == PurchaseEstimateStatuses.PendingApproval
-                            && db.PurchaseEstimateApprovals.Any(a => a.EstimateId == e.Id && a.Level == 2 && a.Status == "pending")
-                            && !db.PurchaseEstimateApprovals.Any(a => a.EstimateId == e.Id && a.Level < 2 && a.Status == "pending"));
-
-            estimateCount += await l2Query.CountAsync(ct);
-
-            var rows = await l2Query
-                .OrderByDescending(e => e.UpdatedAt)
-                .Take(15)
-                .Select(e => new
-                {
-                    e.Id,
-                    e.Code,
-                    e.ProjectCode,
-                    e.Title,
-                    e.UpdatedByName,
-                    e.UpdatedAt,
-                })
-                .ToListAsync(ct);
-
-            items.AddRange(rows.Select(r => ToItem(
-                $"estimate-l2:{r.Id:N}",
-                "estimate",
-                r.Code,
-                "Dự toán chờ duyệt cấp 2",
-                $"/operations/estimate-procurement/{r.Code}",
                 r.UpdatedAt,
                 string.IsNullOrWhiteSpace(r.Title) ? r.ProjectCode : $"{r.ProjectCode} · {r.Title}",
                 r.UpdatedByName)));
@@ -465,7 +429,6 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         "purchasing.plans.approve_l2",
         "purchasing.estimates.view",
         "purchasing.estimates.approve_l1",
-        "purchasing.estimates.approve_l2",
         "purchasing.payments.view",
     ];
 

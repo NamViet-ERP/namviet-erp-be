@@ -147,17 +147,16 @@ public class RecruitmentP1P2Tests
     }
 
     [Theory]
-    [InlineData("hrm.insurance.manage")]
-    [InlineData("hrm.leaves.approve")]
-    [InlineData("hrm.attendance.view")]
-    [InlineData("hrm.attendance.manage")]
-    [InlineData("hrm.kpi.view")]
-    [InlineData("hrm.kpi.manage")]
-    [InlineData("wms.loans.view:all")]
-    [InlineData("wms.loans.create")]
-    [InlineData("wms.loans.update")]
-    [InlineData("wms.transactions.create")]
-    [InlineData("wms.transactions.approve")]
+    [InlineData("cskh.dashboard.view")]
+    [InlineData("cskh.projects.update")]
+    [InlineData("cskh.settings.update")]
+    [InlineData("purchasing.factory.view")]
+    [InlineData("purchasing.factory.create")]
+    [InlineData("purchasing.factory.update")]
+    [InlineData("wms.services.view:all")]
+    [InlineData("wms.services.create")]
+    [InlineData("wms.services.update")]
+    [InlineData("wms.services.delete")]
     public void Migrated_controller_permissions_are_catalogued(string permission)
     {
         Assert.True(PermissionCatalog.IsValid(permission));
@@ -177,10 +176,10 @@ public class RecruitmentP1P2Tests
             "purchasing.orders.create",
             RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementRole));
         Assert.DoesNotContain(
-            "wms.transactions.approve",
+            "wms.materials.create",
             RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.AccountantRole));
         Assert.Contains(
-            "hrm.leaves.approve",
+            "cskh.dashboard.view",
             RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.BodRole));
     }
 

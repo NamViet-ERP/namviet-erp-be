@@ -23,7 +23,6 @@ public static class RolePermissionTemplates
 
     private static readonly string[] CorePermissions =
     [
-        "core.dashboard.view",
         "core.profile.view",
     ];
 
@@ -53,17 +52,6 @@ public static class RolePermissionTemplates
         "hrm.recruitment.costs.delete",
         "hrm.recruitment.reports.view",
         "hrm.recruitment.reports.export",
-        "hrm.birthdays.view",
-        "hrm.insurance.view",
-        "hrm.insurance.manage",
-        "hrm.leaves.view",
-        "hrm.leaves.create",
-        "hrm.leaves.manage",
-        "hrm.leaves.approve",
-        "hrm.attendance.view",
-        "hrm.attendance.manage",
-        "hrm.kpi.view",
-        "hrm.kpi.manage",
     ];
 
     /** Xem HRM — không CUD. */
@@ -78,11 +66,6 @@ public static class RolePermissionTemplates
         "hrm.recruitment.costs.view",
         "hrm.recruitment.reports.view",
         "hrm.recruitment.reports.export",
-        "hrm.birthdays.view",
-        "hrm.insurance.view",
-        "hrm.leaves.view",
-        "hrm.attendance.view",
-        "hrm.kpi.view",
     ];
 
     /** Xem toàn bộ phân hệ kho — không CUD. */
@@ -92,25 +75,19 @@ public static class RolePermissionTemplates
         "wms.stock.view:all",
         "wms.projects.view:all",
         "wms.materials.view:all",
+        "wms.services.view:all",
         "wms.imports.view:all",
         "wms.exports.view:all",
         "wms.transfers.view:all",
         "wms.export_returns.view:all",
         "wms.defects.view:all",
         "wms.stocktakes.view:all",
-        "wms.stocktakes.settings.view",
         "wms.suppliers.view:all",
         "wms.categories.view:all",
         "wms.material_units.view:all",
         "wms.material_origins.view:all",
         "wms.reports.view:all",
-        "wms.transactions.view:all",
         "wms.prices.view",
-        "wms.settings.view",
-        "wms.warehouses.view:all",
-        "wms.conversions.view:all",
-        "wms.lending_logs.view:all",
-        "wms.loans.view:all",
     ];
 
     /** Xem mua hàng — không CUD. */
@@ -119,9 +96,9 @@ public static class RolePermissionTemplates
         "purchasing.dashboard.view",
         "purchasing.suppliers.view",
         "purchasing.plans.view",
+        "purchasing.factory.view",
         "purchasing.orders.view",
         "purchasing.payments.view",
-        "purchasing.deliveries.view",
         "purchasing.documents.view",
         "purchasing.contracts.view",
         "purchasing.warranties.view",
@@ -142,6 +119,9 @@ public static class RolePermissionTemplates
         "purchasing.plans.import",
         "purchasing.plans.submit",
         "purchasing.plans.remake",
+        "purchasing.factory.view",
+        "purchasing.factory.create",
+        "purchasing.factory.update",
         "purchasing.arrival_plans.view",
         "purchasing.orders.view",
         "purchasing.orders.create",
@@ -149,7 +129,6 @@ public static class RolePermissionTemplates
         "purchasing.orders.submit",
         "purchasing.orders.unapprove",
         "purchasing.orders.place",
-        "purchasing.deliveries.view",
         "purchasing.payments.view",
         "purchasing.payments.create",
         "purchasing.payments.submit",
@@ -174,6 +153,10 @@ public static class RolePermissionTemplates
         "purchasing.settings.update",
         "wms.suppliers.view:all",
         "wms.projects.view:all",
+        "wms.services.view:all",
+        "wms.services.create",
+        "wms.services.update",
+        "wms.services.delete",
     ];
 
     private static readonly string[] PmPermissions =
@@ -188,11 +171,9 @@ public static class RolePermissionTemplates
         "wms.export_returns.approve",
         "wms.defects.approve",
         "wms.reports.export",
-        "wms.transactions.approve",
-        "wms.loans.create",
-        "wms.loans.update",
-        "hrm.leaves.view",
-        "hrm.leaves.create",
+        "cskh.dashboard.view",
+        "cskh.projects.update",
+        "cskh.settings.update",
     ];
 
     private static readonly string[] WarehousePermissions =
@@ -206,6 +187,10 @@ public static class RolePermissionTemplates
         "wms.materials.view:all",
         "wms.materials.create",
         "wms.materials.update",
+        "wms.services.view:all",
+        "wms.services.create",
+        "wms.services.update",
+        "wms.services.delete",
         "wms.imports.view:all",
         // Tạo / xóa / chốt dự kiến: bên cung ứng trên PO. Thủ kho: sửa dự kiến + duyệt thực tế.
         "wms.imports.update",
@@ -226,8 +211,6 @@ public static class RolePermissionTemplates
         "wms.stocktakes.view:all",
         "wms.stocktakes.create",
         "wms.stocktakes.approve",
-        "wms.stocktakes.settings.view",
-        "wms.stocktakes.settings.update",
         "wms.suppliers.view:all",
         "wms.suppliers.create",
         "wms.suppliers.update",
@@ -246,39 +229,17 @@ public static class RolePermissionTemplates
         "wms.material_origins.delete",
         "wms.reports.view:all",
         "wms.reports.export",
-        "wms.transactions.view:all",
-        "wms.transactions.create",
-        "wms.settings.view",
-        "wms.settings.update",
-        "wms.warehouses.view:all",
-        "wms.warehouses.create",
-        "wms.warehouses.update",
-        "wms.warehouses.delete",
-        "wms.conversions.view:all",
-        "wms.conversions.create",
-        "wms.lending_logs.view:all",
-        "wms.lending_logs.create",
-        "wms.lending_logs.update",
-        "wms.lending_logs.delete",
-        "wms.loans.view:all",
-        "wms.loans.create",
-        "wms.loans.update",
         // Không có wms.prices.view — ẩn giá
         "purchasing.arrival_plans.view",
-        "hrm.leaves.view",
-        "hrm.leaves.create",
+        "purchasing.factory.view",
     ];
 
     private static readonly string[] StaffPermissions =
     [
-        "core.dashboard.view",
         "core.profile.view",
         "hrm.employees.view:own",
         "wms.dashboard.view",
         "wms.stock.view:all",
-        "wms.transactions.view:all",
-        "hrm.leaves.view",
-        "hrm.leaves.create",
     ];
 
     private static readonly string[] ProjectProductionPermissions =
@@ -293,15 +254,13 @@ public static class RolePermissionTemplates
         ..WmsViewOnlyPermissions,
         ..PurchasingViewOnlyPermissions,
         ..HrmViewOnlyPermissions,
+        "cskh.dashboard.view",
         "purchasing.plans.approve_l2",
         "purchasing.plans.reject",
-        "purchasing.estimates.approve_l2",
         "wms.suppliers.approve",
         "purchasing.orders.approve_l2",
         "purchasing.orders.reject",
         "purchasing.payments.pay",
-        "hrm.leaves.approve",
-        "wms.transactions.approve",
     ];
 
     private static readonly string[] DepartmentManagerPermissions =
@@ -310,9 +269,9 @@ public static class RolePermissionTemplates
         ..WmsViewOnlyPermissions,
         ..PurchasingViewOnlyPermissions,
         "hrm.employees.view:all",
-        "hrm.leaves.view",
-        "hrm.leaves.create",
-        "hrm.leaves.approve",
+        "cskh.dashboard.view",
+        "cskh.projects.update",
+        "cskh.settings.update",
         "purchasing.plans.approve_l1",
         "purchasing.plans.reject",
         "purchasing.estimates.approve_l1",
@@ -326,8 +285,6 @@ public static class RolePermissionTemplates
     private static readonly string[] AccountantPermissions =
     [
         ..CorePermissions,
-        "hrm.leaves.view",
-        "hrm.leaves.create",
         ..PurchasingViewOnlyPermissions,
         ..WmsViewOnlyPermissions,
     ];
@@ -336,8 +293,6 @@ public static class RolePermissionTemplates
     private static readonly string[] ProcurementPermissions =
     [
         ..CorePermissions,
-        "hrm.leaves.view",
-        "hrm.leaves.create",
         ..PurchasingWritePermissions,
         ..WmsViewOnlyPermissions,
         "wms.imports.create",
@@ -358,14 +313,11 @@ public static class RolePermissionTemplates
     private static readonly string[] ProcurementBossPermissions =
     [
         ..CorePermissions,
-        "hrm.leaves.view",
-        "hrm.leaves.create",
         ..PurchasingViewOnlyPermissions,
         "purchasing.plans.approve_l2",
         "purchasing.plans.reject",
         "purchasing.orders.approve_l2",
         "purchasing.orders.reject",
-        "purchasing.estimates.approve_l2",
         "wms.suppliers.approve",
         ..WmsViewOnlyPermissions,
     ];
@@ -386,12 +338,21 @@ public static class RolePermissionTemplates
             [ProjectRole] =
             [
                 ..ProjectProductionPermissions,
+                "cskh.dashboard.view",
+                "cskh.projects.update",
+                "wms.services.view:all",
                 "purchasing.pricebook.view",
                 "purchasing.rfq.view",
                 "purchasing.estimates.view",
                 "purchasing.estimates.approve_l1",
             ],
-            [ProductionRole] = ProjectProductionPermissions,
+            [ProductionRole] =
+            [
+                ..ProjectProductionPermissions,
+                "purchasing.factory.view",
+                "purchasing.factory.create",
+                "purchasing.factory.update",
+            ],
             [DepartmentManagerRole] = DepartmentManagerPermissions,
         };
 

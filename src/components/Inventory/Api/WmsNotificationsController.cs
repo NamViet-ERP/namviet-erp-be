@@ -39,7 +39,6 @@ public class WmsNotificationsController(
         || permissions.Contains("wms.transfers.view:all")
         || permissions.Contains("wms.stocktakes.view:all")
         || permissions.Contains("purchasing.estimates.approve_l1")
-        || permissions.Contains("purchasing.estimates.approve_l2")
         || permissions.Contains("purchasing.estimates.view")
         || permissions.Contains("purchasing.plans.approve_l1")
         || permissions.Contains("purchasing.plans.approve_l2")

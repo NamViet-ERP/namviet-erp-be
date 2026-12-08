@@ -10,13 +10,10 @@ public class WmsResourceAuthorizationTests
 {
     public static TheoryData<Type, string, string> ProtectedActions => new()
     {
-        { typeof(SettingsController), nameof(SettingsController.Get), "wms.settings.view" },
-        { typeof(SettingsController), nameof(SettingsController.Put), "wms.settings.update" },
-        { typeof(WarehousesController), nameof(WarehousesController.List), "wms.warehouses.view:all" },
-        { typeof(WarehousesController), nameof(WarehousesController.GetById), "wms.warehouses.view:all" },
-        { typeof(WarehousesController), nameof(WarehousesController.Create), "wms.warehouses.create" },
-        { typeof(WarehousesController), nameof(WarehousesController.Update), "wms.warehouses.update" },
-        { typeof(WarehousesController), nameof(WarehousesController.Delete), "wms.warehouses.delete" },
+        { typeof(MaterialsController), nameof(MaterialsController.GetAll), "wms.materials.view:all" },
+        { typeof(MaterialsController), nameof(MaterialsController.GetById), "wms.materials.view:all" },
+        { typeof(MaterialsController), nameof(MaterialsController.Create), "wms.materials.create" },
+        { typeof(MaterialsController), nameof(MaterialsController.Update), "wms.materials.update" },
     };
 
     [Theory]

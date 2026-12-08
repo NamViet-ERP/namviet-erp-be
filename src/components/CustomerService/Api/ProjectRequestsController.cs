@@ -13,7 +13,7 @@ namespace NamViet.ERP.Api.Controllers;
 public class ProjectRequestsController(ICskhCoordinationService cskhService) : ControllerBase
 {
     [HttpGet]
-    [RequirePermission("wms.projects.view:all")]
+    [RequireAnyPermission("cskh.dashboard.view", "wms.projects.view:all")]
     public async Task<ActionResult<List<ProjectRequestCenterDto>>> List(string code, CancellationToken ct = default)
     {
         var list = await cskhService.GetRequestsAsync(code, ct);
@@ -21,7 +21,7 @@ public class ProjectRequestsController(ICskhCoordinationService cskhService) : C
     }
 
     [HttpPost]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<ActionResult<ProjectRequestCenterDto>> Create(
         string code, [FromBody] CreateProjectRequestCenterRequest request, CancellationToken ct = default)
     {
@@ -33,7 +33,7 @@ public class ProjectRequestsController(ICskhCoordinationService cskhService) : C
     }
 
     [HttpPut("{id}")]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<ActionResult<ProjectRequestCenterDto>> Update(
         string code, string id, [FromBody] UpdateProjectRequestCenterRequest request, CancellationToken ct = default)
     {
@@ -43,7 +43,7 @@ public class ProjectRequestsController(ICskhCoordinationService cskhService) : C
     }
 
     [HttpDelete("{id}")]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<IActionResult> Delete(string code, string id, CancellationToken ct = default)
     {
         var deleted = await cskhService.DeleteRequestAsync(code, id, ct);

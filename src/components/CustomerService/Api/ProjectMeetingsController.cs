@@ -13,7 +13,7 @@ namespace NamViet.ERP.Api.Controllers;
 public class ProjectMeetingsController(ICskhCoordinationService cskhService) : ControllerBase
 {
     [HttpGet]
-    [RequirePermission("wms.projects.view:all")]
+    [RequireAnyPermission("cskh.dashboard.view", "wms.projects.view:all")]
     public async Task<ActionResult<List<ProjectMeetingDto>>> List(string code, CancellationToken ct = default)
     {
         var list = await cskhService.GetMeetingsAsync(code, ct);
@@ -21,7 +21,7 @@ public class ProjectMeetingsController(ICskhCoordinationService cskhService) : C
     }
 
     [HttpPost]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<ActionResult<ProjectMeetingDto>> Create(
         string code, [FromBody] CreateProjectMeetingRequest request, CancellationToken ct = default)
     {
@@ -33,7 +33,7 @@ public class ProjectMeetingsController(ICskhCoordinationService cskhService) : C
     }
 
     [HttpPut("{id}/minutes")]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<ActionResult<ProjectMeetingDto>> UpdateMinutes(
         string code, string id, [FromBody] UpdateProjectMeetingMinutesRequest request, CancellationToken ct = default)
     {
@@ -43,7 +43,7 @@ public class ProjectMeetingsController(ICskhCoordinationService cskhService) : C
     }
 
     [HttpPut("{id}/actions/{actionId}")]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<ActionResult<ProjectMeetingDto>> ToggleAction(
         string code, string id, string actionId, [FromBody] UpdateProjectMeetingActionRequest request, CancellationToken ct = default)
     {
@@ -53,7 +53,7 @@ public class ProjectMeetingsController(ICskhCoordinationService cskhService) : C
     }
 
     [HttpPut("{id}")]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<ActionResult<ProjectMeetingDto>> Update(
         string code, string id, [FromBody] CreateProjectMeetingRequest request, CancellationToken ct = default)
     {
@@ -63,7 +63,7 @@ public class ProjectMeetingsController(ICskhCoordinationService cskhService) : C
     }
 
     [HttpDelete("{id}")]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<IActionResult> Delete(string code, string id, CancellationToken ct = default)
     {
         var deleted = await cskhService.DeleteMeetingAsync(code, id, ct);

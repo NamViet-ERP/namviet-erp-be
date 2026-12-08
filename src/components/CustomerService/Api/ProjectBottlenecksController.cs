@@ -13,7 +13,7 @@ namespace NamViet.ERP.Api.Controllers;
 public class ProjectBottlenecksController(ICskhCoordinationService cskhService) : ControllerBase
 {
     [HttpGet]
-    [RequirePermission("wms.projects.view:all")]
+    [RequireAnyPermission("cskh.dashboard.view", "wms.projects.view:all")]
     public async Task<ActionResult<List<ProjectBottleneckDto>>> List(string code, CancellationToken ct = default)
     {
         var list = await cskhService.GetBottlenecksAsync(code, ct);
@@ -21,7 +21,7 @@ public class ProjectBottlenecksController(ICskhCoordinationService cskhService) 
     }
 
     [HttpPost]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<ActionResult<ProjectBottleneckDto>> Create(
         string code, [FromBody] CreateProjectBottleneckRequest request, CancellationToken ct = default)
     {
@@ -33,7 +33,7 @@ public class ProjectBottlenecksController(ICskhCoordinationService cskhService) 
     }
 
     [HttpPut("{id}")]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<ActionResult<ProjectBottleneckDto>> Update(
         string code, string id, [FromBody] UpdateProjectBottleneckRequest request, CancellationToken ct = default)
     {
@@ -43,7 +43,7 @@ public class ProjectBottlenecksController(ICskhCoordinationService cskhService) 
     }
 
     [HttpDelete("{id}")]
-    [RequirePermission("wms.projects.update")]
+    [RequireAnyPermission("cskh.projects.update", "wms.projects.update")]
     public async Task<IActionResult> Delete(string code, string id, CancellationToken ct = default)
     {
         var success = await cskhService.DeleteBottleneckAsync(code, id, ct);

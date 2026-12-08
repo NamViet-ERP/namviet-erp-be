@@ -317,10 +317,7 @@ public sealed partial class PurchaseEstimateService(
 
     private void EnsureCanDecide(int level)
     {
-        var key = level <= 1
-            ? "purchasing.estimates.approve_l1"
-            : "purchasing.estimates.approve_l2";
-        if (!currentUser.HasPermission(key))
+        if (level > 1 || !currentUser.HasPermission("purchasing.estimates.approve_l1"))
             throw new PurchasingConflictException("Bạn không có quyền duyệt cấp này.");
     }
 
