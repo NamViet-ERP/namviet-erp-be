@@ -26,8 +26,16 @@ public class LoginHandler(
 
     public async Task<AuthResponse> Handle(LoginCommand request, CancellationToken ct)
     {
-        var user = await userManager.FindByEmailAsync(request.Username)
-            ?? await userManager.Users.FirstOrDefaultAsync(u => u.UserName == request.Username, ct);
+        var input = request.Username.Trim();
+        var user = await userManager.Users
+            .FirstOrDefaultAsync(u => u.Email == input || u.UserName == input, ct);
+
+        if (user is not null
+            && !string.Equals(user.Email, input, StringComparison.Ordinal)
+            && !string.Equals(user.UserName, input, StringComparison.Ordinal))
+        {
+            user = null;
+        }
 
         if (user is null)
             throw new UnauthorizedAccessException(InvalidLoginMessage);

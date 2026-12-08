@@ -183,6 +183,26 @@ public sealed class IdentitySecurityTests
     }
 
     [Fact]
+    public async Task Login_is_case_sensitive_for_email_and_username()
+    {
+        await using var provider = CreateLoginServices();
+        await using var scope = provider.CreateAsyncScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var handler = scope.ServiceProvider.GetRequiredService<LoginHandler>();
+
+        var user = CreateUser("ngotranh@namvietts.com");
+        Assert.True((await userManager.CreateAsync(user, "Correct123!")).Succeeded);
+
+        var error = await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => handler.Handle(new LoginCommand("Ngotranh@namvietts.com", "Correct123!"), CancellationToken.None));
+        Assert.Equal(LoginHandler.InvalidLoginMessage, error.Message);
+
+        var response = await handler.Handle(new LoginCommand("ngotranh@namvietts.com", "Correct123!"), CancellationToken.None);
+        Assert.NotEmpty(response.AccessToken);
+        Assert.Equal("ngotranh@namvietts.com", response.User.Email);
+    }
+
+    [Fact]
     public async Task Multi_device_login_preserves_concurrent_active_sessions_up_to_limit()
     {
         await using var provider = CreateLoginServices();

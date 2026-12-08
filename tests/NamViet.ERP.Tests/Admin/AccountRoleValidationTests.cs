@@ -1,6 +1,8 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NamViet.ERP.Api.Application.Dtos.Admin;
 using NamViet.ERP.Api.Application.Services.Admin;
@@ -95,6 +97,97 @@ public sealed class AccountRoleValidationTests
         Assert.NotNull(employee.UserId);
     }
 
+    [Fact]
+    public async Task Admin_reset_password_clears_lockout_immediately()
+    {
+        await using var provider = CreateLockoutServices();
+        await using var scope = provider.CreateAsyncScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var loginHandler = scope.ServiceProvider.GetRequiredService<LoginHandler>();
+        var controller = scope.ServiceProvider.GetRequiredService<AdminUsersController>();
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+
+        var user = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            UserName = "locked.reset@namvietts.com",
+            Email = "locked.reset@namvietts.com",
+            EmployeeCode = "SYS-LOCK1",
+            Name = "Locked Reset User",
+            IsActive = true,
+            LockoutEnabled = true
+        };
+        Assert.True((await userManager.CreateAsync(user, "OldPassword123!")).Succeeded);
+
+        for (var i = 0; i < 5; i++)
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(
+                () => loginHandler.Handle(new LoginCommand(user.Email!, "WrongPassword!"), CancellationToken.None));
+        }
+
+        Assert.True(await userManager.IsLockedOutAsync(user));
+
+        var result = await controller.ResetPassword(
+            user.Id.ToString(),
+            new ResetAdminPasswordRequest("NewPassword123!"),
+            CancellationToken.None);
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.False(await userManager.IsLockedOutAsync(user));
+        Assert.Equal(0, await userManager.GetAccessFailedCountAsync(user));
+
+        var auth = await loginHandler.Handle(
+            new LoginCommand(user.Email!, "NewPassword123!"),
+            CancellationToken.None);
+        Assert.NotEmpty(auth.AccessToken);
+    }
+
+    [Fact]
+    public async Task Admin_enable_status_clears_lockout_immediately()
+    {
+        await using var provider = CreateLockoutServices();
+        await using var scope = provider.CreateAsyncScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var loginHandler = scope.ServiceProvider.GetRequiredService<LoginHandler>();
+        var controller = scope.ServiceProvider.GetRequiredService<AdminUsersController>();
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+
+        var user = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            UserName = "locked.status@namvietts.com",
+            Email = "locked.status@namvietts.com",
+            EmployeeCode = "SYS-LOCK2",
+            Name = "Locked Status User",
+            IsActive = true,
+            LockoutEnabled = true
+        };
+        Assert.True((await userManager.CreateAsync(user, "Password123!")).Succeeded);
+
+        for (var i = 0; i < 5; i++)
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(
+                () => loginHandler.Handle(new LoginCommand(user.Email!, "WrongPassword!"), CancellationToken.None));
+        }
+
+        Assert.True(await userManager.IsLockedOutAsync(user));
+
+        var result = await controller.SetStatus(
+            user.Id.ToString(),
+            "manual",
+            new UpdateAdminUserStatusRequest(true),
+            CancellationToken.None);
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.False(await userManager.IsLockedOutAsync(user));
+        Assert.Equal(0, await userManager.GetAccessFailedCountAsync(user));
+
+        var auth = await loginHandler.Handle(
+            new LoginCommand(user.Email!, "Password123!"),
+            CancellationToken.None);
+        Assert.NotEmpty(auth.AccessToken);
+    }
+
     private static CreateSystemAccountRequest SystemRequest(string role) =>
         new("System test", "system@example.test", null, null, null, null, role, "Test-only-password123!");
 
@@ -129,10 +222,81 @@ public sealed class AccountRoleValidationTests
         services.AddIdentityCore<ApplicationUser>().AddRoles<ApplicationRole>().AddEntityFrameworkStores<IdentityDbContext>();
         services.AddScoped<IEmployeeUserLinkService, EmployeeUserLinkService>();
         services.AddScoped<IEmployeeAccountLinkSynchronizer, EmployeeAccountLinkSynchronizer>();
-        services.AddScoped<IRefreshTokenRevoker, RefreshTokenRevoker>();
+        services.AddScoped<IRefreshTokenRevoker, StubRefreshTokenRevoker>();
         services.AddScoped<IAdminUserQueryService, AdminUserQueryService>();
         services.AddScoped<AdminUsersController>();
         services.AddScoped<RegisterHandler>();
         return services.BuildServiceProvider();
+    }
+
+    private static ServiceProvider CreateLockoutServices()
+    {
+        var services = new ServiceCollection();
+        var database = Guid.NewGuid().ToString("N");
+        services.AddLogging();
+        services.AddDbContext<IdentityDbContext>(options => options.UseInMemoryDatabase($"identity-lockout-{database}"));
+        services.AddDbContext<HrDbContext>(options => options.UseInMemoryDatabase($"hr-lockout-{database}"));
+        services
+            .AddIdentity<ApplicationUser, ApplicationRole>(IdentitySecurityOptions.ConfigureLockout)
+            .AddEntityFrameworkStores<IdentityDbContext>()
+            .AddDefaultTokenProviders();
+
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:SigningKey"] = "test-only-signing-key-at-least-32-characters",
+                ["Jwt:Issuer"] = "tests",
+                ["Jwt:Audience"] = "tests"
+            })
+            .Build();
+
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddSingleton<IRefreshTokenHasher, RefreshTokenHasher>();
+        services.AddScoped<ITokenService, TokenService>();
+        services.AddScoped<IPermissionService, StubPermissionService>();
+        services.AddScoped<IEmployeeInfoProvider, StubEmployeeInfoProvider>();
+        services.AddScoped<IEmployeeUserLinkService, EmployeeUserLinkService>();
+        services.AddScoped<IEmployeeAccountLinkSynchronizer, EmployeeAccountLinkSynchronizer>();
+        services.AddScoped<IRefreshTokenRevoker, StubRefreshTokenRevoker>();
+        services.AddScoped<IAdminUserQueryService, AdminUserQueryService>();
+        services.AddScoped<AdminUsersController>();
+        services.AddScoped<LoginHandler>();
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class StubRefreshTokenRevoker : IRefreshTokenRevoker
+    {
+        public Task<int> RevokeAllForUserAsync(Guid userId, CancellationToken ct = default) =>
+            Task.FromResult(0);
+    }
+
+    private sealed class StubEmployeeInfoProvider : IEmployeeInfoProvider
+    {
+        public Task<LinkedEmployeeInfo?> GetByUserAsync(
+            Guid userId,
+            string? employeeCode,
+            CancellationToken ct = default) =>
+            Task.FromResult<LinkedEmployeeInfo?>(null);
+    }
+
+    private sealed class StubPermissionService : IPermissionService
+    {
+        public Task<IReadOnlyList<string>> GetPermissionsForUserAsync(
+            ApplicationUser user,
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<IReadOnlyList<string>> GetPermissionsForRoleAsync(
+            ApplicationRole role,
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task SetRolePermissionsAsync(
+            ApplicationRole role,
+            IReadOnlyList<string> permissions,
+            CancellationToken ct = default) =>
+            Task.CompletedTask;
+
+        public IReadOnlyList<string> ValidatePermissions(IReadOnlyList<string> permissions) => permissions;
     }
 }

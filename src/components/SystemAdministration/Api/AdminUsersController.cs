@@ -205,7 +205,20 @@ public class AdminUsersController(
 
         user.IsActive = request.Enabled;
         user.UpdatedAt = DateTime.UtcNow;
-        await userManager.UpdateAsync(user);
+        var updateResult = await userManager.UpdateAsync(user);
+        if (!updateResult.Succeeded)
+            return BadRequest(new { errors = updateResult.Errors.Select(e => e.Description) });
+
+        if (request.Enabled)
+        {
+            var unlockResult = await userManager.SetLockoutEndDateAsync(user, null);
+            if (!unlockResult.Succeeded)
+                return BadRequest(new { errors = unlockResult.Errors.Select(e => e.Description) });
+
+            var resetCountResult = await userManager.ResetAccessFailedCountAsync(user);
+            if (!resetCountResult.Succeeded)
+                return BadRequest(new { errors = resetCountResult.Errors.Select(e => e.Description) });
+        }
 
         // Khóa tài khoản: thu hồi toàn bộ refresh token để phiên cũ không gia hạn được nữa.
         if (!request.Enabled)
@@ -314,6 +327,14 @@ public class AdminUsersController(
         var result = await userManager.ResetPasswordAsync(user, token, request.Password);
         if (!result.Succeeded)
             return BadRequest(new { errors = result.Errors.Select(e => e.Description) });
+
+        var unlockResult = await userManager.SetLockoutEndDateAsync(user, null);
+        if (!unlockResult.Succeeded)
+            return BadRequest(new { errors = unlockResult.Errors.Select(e => e.Description) });
+
+        var resetCountResult = await userManager.ResetAccessFailedCountAsync(user);
+        if (!resetCountResult.Succeeded)
+            return BadRequest(new { errors = resetCountResult.Errors.Select(e => e.Description) });
 
         user.UpdatedAt = DateTime.UtcNow;
         await userManager.UpdateAsync(user);
