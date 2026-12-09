@@ -38,6 +38,19 @@ public class PurchasePriceBookController(
         return row is null ? NotFound() : Ok(row);
     }
 
+    [HttpGet("item")]
+    [RequirePermission("purchasing.pricebook.view")]
+    public async Task<ActionResult<PriceBookItemDetailDto>> ItemByQuery(
+        [FromQuery] string code,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+            return BadRequest("Mã vật tư không được để trống.");
+
+        var row = await priceBook.GetItemAsync(code, ct);
+        return row is null ? NotFound() : Ok(row);
+    }
+
     [HttpGet("matrix")]
     [RequirePermission("purchasing.pricebook.view")]
     public async Task<ActionResult<PriceBookMatrixDto>> Matrix(
