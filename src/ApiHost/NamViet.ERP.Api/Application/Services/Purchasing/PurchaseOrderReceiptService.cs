@@ -282,17 +282,16 @@ public sealed class PurchaseOrderReceiptService(
 
         var total = Math.Round(importItems.Sum(i => i.Qty * i.UnitPrice), 2);
         var supplierName = order.SupplierNameSnapshot ?? order.Supplier?.SupplierName ?? "";
-        var planNote = isDirectProcurement
-            ? (string.IsNullOrWhiteSpace(order.PlanCode)
-                ? $"Xuất thẳng công trường từ PO {order.Code}"
-                : $"Xuất thẳng công trường từ PO {order.Code} | KHMH {order.PlanCode}")
+        var poLabel = FormatPrefixedCode("PO", order.Code);
+        var planSuffix = string.IsNullOrWhiteSpace(order.PlanCode)
+            ? string.Empty
+            : $" | {FormatPrefixedCode("KHMH", order.PlanCode)}";
+        var actionLabel = isDirectProcurement
+            ? "Xuất thẳng công trường từ"
             : isFactoryPo
-                ? (string.IsNullOrWhiteSpace(order.PlanCode)
-                    ? $"Nhập kho nhà máy từ PO {order.Code}"
-                    : $"Nhập kho nhà máy từ PO {order.Code} | KHMH {order.PlanCode}")
-                : (string.IsNullOrWhiteSpace(order.PlanCode)
-                    ? $"Nhập kho từ PO {order.Code}"
-                    : $"Nhập kho từ PO {order.Code} | KHMH {order.PlanCode}");
+                ? "Nhập kho nhà máy từ"
+                : "Nhập kho từ";
+        var planNote = $"{actionLabel} {poLabel}{planSuffix}";
 
         return new CreateImportDto(
             VoucherCode: "",
@@ -660,6 +659,15 @@ public sealed class PurchaseOrderReceiptService(
         if (string.IsNullOrWhiteSpace(code))
             return 0m;
         return byCode.TryGetValue(code, out var qty) ? qty : 0m;
+    }
+
+    private static string FormatPrefixedCode(string prefix, string code)
+    {
+        var trimmed = code.Trim();
+        if (trimmed.StartsWith($"{prefix}-", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith($"{prefix} ", StringComparison.OrdinalIgnoreCase))
+            return trimmed;
+        return $"{prefix} {trimmed}";
     }
 
     private static string NormalizeName(string? name) =>

@@ -12,10 +12,16 @@ public static class ArrivalPlanLineStatuses
     /// <summary>Ngày DK đã qua — quá hạn.</summary>
     public const string Overdue = "overdue";
 
+    /// <summary>Chưa có ngày dự kiến giao hàng.</summary>
+    public const string Unscheduled = "unscheduled";
+
     public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
     {
-        Upcoming, DueToday, Overdue,
+        Upcoming, DueToday, Overdue, Unscheduled,
     };
+
+    public static string FromExpectedDate(DateOnly? expected, DateOnly today) =>
+        expected.HasValue ? FromExpectedDate(expected.Value, today) : Unscheduled;
 
     public static string FromExpectedDate(DateOnly expected, DateOnly today)
     {

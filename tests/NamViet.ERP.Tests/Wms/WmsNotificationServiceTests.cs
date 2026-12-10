@@ -4,6 +4,7 @@ using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Authorization;
+using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Tests.Wms;
 
@@ -393,5 +394,79 @@ public class WmsNotificationServiceTests
         Assert.Equal("/purchasing/adhoc", result.Items[0].Route);
         Assert.Equal("Xóa kế hoạch mua hàng", result.Items[1].Title);
         Assert.Equal("/purchasing/plans", result.Items[1].Route);
+    }
+
+    [Fact]
+    public async Task Arrival_overdue_and_due_notifications_are_returned_for_warehouse_l1_and_l2()
+    {
+        await using var db = CreateDb();
+        var today = VietnamClock.Today;
+
+        db.Projects.Add(new Project
+        {
+            ProjectCode = "PRJ-ARR",
+            ProjectName = "Dự án Hàng Về",
+        });
+
+        db.PurchaseOrders.Add(new PurchaseOrder
+        {
+            Code = "PO-ARR-01",
+            ProjectCode = "PRJ-ARR",
+            PlanCode = "KHMH-ARR-01",
+            ApprovalStatus = PurchaseOrderApprovalStatuses.Approved,
+            SupplierNameSnapshot = "NCC Thép Việt",
+            UpdatedAt = DateTime.UtcNow,
+            Items =
+            [
+                new PurchaseOrderItem
+                {
+                    PoCode = "PO-ARR-01",
+                    Name = "Thép tấm 10mm",
+                    Unit = "Tấm",
+                    Ordered = 20,
+                    Received = 0,
+                    Defected = 0,
+                    ExpectedDeliveryDate = today.AddDays(-2),
+                },
+                new PurchaseOrderItem
+                {
+                    PoCode = "PO-ARR-01",
+                    Name = "Thép góc L50",
+                    Unit = "Cây",
+                    Ordered = 30,
+                    Received = 0,
+                    Defected = 0,
+                    ExpectedDeliveryDate = today.AddDays(2),
+                },
+            ],
+        });
+
+        await db.SaveChangesAsync();
+
+        var svc = new WmsNotificationService(db);
+
+        var roles = new[]
+        {
+            RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.WarehouseRole),
+            RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.DepartmentManagerRole),
+            RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.BodRole),
+        };
+
+        foreach (var perms in roles)
+        {
+            var result = await svc.GetPendingAsync(perms);
+            Assert.Equal(1, result.ArrivalOverdueCount);
+            Assert.Equal(1, result.ArrivalDueCount);
+            Assert.Equal(2, result.TotalCount);
+
+            Assert.Contains(result.Items, i =>
+                i.Kind == "arrival_overdue"
+                && i.Title == "Hàng về trễ hạn"
+                && i.Route == "/warehouse/arrival-plans");
+            Assert.Contains(result.Items, i =>
+                i.Kind == "arrival_due"
+                && i.Title == "Hàng sắp về / đến hạn"
+                && i.Route == "/warehouse/arrival-plans");
+        }
     }
 }

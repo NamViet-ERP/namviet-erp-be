@@ -10,11 +10,15 @@ public record ArrivalPlanLineDto(
     decimal OrderedQty,
     decimal ReceivedQty,
     decimal RemainingQty,
-    DateOnly ExpectedDeliveryDate,
+    DateOnly? ExpectedDeliveryDate,
     string? PurchaseSupplierName,
     decimal? UnitPrice,
-    /// <summary>upcoming | due_today | overdue</summary>
-    string LineStatus);
+    /// <summary>upcoming | due_today | overdue | unscheduled</summary>
+    string LineStatus,
+    string? PoCode = null,
+    string? PendingReceiptCode = null,
+    string SourceType = "plan",
+    int? DelayDays = null);
 
 public record ArrivalPlanProjectDto(
     string ProjectCode,
@@ -26,13 +30,14 @@ public record ArrivalPlanProjectDto(
     int UpcomingCount,
     int DueTodayCount,
     int OverdueCount,
-    IReadOnlyList<ArrivalPlanLineDto> Lines);
+    IReadOnlyList<ArrivalPlanLineDto> Lines,
+    int UnscheduledCount = 0);
 
 public record ArrivalPlanListResponse(
-    int DaysAhead,
+    int? DaysAhead,
     int OverdueLookbackDays,
     /// <summary>Ngày «hôm nay» theo giờ Việt Nam — mốc realtime cho filter.</summary>
     DateOnly AsOfDate,
-    DateOnly WindowFrom,
-    DateOnly WindowTo,
+    DateOnly? WindowFrom,
+    DateOnly? WindowTo,
     IReadOnlyList<ArrivalPlanProjectDto> Projects);

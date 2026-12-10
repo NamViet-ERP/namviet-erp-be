@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
+using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -32,6 +33,13 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var canApproveOrderL2 = permissions.Contains("purchasing.orders.approve_l2");
         var canPayPayment = permissions.Contains("purchasing.payments.pay");
         var canViewWarranty = permissions.Contains("purchasing.warranties.view");
+        var canViewArrivalPlans = permissions.Contains("purchasing.arrival_plans.view");
+        var canViewArrivalAlerts = canImport
+            || canViewArrivalPlans
+            || canApprovePlanL1
+            || canApproveOrderL1
+            || canApprovePlanL2
+            || canApproveOrderL2;
 
         var items = new List<(DateTime SortAt, WmsNotificationItemDto Dto)>();
         var importCount = 0;
@@ -43,6 +51,8 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var orderCount = 0;
         var paymentCount = 0;
         var warrantyExpiringCount = 0;
+        var arrivalOverdueCount = 0;
+        var arrivalDueCount = 0;
 
         if (canImport)
         {
@@ -399,6 +409,59 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             }));
         }
 
+        if (canViewArrivalAlerts)
+        {
+            var today = VietnamClock.Today;
+            var dueCutoff = today.AddDays(3);
+            var arrivalRows = await ArrivalPlanQueryHelper.LoadOpenArrivalLinesAsync(db, ct: ct);
+
+            var overdueRows = arrivalRows
+                .Where(r => r.ExpectedDeliveryDate.HasValue && r.ExpectedDeliveryDate.Value < today)
+                .OrderBy(r => r.ExpectedDeliveryDate)
+                .ToList();
+
+            var dueRows = arrivalRows
+                .Where(r => r.ExpectedDeliveryDate.HasValue
+                            && r.ExpectedDeliveryDate.Value >= today
+                            && r.ExpectedDeliveryDate.Value <= dueCutoff)
+                .OrderBy(r => r.ExpectedDeliveryDate)
+                .ToList();
+
+            arrivalOverdueCount = overdueRows.Count;
+            arrivalDueCount = dueRows.Count;
+
+            items.AddRange(overdueRows.Take(10).Select(r =>
+            {
+                var delayDays = today.DayNumber - r.ExpectedDeliveryDate!.Value.DayNumber;
+                var refCode = r.PendingReceiptCode ?? r.PoCode ?? r.PlanCode;
+                return ToItem(
+                    $"arrival-overdue:{r.SourceType}:{r.LineId}:{refCode}",
+                    "arrival_overdue",
+                    string.IsNullOrWhiteSpace(refCode) ? r.ProjectCode : refCode,
+                    "Hàng về trễ hạn",
+                    "/warehouse/arrival-plans",
+                    r.SortAt,
+                    $"{r.ProjectCode} · {r.ProductName} · Trễ {delayDays} ngày ({r.ExpectedDeliveryDate:dd/MM/yyyy})",
+                    r.PurchaseSupplierName);
+            }));
+
+            items.AddRange(dueRows.Take(10).Select(r =>
+            {
+                var days = r.ExpectedDeliveryDate!.Value.DayNumber - today.DayNumber;
+                var dayLabel = days == 0 ? "Hôm nay" : $"Còn {days} ngày";
+                var refCode = r.PendingReceiptCode ?? r.PoCode ?? r.PlanCode;
+                return ToItem(
+                    $"arrival-due:{r.SourceType}:{r.LineId}:{refCode}",
+                    "arrival_due",
+                    string.IsNullOrWhiteSpace(refCode) ? r.ProjectCode : refCode,
+                    "Hàng sắp về / đến hạn",
+                    "/warehouse/arrival-plans",
+                    r.SortAt,
+                    $"{r.ProjectCode} · {r.ProductName} · {dayLabel} ({r.ExpectedDeliveryDate:dd/MM/yyyy})",
+                    r.PurchaseSupplierName);
+            }));
+        }
+
         var ordered = items
             .OrderByDescending(x => x.SortAt)
             .Take(30)
@@ -406,7 +469,7 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             .ToList();
 
         return new WmsPendingNotificationsDto(
-            importCount + exportCount + transferCount + stocktakeCount + estimateCount + planCount + orderCount + paymentCount + warrantyExpiringCount,
+            importCount + exportCount + transferCount + stocktakeCount + estimateCount + planCount + orderCount + paymentCount + warrantyExpiringCount + arrivalOverdueCount + arrivalDueCount,
             importCount,
             exportCount,
             transferCount,
@@ -416,7 +479,9 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             planCount,
             orderCount,
             paymentCount,
-            warrantyExpiringCount);
+            warrantyExpiringCount,
+            arrivalOverdueCount,
+            arrivalDueCount);
     }
 
     private static readonly string[] PurchasingHistoryPermissions =

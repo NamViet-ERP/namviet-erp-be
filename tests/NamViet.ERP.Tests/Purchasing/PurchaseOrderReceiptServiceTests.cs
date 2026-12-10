@@ -95,6 +95,36 @@ public class PurchaseOrderReceiptServiceTests : IDisposable
         Assert.Equal(6m, dto.Items[0].Qty);
         Assert.Equal("VT-ONG", dto.Items[0].Sku);
         Assert.StartsWith(PurchaseOrderReceiptService.PoItemNotePrefix, dto.Items[0].Notes);
+        Assert.Equal($"Nhập kho từ {order.Code} | {order.PlanCode}", dto.Note);
+        Assert.DoesNotContain("PO PO-", dto.Note);
+        Assert.DoesNotContain("KHMH KHMH-", dto.Note);
+    }
+
+    [Fact]
+    public async Task BuildImportDraft_FormatsNoteWithoutDuplicatePrefix_AcrossPoTypes()
+    {
+        var projectOrder = await SeedPlacedOrderAsync(qty: 10, orderQty: 2);
+        var projectDto = await _receipt.BuildImportDraftFromPoAsync(projectOrder.Code);
+        Assert.Equal($"Nhập kho từ {projectOrder.Code} | {projectOrder.PlanCode}", projectDto.Note);
+        Assert.DoesNotContain("PO PO-", projectDto.Note);
+        Assert.DoesNotContain("KHMH KHMH-", projectDto.Note);
+
+        var directDto = await _receipt.BuildImportDraftFromPoAsync(
+            projectOrder.Code,
+            isDirectProcurement: true);
+        Assert.Equal($"Xuất thẳng công trường từ {projectOrder.Code} | {projectOrder.PlanCode}", directDto.Note);
+        Assert.DoesNotContain("PO PO-", directDto.Note);
+        Assert.DoesNotContain("KHMH KHMH-", directDto.Note);
+
+        var poEntity = await _db.PurchaseOrders.FirstAsync(o => o.Code == projectOrder.Code);
+        poEntity.TargetScope = PurchaseTargetScopes.Factory;
+        poEntity.TargetWarehouseId = "KHO-NM";
+        await _db.SaveChangesAsync();
+
+        var factoryDto = await _receipt.BuildImportDraftFromPoAsync(projectOrder.Code);
+        Assert.Equal($"Nhập kho nhà máy từ {projectOrder.Code} | {projectOrder.PlanCode}", factoryDto.Note);
+        Assert.DoesNotContain("PO PO-", factoryDto.Note);
+        Assert.DoesNotContain("KHMH KHMH-", factoryDto.Note);
     }
 
     [Fact]
