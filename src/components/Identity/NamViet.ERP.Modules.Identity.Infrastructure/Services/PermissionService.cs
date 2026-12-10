@@ -39,18 +39,13 @@ public class PermissionService(
         }
 
         var claims = await roleManager.GetClaimsAsync(role);
-        var fromClaims = claims
+        return claims
             .Where(c => c.Type == PermissionCatalog.ClaimType)
             .Select(c => c.Value)
             .Where(PermissionCatalog.IsValid)
             .Distinct(StringComparer.Ordinal)
             .OrderBy(p => p, StringComparer.Ordinal)
             .ToList();
-
-        if (fromClaims.Count > 0)
-            return fromClaims;
-
-        return RolePermissionTemplates.ForIdentityRole(role.Name);
     }
 
     public async Task SetRolePermissionsAsync(
