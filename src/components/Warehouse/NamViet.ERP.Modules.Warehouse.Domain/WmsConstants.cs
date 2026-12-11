@@ -13,6 +13,9 @@ public static class WmsSettingsKeys
 
     /// <summary>Cấu hình số đợt thanh toán tối đa của đơn mua hàng (PO).</summary>
     public const string PoInstallmentSettings = "po_installment_settings";
+
+    /// <summary>Cấu hình sổ giá nhà cung cấp (ngưỡng lệch giá, cảnh báo sắp hết hạn, ...).</summary>
+    public const string SupplierPriceBookSettings = "supplier_price_book_settings";
 }
 
 public static class WmsWarehouseIds

@@ -18,7 +18,10 @@ public record AdminUserDto(
     bool IsActive,
     bool CanToggle,
     bool CanProvision,
-    string CreatedAt);
+    string CreatedAt,
+    int? DepartmentId = null);
+
+public record UpdateAdminUserDepartmentRequest(int? DepartmentId);
 
 public record UpdateAdminUserRoleRequest(string Role);
 
@@ -34,7 +37,8 @@ public record CreateSystemAccountRequest(
     string? Department,
     string? Position,
     string Role,
-    string Password);
+    string Password,
+    int? DepartmentId = null);
 
 public record UpdateAdminUserStatusRequest(bool Enabled);
 

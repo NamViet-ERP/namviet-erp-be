@@ -5,7 +5,8 @@ public record DepartmentChildDto(
     string Code,
     string Name,
     bool IsActive,
-    int EmployeeCount);
+    int EmployeeCount,
+    int UserCount = 0);
 
 public record DepartmentDto(
     int Id,
@@ -15,7 +16,8 @@ public record DepartmentDto(
     string? Block,
     bool IsActive,
     int EmployeeCount,
-    IReadOnlyList<DepartmentChildDto> Children);
+    IReadOnlyList<DepartmentChildDto> Children,
+    int UserCount = 0);
 
 public record DepartmentMemberDto(
     int Id,
@@ -25,3 +27,11 @@ public record DepartmentMemberDto(
     string? Phone,
     string Status,
     string? PositionName);
+
+public record DepartmentUserDto(
+    Guid Id,
+    string EmployeeCode,
+    string Name,
+    string? Email,
+    string Role,
+    bool IsActive);

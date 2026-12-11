@@ -112,6 +112,10 @@ public sealed class MaterialCodeRenameService(WarehouseDbContext db) : IMaterial
                 .Where(x => x.MaterialCode == oldCode)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.MaterialCode, newCode), ct);
 
+            await db.SupplierPriceEntries.IgnoreQueryFilters()
+                .Where(x => x.MaterialCode == oldCode)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.MaterialCode, newCode), ct);
+
             await db.PurchaseDefectItems.IgnoreQueryFilters()
                 .Where(x => x.MaterialCode == oldCode)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.MaterialCode, newCode), ct);
@@ -221,6 +225,8 @@ public sealed class MaterialCodeRenameService(WarehouseDbContext db) : IMaterial
         foreach (var item in await db.PurchaseSellPrices.IgnoreQueryFilters().Where(x => x.MaterialCode == oldCode).ToListAsync(ct))
             item.MaterialCode = newCode;
         foreach (var item in await db.PurchaseItemEstimatePrices.IgnoreQueryFilters().Where(x => x.MaterialCode == oldCode).ToListAsync(ct))
+            item.MaterialCode = newCode;
+        foreach (var item in await db.SupplierPriceEntries.IgnoreQueryFilters().Where(x => x.MaterialCode == oldCode).ToListAsync(ct))
             item.MaterialCode = newCode;
         foreach (var item in await db.PurchaseDefectItems.IgnoreQueryFilters().Where(x => x.MaterialCode == oldCode).ToListAsync(ct))
             item.MaterialCode = newCode;

@@ -139,6 +139,7 @@ public sealed partial class PurchaseOrderService
                     Name = planLine.ProductName,
                     Spec = planLine.Spec,
                     Unit = planLine.Unit,
+                    KgPerUnit = reqLine.KgPerUnit is > 0m ? reqLine.KgPerUnit : PurchasingMapper.ResolvePlanLineKgPerUnit(planLine),
                     Ordered = reqLine.Qty,
                     Received = 0,
                     PoPrice = reqLine.UnitPrice,
@@ -161,6 +162,7 @@ public sealed partial class PurchaseOrderService
                     Name = planLine.ProductName,
                     Spec = planLine.Spec,
                     Unit = planLine.Unit,
+                    KgPerUnit = reqLine.KgPerUnit is > 0m ? reqLine.KgPerUnit : PurchasingMapper.ResolvePlanLineKgPerUnit(planLine),
                     Ordered = reqLine.Qty,
                     Received = 0,
                     PoPrice = reqLine.UnitPrice,
@@ -187,7 +189,7 @@ public sealed partial class PurchaseOrderService
             });
         }
 
-        order.TotalAmount = Math.Round(order.Items.Sum(i => i.Ordered * i.PoPrice), 2);
+        order.TotalAmount = Math.Round(order.Items.Sum(i => PurchasingMapper.ComputePoLineAmount(i.Ordered, i.PoPrice, i.KgPerUnit)), 2);
         db.PurchaseOrders.Add(order);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -317,6 +319,7 @@ public sealed partial class PurchaseOrderService
                     Name = planLine.ProductName,
                     Spec = planLine.Spec,
                     Unit = planLine.Unit,
+                    KgPerUnit = reqLine.KgPerUnit is > 0m ? reqLine.KgPerUnit : PurchasingMapper.ResolvePlanLineKgPerUnit(planLine),
                     Ordered = reqLine.Qty,
                     Received = 0,
                     PoPrice = reqLine.UnitPrice,
@@ -339,6 +342,7 @@ public sealed partial class PurchaseOrderService
                     Name = planLine.ProductName,
                     Spec = planLine.Spec,
                     Unit = planLine.Unit,
+                    KgPerUnit = reqLine.KgPerUnit is > 0m ? reqLine.KgPerUnit : PurchasingMapper.ResolvePlanLineKgPerUnit(planLine),
                     Ordered = reqLine.Qty,
                     Received = 0,
                     PoPrice = reqLine.UnitPrice,
@@ -379,7 +383,7 @@ public sealed partial class PurchaseOrderService
             order.RejectReason = null;
         }
 
-        order.TotalAmount = Math.Round(order.Items.Sum(i => i.Ordered * i.PoPrice), 2);
+        order.TotalAmount = Math.Round(order.Items.Sum(i => PurchasingMapper.ComputePoLineAmount(i.Ordered, i.PoPrice, i.KgPerUnit)), 2);
         order.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -1004,14 +1008,16 @@ public sealed partial class PurchaseOrderService
             .Where(i => i.PurchaseOrder.OrderPlacementStatus == PurchaseOrderPlacementStatuses.Placed
                         && i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled)
             .Where(i => excludePoCode == null || i.PoCode != excludePoCode)
-            .Select(i => new { LineId = i.PlanLineId!.Value, i.Ordered, i.PoPrice })
+            .Select(i => new { LineId = i.PlanLineId!.Value, i.Ordered, i.PoPrice, i.KgPerUnit })
             .ToListAsync(ct);
 
-        var totalsByLine = new Dictionary<int, (decimal Qty, decimal Amount)>();
+        var totalsByLine = new Dictionary<int, (decimal Qty, decimal WeightQty, decimal Amount)>();
         foreach (var row in existingPlacedItems)
         {
             totalsByLine.TryGetValue(row.LineId, out var acc);
-            totalsByLine[row.LineId] = (acc.Qty + row.Ordered, acc.Amount + row.Ordered * row.PoPrice);
+            var lineAmount = PurchasingMapper.ComputePoLineAmount(row.Ordered, row.PoPrice, row.KgPerUnit);
+            var weightQty = row.Ordered * (row.KgPerUnit is > 0m ? row.KgPerUnit.Value : 1m);
+            totalsByLine[row.LineId] = (acc.Qty + row.Ordered, acc.WeightQty + weightQty, acc.Amount + lineAmount);
         }
 
         if (includeItems is not null)
@@ -1021,7 +1027,9 @@ public sealed partial class PurchaseOrderService
                 if (item.PlanLineId is not int lineId || !planLines.ContainsKey(lineId))
                     continue;
                 totalsByLine.TryGetValue(lineId, out var acc);
-                totalsByLine[lineId] = (acc.Qty + item.Ordered, acc.Amount + item.Ordered * item.PoPrice);
+                var lineAmount = PurchasingMapper.ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
+                var weightQty = item.Ordered * (item.KgPerUnit is > 0m ? item.KgPerUnit.Value : 1m);
+                totalsByLine[lineId] = (acc.Qty + item.Ordered, acc.WeightQty + weightQty, acc.Amount + lineAmount);
             }
         }
 
@@ -1033,7 +1041,8 @@ public sealed partial class PurchaseOrderService
             if (totalsByLine.TryGetValue(lineId, out var total) && total.Qty > 0m)
             {
                 planLine.PurchaseAmount = Math.Round(total.Amount, 2);
-                planLine.PurchaseUnitPrice ??= Math.Round(total.Amount / total.Qty, 10);
+                var divisor = total.WeightQty > 0m ? total.WeightQty : total.Qty;
+                planLine.PurchaseUnitPrice ??= Math.Round(total.Amount / divisor, 10);
             }
             else
             {

@@ -181,8 +181,9 @@ public sealed class ProjectBudgetService(
                 if (item.PlanLine?.LineType is not (PurchasePlanLineTypes.Service or PurchasePlanLineTypes.Expense))
                     continue;
 
-                var acceptedVal = item.AcceptedServiceQty * item.PoPrice;
-                var paidShareVal = (item.Ordered * item.PoPrice) * paidRatio;
+                var kgFactor = item.KgPerUnit is > 0m ? item.KgPerUnit.Value : 1m;
+                var acceptedVal = item.AcceptedServiceQty * kgFactor * item.PoPrice;
+                var paidShareVal = (item.Ordered * kgFactor * item.PoPrice) * paidRatio;
                 var lineCost = Math.Round(Math.Max(acceptedVal, paidShareVal), 2);
                 serviceExpenseByCode[projectCode] = serviceExpenseByCode.GetValueOrDefault(projectCode) + lineCost;
             }

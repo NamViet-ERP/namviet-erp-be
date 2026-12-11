@@ -152,7 +152,8 @@ public class AdminUserQueryService(
 
     private sealed record UserLookups(
         Dictionary<Guid, List<string>> RolesByUserId,
-        Dictionary<string, string> RoleLabelByIdentityName);
+        Dictionary<string, string> RoleLabelByIdentityName,
+        Dictionary<int, string> DepartmentsById);
 
     private async Task<List<AdminUserDto>> BuildAllRowsAsync(CancellationToken ct)
     {
@@ -262,7 +263,12 @@ public class AdminUserQueryService(
                     : WmsMapper.ToClientRoleLabel(r.Name!),
                 StringComparer.OrdinalIgnoreCase);
 
-        return new UserLookups(rolesByUserId, roleLabelByIdentityName);
+        var departmentsById = await hrDb.Departments
+            .AsNoTracking()
+            .Where(d => d.DeletedAt == null)
+            .ToDictionaryAsync(d => d.Id, d => d.Name, ct);
+
+        return new UserLookups(rolesByUserId, roleLabelByIdentityName, departmentsById);
     }
 
     private static string ResolveRoleLabel(ApplicationUser user, UserLookups lookups)
@@ -294,35 +300,45 @@ public class AdminUserQueryService(
                 emp.Email ?? "—", emp.Phone ?? "—",
                 emp.Department?.Name ?? "—", emp.Position?.Name ?? "—",
                 "—", "—", "Chưa cấp tài khoản", false, false, !resigned,
-                HrEmployeeMapper.FormatDisplayDate(emp.JoinDate));
+                HrEmployeeMapper.FormatDisplayDate(emp.JoinDate),
+                emp.DepartmentId);
         }
 
         var isActive = linked!.IsActive && emp.Status != EmployeeStatus.Resigned;
+        var deptId = emp.DepartmentId ?? linked.DepartmentId;
+        var deptName = emp.Department?.Name
+            ?? (deptId.HasValue && lookups.DepartmentsById.TryGetValue(deptId.Value, out var name) ? name : null)
+            ?? "—";
         return new AdminUserDto(
             emp.Id.ToString(), emp.Id.ToString(), linked.Id.ToString(), "employee", true,
             emp.Code, emp.FullName,
             linked.Email ?? emp.Email ?? "—", emp.Phone ?? linked.PhoneNumber ?? "—",
-            emp.Department?.Name ?? "—", emp.Position?.Name ?? "—",
+            deptName, emp.Position?.Name ?? "—",
             ResolveRoleLabel(linked, lookups),
             ResolveRoleCode(linked, lookups),
             isActive ? "Hoạt động" : "Khóa",
             isActive, !resigned, false,
-            HrEmployeeMapper.FormatDisplayDate(emp.JoinDate));
+            HrEmployeeMapper.FormatDisplayDate(emp.JoinDate),
+            deptId);
     }
 
     private static AdminUserDto ToManualRow(
         ApplicationUser user, UserLookups lookups, string? department = null, string? position = null)
     {
         var isActive = user.IsActive;
+        var deptName = (user.DepartmentId.HasValue && lookups.DepartmentsById.TryGetValue(user.DepartmentId.Value, out var name)
+            ? name
+            : null) ?? department ?? "—";
         return new AdminUserDto(
             user.Id.ToString(), user.Id.ToString(), user.Id.ToString(), "manual", true,
             user.EmployeeCode, user.Name,
             user.Email ?? "—", user.PhoneNumber ?? "—",
-            department ?? "—", position ?? "—",
+            deptName, position ?? "—",
             ResolveRoleLabel(user, lookups),
             ResolveRoleCode(user, lookups),
             isActive ? "Hoạt động" : "Khóa",
             isActive, true, false,
-            WmsMapper.FormatDate(user.CreatedAt));
+            WmsMapper.FormatDate(user.CreatedAt),
+            user.DepartmentId);
     }
 }

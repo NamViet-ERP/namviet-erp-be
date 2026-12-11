@@ -1,6 +1,7 @@
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Common;
@@ -10,6 +11,7 @@ namespace NamViet.ERP.Api.Application.Services.Wms;
 public interface IMaterialImportExcelService
 {
     Task<byte[]> GenerateTemplateAsync(CancellationToken ct = default);
+    byte[] GenerateExportWorkbook(IReadOnlyList<MaterialDto> materials);
     Task<MaterialImportParseResultDto> ParseImportFileAsync(Stream stream, string fileName, string? targetSheet = null, CancellationToken ct = default);
     Task<MaterialImportResultDto> ImportBatchAsync(MaterialImportBatchRequest request, CancellationToken ct = default);
 }
@@ -35,6 +37,92 @@ public sealed partial class MaterialImportExcelService(WarehouseDbContext db) : 
         "Tiêu chuẩn chất lượng",
         "Giá trần (VNĐ)",
     ];
+
+    private static readonly string[] ExportHeaders =
+    [
+        "STT",
+        "Mã vật tư",
+        "Tên vật tư",
+        "Đơn vị tính",
+        "Danh mục (Cấp 1)",
+        "Nhóm vật tư (Cấp 2)",
+        "Loại vật tư (Cấp 3)",
+        "Phân loại (Cấp 4)",
+        "Kiểu (Cấp 5)",
+        "Quy cách / Thông số chính",
+        "Hãng",
+        "Xuất xứ",
+        "Thông số kỹ thuật chung",
+        "Tiêu chuẩn chất lượng",
+        "Giá trần (VNĐ)",
+        "Trạng thái",
+    ];
+
+    public byte[] GenerateExportWorkbook(IReadOnlyList<MaterialDto> materials)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("Danh muc vat tu");
+
+        for (var col = 0; col < ExportHeaders.Length; col++)
+        {
+            var cell = sheet.Cell(1, col + 1);
+            cell.Value = ExportHeaders[col];
+            cell.Style.Font.Bold = true;
+            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E79");
+            cell.Style.Font.FontColor = XLColor.White;
+            cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        }
+        sheet.Row(1).Height = 26;
+
+        for (var i = 0; i < materials.Count; i++)
+        {
+            var m = materials[i];
+            var rowIdx = i + 2;
+            var (brand, originDisplay) = MaterialOriginHelper.SplitBrandAndOrigin(m.Origin);
+
+            sheet.Cell(rowIdx, 1).Value = i + 1;
+            sheet.Cell(rowIdx, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            sheet.Cell(rowIdx, 2).Value = m.MaterialCode;
+            sheet.Cell(rowIdx, 3).Value = m.MaterialName;
+            sheet.Cell(rowIdx, 4).Value = m.Unit;
+            sheet.Cell(rowIdx, 5).Value = m.CategoryPath.DanhMuc ?? string.Empty;
+            sheet.Cell(rowIdx, 6).Value = m.CategoryPath.NhomVatTu ?? string.Empty;
+            sheet.Cell(rowIdx, 7).Value = m.CategoryPath.LoaiVatTu ?? string.Empty;
+            sheet.Cell(rowIdx, 8).Value = m.CategoryPath.PhanLoai ?? string.Empty;
+            sheet.Cell(rowIdx, 9).Value = m.CategoryPath.Kieu ?? string.Empty;
+            sheet.Cell(rowIdx, 10).Value = m.TechnicalSpec ?? string.Empty;
+            sheet.Cell(rowIdx, 11).Value = brand;
+            sheet.Cell(rowIdx, 12).Value = originDisplay;
+            sheet.Cell(rowIdx, 13).Value = m.GeneralTechnicalSpec ?? string.Empty;
+            sheet.Cell(rowIdx, 14).Value = m.QualityStandard ?? string.Empty;
+
+            var priceCell = sheet.Cell(rowIdx, 15);
+            if (m.CeilingPrice.HasValue)
+            {
+                priceCell.Value = m.CeilingPrice.Value;
+                priceCell.Style.NumberFormat.Format = "#,##0";
+                priceCell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+            }
+
+            sheet.Cell(rowIdx, 16).Value = m.IsActive ? "Đang dùng" : "Ngừng sử dụng";
+            sheet.Cell(rowIdx, 16).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        }
+
+        var lastRow = Math.Max(1, materials.Count + 1);
+        var tableRange = sheet.Range(1, 1, lastRow, ExportHeaders.Length);
+        tableRange.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+        tableRange.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+        tableRange.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
+        tableRange.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
+
+        sheet.Columns().AdjustToContents(12.0, 50.0);
+        sheet.SheetView.FreezeRows(1);
+
+        using var ms = new MemoryStream();
+        workbook.SaveAs(ms);
+        return ms.ToArray();
+    }
 
     public async Task<byte[]> GenerateTemplateAsync(CancellationToken ct = default)
     {

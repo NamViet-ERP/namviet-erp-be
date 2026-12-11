@@ -6,7 +6,8 @@ namespace NamViet.ERP.SharedKernel.Interfaces;
 public record LinkedEmployeeInfo(
     int EmployeeId,
     string? DepartmentName,
-    string ClientStatus);
+    string ClientStatus,
+    int? DepartmentId = null);
 
 public interface IEmployeeInfoProvider
 {

@@ -153,6 +153,9 @@ public static class PermissionCatalog
         new("purchasing.rfq.update", "Purchasing", "Rfq", "Sửa và đánh dấu thắng-thua báo giá"),
         new("purchasing.pricebook.view", "Purchasing", "PriceBook", "Xem sổ giá và phân tích"),
         new("purchasing.pricebook.update", "Purchasing", "PriceBook", "Cập nhật giá bán và giá chào dự án"),
+        new("purchasing.supplier_price_book.view", "Purchasing", "SupplierPriceBook", "Xem sổ giá nhà cung cấp"),
+        new("purchasing.supplier_price_book.create", "Purchasing", "SupplierPriceBook", "Tạo và nhập Excel sổ giá nhà cung cấp"),
+        new("purchasing.supplier_price_book.approve", "Purchasing", "SupplierPriceBook", "Duyệt và từ chối sổ giá nhà cung cấp"),
         new("purchasing.settings.view", "Purchasing", "Settings", "Xem thiết lập mua hàng"),
         new("purchasing.settings.update", "Purchasing", "Settings", "Cập nhật thiết lập mua hàng"),
     ];

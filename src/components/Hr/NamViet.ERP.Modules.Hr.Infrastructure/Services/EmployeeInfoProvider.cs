@@ -29,7 +29,8 @@ public sealed class EmployeeInfoProvider(
         return new LinkedEmployeeInfo(
             employee.Id,
             employee.Department?.Name,
-            ToClientStatus(employee.Status));
+            ToClientStatus(employee.Status),
+            employee.DepartmentId);
     }
 
     private Task<Employee?> FindByUserIdAsync(Guid userId, CancellationToken ct) =>

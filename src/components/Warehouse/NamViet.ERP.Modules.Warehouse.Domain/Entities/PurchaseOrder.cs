@@ -94,6 +94,7 @@ public class PurchaseOrderItem
     /// <summary>SL đã ghi nhận hàng lỗi (phiếu HL đã duyệt).</summary>
     public decimal Defected { get; set; }
     public string Unit { get; set; } = string.Empty;
+    public decimal? KgPerUnit { get; set; }
     public string? Note { get; set; }
     public DateOnly? ExpectedDeliveryDate { get; set; }
     /// <summary>Số tháng bảo hành (0 = không theo dõi BH).</summary>

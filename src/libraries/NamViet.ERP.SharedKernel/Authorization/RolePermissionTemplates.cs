@@ -105,6 +105,7 @@ public static class RolePermissionTemplates
         "purchasing.estimates.view",
         "purchasing.rfq.view",
         "purchasing.pricebook.view",
+        "purchasing.supplier_price_book.view",
         "purchasing.settings.view",
         "purchasing.arrival_plans.view",
     ];
@@ -149,6 +150,8 @@ public static class RolePermissionTemplates
         "purchasing.rfq.update",
         "purchasing.pricebook.view",
         "purchasing.pricebook.update",
+        "purchasing.supplier_price_book.view",
+        "purchasing.supplier_price_book.create",
         "purchasing.settings.view",
         "purchasing.settings.update",
         "wms.suppliers.view:all",
@@ -261,6 +264,8 @@ public static class RolePermissionTemplates
         "purchasing.orders.approve_l2",
         "purchasing.orders.reject",
         "purchasing.payments.pay",
+        "purchasing.supplier_price_book.create",
+        "purchasing.supplier_price_book.approve",
     ];
 
     private static readonly string[] DepartmentManagerPermissions =
@@ -279,6 +284,8 @@ public static class RolePermissionTemplates
         "purchasing.orders.reject",
         "wms.projects.create",
         "wms.projects.update",
+        "purchasing.supplier_price_book.create",
+        "purchasing.supplier_price_book.approve",
     ];
 
     /** Kế toán: chỉ xem mua hàng + kho (có giá). */
@@ -342,6 +349,8 @@ public static class RolePermissionTemplates
                 "cskh.projects.update",
                 "wms.services.view:all",
                 "purchasing.pricebook.view",
+                "purchasing.supplier_price_book.view",
+                "purchasing.supplier_price_book.create",
                 "purchasing.rfq.view",
                 "purchasing.estimates.view",
                 "purchasing.estimates.approve_l1",

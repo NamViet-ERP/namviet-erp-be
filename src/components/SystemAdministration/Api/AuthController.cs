@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -10,6 +11,7 @@ using NamViet.ERP.Api.Application.Services.Hr;
 using NamViet.ERP.Api.Infrastructure.Auth;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Api.Infrastructure.RateLimiting;
+using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Identity.Application.Abstractions;
 using NamViet.ERP.Modules.Identity.Application.Commands;
 using NamViet.ERP.Modules.Identity.Domain.Entities;
@@ -27,7 +29,8 @@ public class AuthController(
     IPermissionService permissionService,
     IEmployeeInfoProvider employeeInfo,
     IEmployeeAccountLinkSynchronizer accountLinks,
-    IAuthCookieService authCookies) : ControllerBase
+    IAuthCookieService authCookies,
+    HrDbContext hrDb) : ControllerBase
 {
     [HttpPost("login")]
     [AllowAnonymous]
@@ -62,7 +65,9 @@ public class AuthController(
 
             var auth = await mediator.Send(new RefreshTokenCommand(refreshToken), ct);
             authCookies.SetRefreshCookie(Response, auth.RefreshToken, auth.RefreshTokenExpiry);
-            return Ok(new TokenPairResponse(auth.AccessToken));
+            var user = await userManager.FindByIdAsync(auth.User.Id.ToString());
+            var authUser = user is not null ? await BuildAuthUserDtoAsync(user, ct) : null;
+            return Ok(new TokenPairResponse(auth.AccessToken, authUser));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -110,6 +115,39 @@ public class AuthController(
         return Ok(await BuildAuthUserDtoAsync(appUser, ct));
     }
 
+    [HttpPost("change-password")]
+    [Authorize]
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.CurrentPassword) || string.IsNullOrWhiteSpace(request.NewPassword))
+            return BadRequest("Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.");
+
+        var userId = User.FindFirst("sub")?.Value
+            ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+        if (!Guid.TryParse(userId, out var guid))
+            return Unauthorized();
+
+        var appUser = await userManager.Users
+            .FirstOrDefaultAsync(u => u.Id == guid && u.DeletedAt == null, ct);
+        if (appUser is null || !appUser.IsActive)
+            return Unauthorized();
+
+        var result = await userManager.ChangePasswordAsync(appUser, request.CurrentPassword, request.NewPassword);
+        if (!result.Succeeded)
+        {
+            return BadRequest(new
+            {
+                errors = result.Errors.Select(e => e.Description),
+                message = result.Errors.FirstOrDefault()?.Description ?? "Không thể đổi mật khẩu.",
+            });
+        }
+
+        appUser.UpdatedAt = DateTime.UtcNow;
+        await userManager.UpdateAsync(appUser);
+        return NoContent();
+    }
+
     private async Task<AuthUserDto> BuildAuthUserDtoAsync(ApplicationUser user, CancellationToken ct)
     {
         var roles = await userManager.GetRolesAsync(user);
@@ -119,6 +157,19 @@ public class AuthController(
         var initials = string.Concat(user.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .Take(2).Select(w => w[0])).ToUpper();
         var permissions = await permissionService.GetPermissionsForUserAsync(user, ct);
+
+        int? departmentId = user.DepartmentId ?? linked?.DepartmentId;
+        string? department = null;
+        if (user.DepartmentId is int userDeptId)
+        {
+            department = await hrDb.Departments
+                .AsNoTracking()
+                .Where(d => d.Id == userDeptId && d.DeletedAt == null)
+                .Select(d => d.Name)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        department ??= linked?.DepartmentName;
 
         return new AuthUserDto(
             user.Id.ToString(),
@@ -130,7 +181,9 @@ public class AuthController(
             user.Email ?? "",
             linked?.EmployeeId.ToString(),
             linked?.ClientStatus,
-            permissions);
+            permissions,
+            department,
+            departmentId);
     }
 
     private static string? FirstNonEmpty(params string?[] values) =>

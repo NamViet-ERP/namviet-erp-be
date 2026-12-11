@@ -140,6 +140,14 @@ public class AdminUsersController(
         if (await hrDb.Employees.AnyAsync(e => e.DeletedAt == null && e.Code == code, ct))
             return Conflict("Mã trùng mã nhân viên HR.");
 
+        if (request.DepartmentId.HasValue)
+        {
+            var deptExists = await hrDb.Departments
+                .AnyAsync(d => d.Id == request.DepartmentId.Value && d.DeletedAt == null, ct);
+            if (!deptExists)
+                return BadRequest("Phòng ban không tồn tại.");
+        }
+
         var user = new ApplicationUser
         {
             EmployeeCode = code,
@@ -147,6 +155,7 @@ public class AdminUsersController(
             Email = email,
             UserName = email,
             PhoneNumber = request.Phone?.Trim(),
+            DepartmentId = request.DepartmentId,
             EmailConfirmed = true,
             IsActive = true,
         };
@@ -343,6 +352,49 @@ public class AdminUsersController(
         await refreshTokenRevoker.RevokeAllForUserAsync(user.Id, ct);
 
         return NoContent();
+    }
+
+    [HttpPut("{id}/department")]
+    [RequirePermission("admin.users.update")]
+    public async Task<ActionResult<AdminUserDto>> SetDepartment(
+        string id,
+        [FromBody] UpdateAdminUserDepartmentRequest request,
+        [FromQuery] string source = "manual",
+        CancellationToken ct = default)
+    {
+        ApplicationUser? user = null;
+        if (Guid.TryParse(id, out var userGuid))
+        {
+            user = await userManager.Users
+                .FirstOrDefaultAsync(u => u.Id == userGuid && u.DeletedAt == null, ct);
+        }
+
+        user ??= await ResolveAccountUserAsync(id, source, requireAccount: true, ct);
+        if (user is null) return NotFound();
+
+        if (request.DepartmentId.HasValue)
+        {
+            var deptExists = await hrDb.Departments
+                .AnyAsync(d => d.Id == request.DepartmentId.Value && d.DeletedAt == null, ct);
+            if (!deptExists)
+                return BadRequest("Phòng ban không tồn tại.");
+        }
+
+        user.DepartmentId = request.DepartmentId;
+        user.UpdatedAt = DateTime.UtcNow;
+        var updateResult = await userManager.UpdateAsync(user);
+        if (!updateResult.Succeeded)
+            return BadRequest(new { errors = updateResult.Errors.Select(e => e.Description) });
+
+        var linkedEmp = await hrDb.Employees
+            .Include(e => e.Department)
+            .Include(e => e.Position)
+            .FirstOrDefaultAsync(e => e.UserId == user.Id && e.DeletedAt == null, ct);
+
+        if (linkedEmp is not null)
+            return Ok(await adminUserQueries.MapEmployeeRowAsync(linkedEmp, user, ct));
+
+        return Ok(await adminUserQueries.MapManualRowAsync(user, ct));
     }
 
     private async Task<ApplicationUser?> ResolveAccountUserAsync(

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
@@ -434,6 +435,7 @@ public sealed partial class PurchasePlanService
                 item.Name = newLine.ProductName;
                 item.Spec = newLine.Spec;
                 item.Unit = newLine.Unit;
+                item.KgPerUnit = PurchasingMapper.ResolvePlanLineKgPerUnit(newLine) ?? item.KgPerUnit;
                 item.EstPrice = newLine.BudgetUnitPrice ?? newLine.ProposalUnitPrice ?? item.EstPrice;
                 item.Ordered = Math.Min(item.Ordered, newLine.RemainingOrderableQty);
             }
@@ -444,7 +446,7 @@ public sealed partial class PurchasePlanService
                     $"Đơn hàng nháp {po.Code} không còn dòng vật tư hợp lệ sau khi điều chỉnh KHMH. Vui lòng cập nhật hoặc xóa đơn hàng nháp {po.Code} trước khi duyệt.");
             }
 
-            po.TotalAmount = Math.Round(po.Items.Sum(i => i.Ordered * i.PoPrice), 2);
+            po.TotalAmount = Math.Round(po.Items.Sum(i => PurchasingMapper.ComputePoLineAmount(i.Ordered, i.PoPrice, i.KgPerUnit)), 2);
         }
     }
 

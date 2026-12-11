@@ -271,6 +271,28 @@ public static class PurchasingMapper
         return order.PaymentDueDate.Value < today;
     }
 
+    public static decimal ComputePoLineAmount(decimal qty, decimal unitPrice, decimal? kgPerUnit) =>
+        Math.Round(kgPerUnit is > 0m ? qty * kgPerUnit.Value * unitPrice : qty * unitPrice, 2);
+
+    public static decimal? ResolvePlanLineKgPerUnit(PurchasePlanLine? line)
+    {
+        if (line is null) return null;
+        if (string.Equals(line.LineType, PurchasePlanLineTypes.Service, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(line.LineType, PurchasePlanLineTypes.Expense, StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (line.PurchaseUnitPrice is not null)
+            return line.PurchaseKgPerUnit is > 0m ? line.PurchaseKgPerUnit : null;
+        if (line.SelectedUnitPrice is not null)
+            return line.SelectedKgPerUnit is > 0m ? line.SelectedKgPerUnit : null;
+        if (line.ProposalUnitPrice is not null)
+            return line.ProposalKgPerUnit is > 0m ? line.ProposalKgPerUnit : null;
+        if (line.BudgetUnitPrice is not null)
+            return line.KgPerUnit is > 0m ? line.KgPerUnit : null;
+        return (line.PurchaseKgPerUnit ?? line.SelectedKgPerUnit ?? line.ProposalKgPerUnit ?? line.KgPerUnit) is > 0m
+            ? (line.PurchaseKgPerUnit ?? line.SelectedKgPerUnit ?? line.ProposalKgPerUnit ?? line.KgPerUnit)
+            : null;
+    }
+
     public static decimal ResolvePlanUnitPrice(PurchaseOrderItem item) =>
         item.PlanLine?.PurchaseUnitPrice
         ?? item.PlanLine?.SelectedUnitPrice
@@ -282,7 +304,10 @@ public static class PurchasingMapper
         PurchaseOrder order)
     {
         var planTotal = Math.Round(
-            order.Items.Sum(i => Math.Round(i.Ordered * ResolvePlanUnitPrice(i), 2)),
+            order.Items.Sum(i => ComputePoLineAmount(
+                i.Ordered,
+                ResolvePlanUnitPrice(i),
+                ResolvePlanLineKgPerUnit(i.PlanLine) ?? (i.KgPerUnit is > 0m ? i.KgPerUnit : null))),
             2);
         var varianceAmount = Math.Round(order.TotalAmount - planTotal, 2);
         decimal? variancePercent = planTotal > 0m
@@ -293,9 +318,10 @@ public static class PurchasingMapper
 
     public static PurchaseOrderLineDto ToOrderLineDto(PurchaseOrderItem item)
     {
-        var lineAmount = Math.Round(item.Ordered * item.PoPrice, 2);
+        var planKgPerUnit = ResolvePlanLineKgPerUnit(item.PlanLine) ?? (item.KgPerUnit is > 0m ? item.KgPerUnit : null);
+        var lineAmount = ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
         var planUnitPrice = ResolvePlanUnitPrice(item);
-        var planLineAmount = Math.Round(item.Ordered * planUnitPrice, 2);
+        var planLineAmount = ComputePoLineAmount(item.Ordered, planUnitPrice, planKgPerUnit);
         var priceVarianceAmount = Math.Round(lineAmount - planLineAmount, 2);
 
         return new(
@@ -323,7 +349,9 @@ public static class PurchasingMapper
             planUnitPrice,
             planLineAmount,
             item.PlanLine?.BudgetUnitPrice,
-            priceVarianceAmount);
+            priceVarianceAmount,
+            item.KgPerUnit,
+            planKgPerUnit);
     }
 
     public static PurchasePaymentDto ToPaymentDto(PurchasePayment payment) => new(

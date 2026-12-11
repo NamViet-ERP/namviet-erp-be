@@ -366,7 +366,7 @@ public sealed class PurchasePriceBookService(
                 po.SupplierNameSnapshot,
                 po.Code,
                 po.ProjectCode,
-                item.Ordered * item.PoPrice,
+                item.Ordered * (item.KgPerUnit != null && item.KgPerUnit > 0m ? item.KgPerUnit.Value : 1m) * item.PoPrice,
                 "po",
                 null)
         ).ToListAsync(ct);

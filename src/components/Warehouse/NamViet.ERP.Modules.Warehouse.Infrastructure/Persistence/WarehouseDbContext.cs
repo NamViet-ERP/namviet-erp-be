@@ -104,6 +104,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
     public DbSet<PurchaseRfqQuote> PurchaseRfqQuotes => Set<PurchaseRfqQuote>();
     public DbSet<PurchaseSellPrice> PurchaseSellPrices => Set<PurchaseSellPrice>();
     public DbSet<PurchaseItemEstimatePrice> PurchaseItemEstimatePrices => Set<PurchaseItemEstimatePrice>();
+    public DbSet<SupplierPriceEntry> SupplierPriceEntries => Set<SupplierPriceEntry>();
     public DbSet<ActivityEvent> ActivityEvents => Set<ActivityEvent>();
     public DbSet<Conversion> Conversions => Set<Conversion>();
     public DbSet<ConversionItem> ConversionItems => Set<ConversionItem>();
@@ -770,6 +771,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(i => i.Name).HasMaxLength(500);
             e.Property(i => i.Spec).HasMaxLength(1000);
             e.Property(i => i.Unit).HasMaxLength(50);
+            e.Property(i => i.KgPerUnit).HasColumnType("numeric(18,4)");
             e.Property(i => i.Note).HasMaxLength(2000);
             e.Property(i => i.EstPrice).HasColumnType("numeric(18,2)");
             e.Property(i => i.PoPrice).HasColumnType("numeric(18,2)");
@@ -1242,6 +1244,34 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(c => c.IsActive).HasDefaultValue(true);
             e.Property(c => c.SortOrder).HasDefaultValue(0);
             e.HasIndex(c => c.Code).IsUnique();
+        });
+
+        model.Entity<SupplierPriceEntry>(e =>
+        {
+            e.ToTable("supplier_price_entries");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.MaterialCode).HasMaxLength(100).IsRequired();
+            e.Property(x => x.MaterialName).HasMaxLength(255).IsRequired();
+            e.Property(x => x.SupplierName).HasMaxLength(255);
+            e.Property(x => x.Unit).HasMaxLength(50).IsRequired();
+            e.Property(x => x.KgPerUnit).HasColumnType("numeric(18,4)");
+            e.Property(x => x.UnitPrice).HasColumnType("numeric(18,2)").IsRequired();
+            e.Property(x => x.Currency).HasMaxLength(10).IsRequired().HasDefaultValue("VND");
+            e.Property(x => x.VatIncluded).HasDefaultValue(false);
+            e.Property(x => x.VatRate).HasColumnType("numeric(5,2)");
+            e.Property(x => x.MinQty).HasColumnType("numeric(18,4)");
+            e.Property(x => x.Status).HasMaxLength(20).IsRequired();
+            e.Property(x => x.Source).HasMaxLength(20).IsRequired();
+            e.Property(x => x.Note).HasMaxLength(2000);
+            e.Property(x => x.RejectReason).HasMaxLength(500);
+            e.Property(x => x.PriceDeviationReason).HasMaxLength(500);
+            e.Property(x => x.CreatedByName).HasMaxLength(200).IsRequired();
+            e.Property(x => x.ApprovedByName).HasMaxLength(200);
+            e.HasIndex(x => x.MaterialCode);
+            e.HasIndex(x => x.SupplierId);
+            e.HasIndex(x => x.Status);
+            e.HasIndex(x => new { x.SupplierId, x.MaterialCode, x.Unit, x.Status });
+            e.HasQueryFilter(x => x.DeletedAt == null);
         });
 
         model.Entity<PurchasePaymentDocType>(e =>

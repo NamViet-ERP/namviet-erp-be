@@ -32,27 +32,27 @@ public class MaterialsController(
 {
     private IMaterialCodeRenameService RenameService => renameService ?? new MaterialCodeRenameService(db);
 
-    [HttpGet]
-    [RequirePermission("wms.materials.view:all")]
-    public async Task<ActionResult<PagedResult<MaterialDto>>> GetAll(
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 20,
-        [FromQuery] string? search = null,
-        [FromQuery] string? danhMuc = null,
-        [FromQuery] string? nhomVatTu = null,
-        [FromQuery] string? loaiVatTu = null,
-        [FromQuery] string? phanLoai = null,
-        [FromQuery] string? kieu = null,
-        [FromQuery] int? categoryId = null,
-        [FromQuery] bool includeInactive = false,
-        [FromQuery] bool all = false,
-        [FromQuery] string? status = null,
-        CancellationToken ct = default)
+    private sealed record FilteredMaterialsQueryResult(
+        IQueryable<Material>? Query,
+        List<MaterialCategory>? AllCategories,
+        string? ValidationError);
+
+    private async Task<FilteredMaterialsQueryResult> BuildFilteredMaterialsQueryAsync(
+        string? search,
+        string? danhMuc,
+        string? nhomVatTu,
+        string? loaiVatTu,
+        string? phanLoai,
+        string? kieu,
+        int? categoryId,
+        bool includeInactive,
+        string? status,
+        CancellationToken ct)
     {
         var normalizedStatus = string.IsNullOrWhiteSpace(status) ? null : status.Trim().ToLowerInvariant();
         if (normalizedStatus is not (null or "active" or "inactive" or "all"))
-            return BadRequest("Trạng thái lọc không hợp lệ. Chỉ chấp nhận: active, inactive, all.");
+            return new FilteredMaterialsQueryResult(null, null, "Trạng thái lọc không hợp lệ. Chỉ chấp nhận: active, inactive, all.");
 
-        (page, pageSize) = Paging.Normalize(page, pageSize);
         var hasPathFilter = !string.IsNullOrWhiteSpace(danhMuc) || !string.IsNullOrWhiteSpace(nhomVatTu) ||
             !string.IsNullOrWhiteSpace(loaiVatTu) || !string.IsNullOrWhiteSpace(phanLoai) ||
             !string.IsNullOrWhiteSpace(kieu);
@@ -89,7 +89,7 @@ public class MaterialsController(
         if (hasPathFilter)
         {
             if (matchingIds.Count == 0)
-                return Ok(PagedResult<MaterialDto>.Create([], 0, page, pageSize));
+                return new FilteredMaterialsQueryResult(null, allCategories, null);
             query = query.Where(m => matchingIds.Contains(m.CategoryId));
         }
 
@@ -98,6 +98,38 @@ public class MaterialsController(
             var subtree = MaterialCategoryHelper.CollectSelfAndDescendantIds(categoryId.Value, allCategories!);
             query = query.Where(m => subtree.Contains(m.CategoryId));
         }
+
+        return new FilteredMaterialsQueryResult(query, allCategories, null);
+    }
+
+    [HttpGet]
+    [RequirePermission("wms.materials.view:all")]
+    public async Task<ActionResult<PagedResult<MaterialDto>>> GetAll(
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        [FromQuery] string? danhMuc = null,
+        [FromQuery] string? nhomVatTu = null,
+        [FromQuery] string? loaiVatTu = null,
+        [FromQuery] string? phanLoai = null,
+        [FromQuery] string? kieu = null,
+        [FromQuery] int? categoryId = null,
+        [FromQuery] bool includeInactive = false,
+        [FromQuery] bool all = false,
+        [FromQuery] string? status = null,
+        CancellationToken ct = default)
+    {
+        var filterResult = await BuildFilteredMaterialsQueryAsync(
+            search, danhMuc, nhomVatTu, loaiVatTu, phanLoai, kieu,
+            categoryId, includeInactive, status, ct);
+        if (filterResult.ValidationError is not null)
+            return BadRequest(filterResult.ValidationError);
+
+        (page, pageSize) = Paging.Normalize(page, pageSize);
+        if (filterResult.Query is null)
+            return Ok(PagedResult<MaterialDto>.Create([], 0, page, pageSize));
+
+        var query = filterResult.Query;
+        var allCategories = filterResult.AllCategories;
 
         if (all)
         {
@@ -120,6 +152,50 @@ public class MaterialsController(
             : await LoadCategoryLookupAsync(materials.Select(m => m.CategoryId), ct);
         var items = materials.Select(m => ToDto(m, categoryById)).ToList();
         return Ok(PagedResult<MaterialDto>.Create(items, total, page, pageSize));
+    }
+
+    [HttpGet("export-excel")]
+    [RequirePermission("wms.materials.view:all")]
+    public async Task<IActionResult> ExportExcel(
+        [FromQuery] string? search = null,
+        [FromQuery] string? danhMuc = null,
+        [FromQuery] string? nhomVatTu = null,
+        [FromQuery] string? loaiVatTu = null,
+        [FromQuery] string? phanLoai = null,
+        [FromQuery] string? kieu = null,
+        [FromQuery] int? categoryId = null,
+        [FromQuery] bool includeInactive = false,
+        [FromQuery] string? status = null,
+        CancellationToken ct = default)
+    {
+        var filterResult = await BuildFilteredMaterialsQueryAsync(
+            search, danhMuc, nhomVatTu, loaiVatTu, phanLoai, kieu,
+            categoryId, includeInactive, status, ct);
+        if (filterResult.ValidationError is not null)
+            return BadRequest(filterResult.ValidationError);
+
+        List<MaterialDto> dtos;
+        if (filterResult.Query is null)
+        {
+            dtos = [];
+        }
+        else
+        {
+            var materials = await filterResult.Query
+                .OrderBy(m => m.MaterialCode)
+                .ToListAsync(ct);
+            var categoryById = filterResult.AllCategories is not null
+                ? filterResult.AllCategories.ToDictionary(c => c.Id)
+                : await LoadCategoryLookupAsync(materials.Select(m => m.CategoryId), ct);
+            dtos = materials.Select(m => ToDto(m, categoryById)).ToList();
+        }
+
+        var bytes = materialExcel.GenerateExportWorkbook(dtos);
+        var fileName = $"danh-muc-vat-tu-{DateTime.UtcNow.AddHours(7):yyyyMMdd-HHmm}.xlsx";
+        return File(
+            bytes,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            fileName);
     }
 
     [HttpGet("by-code")]

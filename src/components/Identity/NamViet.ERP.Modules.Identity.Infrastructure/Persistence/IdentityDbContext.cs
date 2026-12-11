@@ -25,6 +25,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
             e.Property(u => u.EmployeeCode).HasMaxLength(50).IsRequired();
             e.Property(u => u.Name).HasMaxLength(255).IsRequired();
             e.HasIndex(u => u.EmployeeCode).IsUnique();
+            e.HasIndex(u => u.DepartmentId);
         });
 
         builder.Entity<ApplicationRole>(e =>

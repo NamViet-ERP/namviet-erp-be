@@ -107,7 +107,9 @@ public record PurchaseOrderLineDto(
     decimal PlanUnitPrice = 0m,
     decimal PlanLineAmount = 0m,
     decimal? BudgetUnitPrice = null,
-    decimal PriceVarianceAmount = 0m);
+    decimal PriceVarianceAmount = 0m,
+    decimal? KgPerUnit = null,
+    decimal? PlanKgPerUnit = null);
 
 public record AcceptServiceLineRequest(int PoItemId, decimal AcceptedQty);
 
@@ -138,7 +140,8 @@ public record CreatePurchaseOrderLineRequest(
     DateOnly? ExpectedDeliveryDate,
     string? Note,
     int WarrantyMonths = 0,
-    string? WarrantyAnchorType = null);
+    string? WarrantyAnchorType = null,
+    decimal? KgPerUnit = null);
 
 public record UpdatePurchaseOrderRequest(
     string? Note,

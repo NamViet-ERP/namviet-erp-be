@@ -181,6 +181,7 @@ builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPurc
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPurchaseEstimateService, NamViet.ERP.Api.Application.Services.Purchasing.PurchaseEstimateService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPurchaseRfqService, NamViet.ERP.Api.Application.Services.Purchasing.PurchaseRfqService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPurchasePriceBookService, NamViet.ERP.Api.Application.Services.Purchasing.PurchasePriceBookService>();
+builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.ISupplierPriceBookService, NamViet.ERP.Api.Application.Services.Purchasing.SupplierPriceBookService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPriceBookMarkupSettingsService, NamViet.ERP.Api.Application.Services.Purchasing.PriceBookMarkupSettingsService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPoInstallmentSettingsService, NamViet.ERP.Api.Application.Services.Purchasing.PoInstallmentSettingsService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPurchasePaymentDocTypeService, NamViet.ERP.Api.Application.Services.Purchasing.PurchasePaymentDocTypeService>();

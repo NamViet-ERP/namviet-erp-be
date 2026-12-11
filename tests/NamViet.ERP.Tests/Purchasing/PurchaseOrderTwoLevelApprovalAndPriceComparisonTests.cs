@@ -332,14 +332,86 @@ public class PurchaseOrderTwoLevelApprovalAndPriceComparisonTests : IDisposable
         Assert.Null(lineAfterCancel.PurchaseAmount);
     }
 
+    [Fact]
+    public async Task DualModeWeightFormula_SteelItem_InheritsPurchaseKgPerUnit_AndComputesAmount()
+    {
+        var plan = await SeedPlanAsync(
+            qty: 1m,
+            budgetPrice: null,
+            proposalPrice: null,
+            selectedPrice: null,
+            purchasePrice: 26_313m,
+            purchaseKgPerUnit: 2_434m);
+
+        // 1) Matched price -> TotalAmount = 1 * 2434 * 26313 = 64,045,842.00, Variance = 0
+        var poMatched = await _orders.CreateAsync(new CreatePurchaseOrderRequest(
+            plan.Code, 1, null, null,
+            [new(plan.Lines[0].Id, 1m, 26_313m, null, null)],
+            Installments: OneInstallment()));
+
+        Assert.Equal(64_045_842.00m, poMatched.TotalAmount);
+        Assert.Equal(64_045_842.00m, poMatched.PlanTotalAmount);
+        Assert.Equal(0m, poMatched.PriceVarianceAmount);
+        var matchedLine = Assert.Single(poMatched.Lines);
+        Assert.Equal(2_434m, matchedLine.KgPerUnit);
+        Assert.Equal(2_434m, matchedLine.PlanKgPerUnit);
+        Assert.Equal(64_045_842.00m, matchedLine.LineAmount);
+        Assert.Equal(64_045_842.00m, matchedLine.PlanLineAmount);
+        Assert.Equal(0m, matchedLine.PriceVarianceAmount);
+
+        // 2) Negotiated PoPrice = 25,000 -> LineAmount = 60,850,000.00, Variance = -3,195,842.00
+        var poNegotiated = await _orders.UpdateAsync(poMatched.Code, new UpdatePurchaseOrderRequest(
+            null, null,
+            [new(plan.Lines[0].Id, 1m, 25_000m, null, null)]));
+
+        Assert.NotNull(poNegotiated);
+        Assert.Equal(60_850_000.00m, poNegotiated!.TotalAmount);
+        Assert.Equal(64_045_842.00m, poNegotiated.PlanTotalAmount);
+        Assert.Equal(-3_195_842.00m, poNegotiated.PriceVarianceAmount);
+        var negotiatedLine = Assert.Single(poNegotiated.Lines);
+        Assert.Equal(60_850_000.00m, negotiatedLine.LineAmount);
+        Assert.Equal(-3_195_842.00m, negotiatedLine.PriceVarianceAmount);
+    }
+
+    [Fact]
+    public async Task DualModeWeightFormula_NormalItemWithoutKgPerUnit_ComputesOrderedTimesPoPrice()
+    {
+        var plan = await SeedPlanAsync(
+            qty: 10m,
+            budgetPrice: 120_000m,
+            proposalPrice: 110_000m,
+            selectedPrice: 100_000m);
+
+        // KgPerUnit = null
+        var poNull = await _orders.CreateAsync(new CreatePurchaseOrderRequest(
+            plan.Code, 1, null, null,
+            [new(plan.Lines[0].Id, 4m, 95_000m, null, null, KgPerUnit: null)],
+            Installments: OneInstallment()));
+        Assert.Equal(380_000.00m, poNull.TotalAmount);
+        Assert.Null(poNull.Lines.Single().KgPerUnit);
+
+        // KgPerUnit = 0 -> treated as non-weight item (Ordered * PoPrice)
+        var poZero = await _orders.UpdateAsync(poNull.Code, new UpdatePurchaseOrderRequest(
+            null, null,
+            [new(plan.Lines[0].Id, 4m, 95_000m, null, null, KgPerUnit: 0m)]));
+        Assert.Equal(380_000.00m, poZero!.TotalAmount);
+        Assert.Null(poZero.Lines.Single().KgPerUnit);
+    }
+
     private static List<PurchaseOrderInstallmentRequest> OneInstallment() =>
         [new(1, 100m, ["IV"])];
 
     private async Task<PurchasePlanDetailDto> SeedPlanAsync(
-        decimal qty, decimal? budgetPrice, decimal? proposalPrice, decimal? selectedPrice, decimal? purchasePrice = null)
+        decimal qty,
+        decimal? budgetPrice,
+        decimal? proposalPrice,
+        decimal? selectedPrice,
+        decimal? purchasePrice = null,
+        decimal? purchaseKgPerUnit = null)
     {
         var created = await _plans.CreateAsync(new CreatePurchasePlanRequest("DA-2L", "test"), CancellationToken.None);
         var plan = await _db.PurchasePlans.Include(p => p.Lines).FirstAsync(p => p.Code == created.Code);
+        var purchaseFactor = purchaseKgPerUnit is > 0m ? purchaseKgPerUnit.Value : 1m;
         plan.Lines.Add(new PurchasePlanLine
         {
             PlanCode = plan.Code,
@@ -357,8 +429,9 @@ public class PurchaseOrderTwoLevelApprovalAndPriceComparisonTests : IDisposable
             ProposalAmount = proposalPrice.HasValue ? proposalPrice.Value * qty : null,
             SelectedUnitPrice = selectedPrice,
             SelectedAmount = selectedPrice.HasValue ? selectedPrice.Value * qty : null,
+            PurchaseKgPerUnit = purchaseKgPerUnit,
             PurchaseUnitPrice = purchasePrice,
-            PurchaseAmount = purchasePrice.HasValue ? purchasePrice.Value * qty : null,
+            PurchaseAmount = purchasePrice.HasValue ? purchasePrice.Value * qty * purchaseFactor : null,
         });
         _plans.RecalcTotals(plan);
         await _db.SaveChangesAsync();

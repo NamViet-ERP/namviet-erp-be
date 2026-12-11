@@ -2,23 +2,26 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Hr;
+using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Hr.Domain.Entities;
 using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
+using NamViet.ERP.Modules.Identity.Infrastructure.Persistence;
 
 namespace NamViet.ERP.Api.Controllers;
 
 public record UpsertDepartmentRequest(string Code, string Name, int? ParentId, string? Block);
 public record UpsertPositionRequest(string Name, int DepartmentId, string? Level);
 public record AssignDepartmentMembersRequest(IReadOnlyList<int> EmployeeIds);
+public record AssignDepartmentUsersRequest(IReadOnlyList<Guid> UserIds);
 
 [ApiController]
 [Route("api/hr/departments")]
 [Authorize]
-public class DepartmentsController(HrDbContext db) : ControllerBase
+public class DepartmentsController(HrDbContext db, IdentityDbContext identityDb) : ControllerBase
 {
     [HttpGet]
-    [RequirePermission("hrm.members.settings.view")]
+    [RequireAnyPermission("hrm.members.settings.view", "admin.users.view:all", "admin.roles.view:all")]
     public async Task<ActionResult<IReadOnlyList<DepartmentDto>>> GetAll([FromQuery] bool activeOnly = true, CancellationToken ct = default)
     {
         var query = db.Departments
@@ -43,11 +46,18 @@ public class DepartmentsController(HrDbContext db) : ControllerBase
             .Select(g => new { DepartmentId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.DepartmentId, x => x.Count, ct);
 
-        return Ok(items.Select(d => MapDto(d, employeeCounts)));
+        var userCounts = await identityDb.Users
+            .AsNoTracking()
+            .Where(u => u.DeletedAt == null && u.DepartmentId != null && ids.Contains(u.DepartmentId.Value))
+            .GroupBy(u => u.DepartmentId!.Value)
+            .Select(g => new { DepartmentId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.DepartmentId, x => x.Count, ct);
+
+        return Ok(items.Select(d => MapDto(d, employeeCounts, userCounts)));
     }
 
     [HttpGet("{id:int}")]
-    [RequirePermission("hrm.members.settings.view")]
+    [RequireAnyPermission("hrm.members.settings.view", "admin.users.view:all", "admin.roles.view:all")]
     public async Task<ActionResult<DepartmentDto>> GetById(int id, CancellationToken ct)
     {
         var d = await db.Departments
@@ -56,13 +66,32 @@ public class DepartmentsController(HrDbContext db) : ControllerBase
             .FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null, ct);
         if (d is null) return NotFound();
 
-        var employeeCount = await db.Employees.CountAsync(e => e.DepartmentId == id, ct);
-        var counts = new Dictionary<int, int> { [id] = employeeCount };
-        return Ok(MapDto(d, counts));
+        var ids = d.Children
+            .Where(c => c.DeletedAt == null)
+            .Select(c => c.Id)
+            .Append(id)
+            .Distinct()
+            .ToList();
+
+        var employeeCounts = await db.Employees
+            .AsNoTracking()
+            .Where(e => e.DepartmentId != null && ids.Contains(e.DepartmentId.Value))
+            .GroupBy(e => e.DepartmentId!.Value)
+            .Select(g => new { DepartmentId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.DepartmentId, x => x.Count, ct);
+
+        var userCounts = await identityDb.Users
+            .AsNoTracking()
+            .Where(u => u.DeletedAt == null && u.DepartmentId != null && ids.Contains(u.DepartmentId.Value))
+            .GroupBy(u => u.DepartmentId!.Value)
+            .Select(g => new { DepartmentId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.DepartmentId, x => x.Count, ct);
+
+        return Ok(MapDto(d, employeeCounts, userCounts));
     }
 
     [HttpGet("{id:int}/employees")]
-    [RequirePermission("hrm.members.settings.view")]
+    [RequireAnyPermission("hrm.members.settings.view", "admin.users.view:all", "admin.roles.view:all")]
     public async Task<ActionResult<IReadOnlyList<DepartmentMemberDto>>> GetEmployees(int id, CancellationToken ct)
     {
         var exists = await db.Departments.AnyAsync(d => d.Id == id && d.DeletedAt == null, ct);
@@ -86,8 +115,52 @@ public class DepartmentsController(HrDbContext db) : ControllerBase
         return Ok(employees);
     }
 
+    [HttpGet("{id:int}/users")]
+    [RequireAnyPermission("hrm.members.settings.view", "admin.users.view:all", "admin.roles.view:all")]
+    public async Task<ActionResult<IReadOnlyList<DepartmentUserDto>>> GetUsers(int id, CancellationToken ct)
+    {
+        var exists = await db.Departments.AnyAsync(d => d.Id == id && d.DeletedAt == null, ct);
+        if (!exists) return NotFound();
+
+        var users = await identityDb.Users
+            .AsNoTracking()
+            .Where(u => u.DepartmentId == id && u.DeletedAt == null)
+            .OrderBy(u => u.Name)
+            .ToListAsync(ct);
+
+        var userIds = users.Select(u => u.Id).ToList();
+        var roleLookup = await (
+            from ur in identityDb.UserRoles
+            join r in identityDb.Roles on ur.RoleId equals r.Id
+            where userIds.Contains(ur.UserId)
+            select new
+            {
+                ur.UserId,
+                RoleLabel = !string.IsNullOrWhiteSpace(r.Description)
+                    ? r.Description!
+                    : WmsMapper.ToClientRoleLabel(r.Name ?? "Employee"),
+            })
+            .ToListAsync(ct);
+
+        var roleByUserId = roleLookup
+            .GroupBy(x => x.UserId)
+            .ToDictionary(g => g.Key, g => g.First().RoleLabel);
+
+        var result = users
+            .Select(u => new DepartmentUserDto(
+                u.Id,
+                u.EmployeeCode,
+                u.Name,
+                u.Email,
+                roleByUserId.GetValueOrDefault(u.Id, "Nhân viên"),
+                u.IsActive))
+            .ToList();
+
+        return Ok(result);
+    }
+
     [HttpPost]
-    [RequirePermission("hrm.members.settings.update")]
+    [RequireAnyPermission("hrm.members.settings.update", "admin.users.update", "admin.roles.update")]
     public async Task<IActionResult> Create([FromBody] UpsertDepartmentRequest request, CancellationToken ct)
     {
         var code = request.Code.Trim();
@@ -111,7 +184,7 @@ public class DepartmentsController(HrDbContext db) : ControllerBase
     }
 
     [HttpPut("{id:int}")]
-    [RequirePermission("hrm.members.settings.update")]
+    [RequireAnyPermission("hrm.members.settings.update", "admin.users.update", "admin.roles.update")]
     public async Task<IActionResult> Update(int id, [FromBody] UpsertDepartmentRequest request, CancellationToken ct)
     {
         var dept = await db.Departments.FirstOrDefaultAsync(d => d.Id == id && d.DeletedAt == null, ct);
@@ -136,7 +209,7 @@ public class DepartmentsController(HrDbContext db) : ControllerBase
 
     /// <summary>Gán một hoặc nhiều nhân viên vào phòng ban (ghi đè phòng ban hiện tại của NV).</summary>
     [HttpPost("{id:int}/employees")]
-    [RequirePermission("hrm.members.settings.update")]
+    [RequireAnyPermission("hrm.members.settings.update", "admin.users.update", "admin.roles.update")]
     public async Task<IActionResult> AssignEmployees(
         int id,
         [FromBody] AssignDepartmentMembersRequest request,
@@ -170,8 +243,63 @@ public class DepartmentsController(HrDbContext db) : ControllerBase
         return Ok(new { assigned = employees.Count, departmentId = id });
     }
 
+    /// <summary>Gán một hoặc nhiều tài khoản người dùng vào phòng ban.</summary>
+    [HttpPost("{id:int}/users")]
+    [RequireAnyPermission("hrm.members.settings.update", "admin.users.update", "admin.roles.update")]
+    public async Task<IActionResult> AssignUsers(
+        int id,
+        [FromBody] AssignDepartmentUsersRequest request,
+        CancellationToken ct)
+    {
+        var dept = await db.Departments.FirstOrDefaultAsync(d => d.Id == id && d.DeletedAt == null, ct);
+        if (dept is null) return NotFound();
+        if (!dept.IsActive)
+            return BadRequest("Không thể gán tài khoản vào phòng ban đã ngừng hoạt động.");
+
+        var ids = (request.UserIds ?? [])
+            .Where(x => x != Guid.Empty)
+            .Distinct()
+            .ToList();
+        if (ids.Count == 0)
+            return BadRequest("Chọn ít nhất một tài khoản.");
+
+        var users = await identityDb.Users
+            .Where(u => ids.Contains(u.Id) && u.DeletedAt == null)
+            .ToListAsync(ct);
+        if (users.Count != ids.Count)
+            return BadRequest("Một số tài khoản không tồn tại hoặc đã bị xóa.");
+
+        var now = DateTime.UtcNow;
+        foreach (var user in users)
+        {
+            user.DepartmentId = id;
+            user.UpdatedAt = now;
+        }
+
+        await identityDb.SaveChangesAsync(ct);
+        return Ok(new { assigned = users.Count, departmentId = id });
+    }
+
+    /// <summary>Gỡ tài khoản người dùng khỏi phòng ban.</summary>
+    [HttpDelete("{id:int}/users/{userId:guid}")]
+    [RequireAnyPermission("hrm.members.settings.update", "admin.users.update", "admin.roles.update")]
+    public async Task<IActionResult> RemoveUser(int id, Guid userId, CancellationToken ct)
+    {
+        var deptExists = await db.Departments.AnyAsync(d => d.Id == id && d.DeletedAt == null, ct);
+        if (!deptExists) return NotFound();
+
+        var user = await identityDb.Users
+            .FirstOrDefaultAsync(u => u.Id == userId && u.DepartmentId == id && u.DeletedAt == null, ct);
+        if (user is null) return NotFound();
+
+        user.DepartmentId = null;
+        user.UpdatedAt = DateTime.UtcNow;
+        await identityDb.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
     [HttpDelete("{id:int}")]
-    [RequirePermission("hrm.members.settings.update")]
+    [RequireAnyPermission("hrm.members.settings.update", "admin.users.update", "admin.roles.update")]
     public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
         var dept = await db.Departments.FirstOrDefaultAsync(d => d.Id == id && d.DeletedAt == null, ct);
@@ -184,6 +312,16 @@ public class DepartmentsController(HrDbContext db) : ControllerBase
             {
                 message = $"Không thể xóa phòng ban đang có {employeeCount} nhân viên. Hãy chuyển nhân viên sang phòng khác trước.",
                 employeeCount,
+            });
+        }
+
+        var userCount = await identityDb.Users.CountAsync(u => u.DepartmentId == id && u.DeletedAt == null, ct);
+        if (userCount > 0)
+        {
+            return Conflict(new
+            {
+                message = $"Không thể xóa phòng ban đang có {userCount} tài khoản người dùng. Hãy chuyển tài khoản sang phòng khác trước.",
+                userCount,
             });
         }
 
@@ -214,15 +352,20 @@ public class DepartmentsController(HrDbContext db) : ControllerBase
         return NoContent();
     }
 
-    private static DepartmentDto MapDto(Department d, IReadOnlyDictionary<int, int> employeeCounts)
+    private static DepartmentDto MapDto(
+        Department d,
+        IReadOnlyDictionary<int, int> employeeCounts,
+        IReadOnlyDictionary<int, int> userCounts)
     {
         employeeCounts.TryGetValue(d.Id, out var count);
+        userCounts.TryGetValue(d.Id, out var userCount);
         var children = d.Children
             .Where(c => c.DeletedAt == null)
             .Select(c =>
             {
                 employeeCounts.TryGetValue(c.Id, out var childCount);
-                return new DepartmentChildDto(c.Id, c.Code, c.Name, c.IsActive, childCount);
+                userCounts.TryGetValue(c.Id, out var childUserCount);
+                return new DepartmentChildDto(c.Id, c.Code, c.Name, c.IsActive, childCount, childUserCount);
             })
             .ToList();
 
@@ -234,7 +377,8 @@ public class DepartmentsController(HrDbContext db) : ControllerBase
             d.Block,
             d.IsActive,
             count,
-            children);
+            children,
+            userCount);
     }
 }
 
