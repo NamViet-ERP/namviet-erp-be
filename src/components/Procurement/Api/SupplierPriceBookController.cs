@@ -1,16 +1,24 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Api.Services.Storage;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Common;
+using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Purchasing;
 
 [ApiController]
 [Route("api/suppliers/price-book")]
 [Authorize]
-public class SupplierPriceBookController(ISupplierPriceBookService service) : ControllerBase
+public class SupplierPriceBookController(
+    ISupplierPriceBookService service,
+    WarehouseDbContext? db = null,
+    ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet]
     [RequirePermission("purchasing.supplier_price_book.view")]
@@ -266,4 +274,91 @@ public class SupplierPriceBookController(ISupplierPriceBookService service) : Co
         [FromBody] SupplierPriceImportCommitRequest request,
         CancellationToken ct = default) =>
         Ok(await service.CommitImportAsync(request, ct));
+
+    [HttpPost("upload-image")]
+    [RequirePermission("purchasing.supplier_price_book.create")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    public async Task<IActionResult> UploadImage(
+        IFormFile? file,
+        [FromForm] string? materialCode,
+        [FromServices] IFileStorage storage,
+        CancellationToken ct = default)
+    {
+        const int maxBytes = 10 * 1024 * 1024;
+        if (file is null || file.Length == 0)
+            return BadRequest(new { message = "File ảnh không hợp lệ hoặc rỗng." });
+
+        if (file.Length > maxBytes)
+            return BadRequest(new { message = "Kích thước ảnh tối đa là 10MB." });
+
+        await using var buffer = new MemoryStream((int)Math.Min(file.Length, maxBytes));
+        await using (var source = file.OpenReadStream())
+            await source.CopyToAsync(buffer, ct);
+
+        if (buffer.Length == 0)
+            return BadRequest(new { message = "File ảnh không hợp lệ hoặc rỗng." });
+        if (buffer.Length > maxBytes)
+            return BadRequest(new { message = "Kích thước ảnh tối đa là 10MB." });
+
+        var (isValid, validationError) = FileUploadValidator.ValidateMaterialImageBytes(
+            file.FileName,
+            file.ContentType,
+            buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        if (!isValid)
+            return BadRequest(new { message = validationError });
+
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        var contentType = string.IsNullOrWhiteSpace(file.ContentType) ? "image/jpeg" : file.ContentType;
+        var rawCode = string.IsNullOrWhiteSpace(materialCode)
+            ? "spb"
+            : System.Text.RegularExpressions.Regex.Replace(materialCode.Trim(), @"[^a-zA-Z0-9_-]", "_");
+        if (string.IsNullOrWhiteSpace(rawCode)) rawCode = "spb";
+        var relativePath = $"supplier-prices/{rawCode}_{Guid.NewGuid():N}{ext}";
+
+        buffer.Position = 0;
+        var stored = await storage.SaveAsync(buffer, relativePath, contentType, ct);
+
+        var imageUrl = $"/api/suppliers/price-book/images/{stored.StorageKey}";
+        return Ok(new { imageUrl, storageKey = stored.StorageKey });
+    }
+
+    [HttpGet("images/{*key}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetImage(
+        string key,
+        [FromServices] IFileStorage storage,
+        CancellationToken ct = default)
+    {
+        if (!StorageKeyPolicy.IsSupplierPriceImage(key))
+            return NotFound();
+
+        var stored = await storage.OpenReadAsync(key, ct);
+        if (stored is null)
+            return NotFound();
+
+        return File(stored.Stream, stored.ResolveContentType(key), enableRangeProcessing: true);
+    }
+
+    [HttpDelete("clear-all")]
+    [RequirePermission("purchasing.supplier_price_book.approve")]
+    public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
+    {
+        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+            return Forbid();
+
+        if (db is null)
+            return StatusCode(500, "WarehouseDbContext is not configured.");
+
+        var entries = await db.SupplierPriceEntries.ToListAsync(ct);
+        var total = entries.Count;
+
+        if (total == 0)
+            return Ok(new AdminClearResultDto(0, 0, 0, "Bảng giá nhà cung cấp hiện tại đang trống."));
+
+        db.SupplierPriceEntries.RemoveRange(entries);
+        await db.SaveChangesAsync(ct);
+
+        return Ok(new AdminClearResultDto(total, total, 0,
+            $"Đã dọn sạch {total} dòng giá nhà cung cấp."));
+    }
 }

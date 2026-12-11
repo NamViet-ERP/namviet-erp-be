@@ -3608,6 +3608,10 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("ImageUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<decimal?>("KgPerUnit")
                         .HasColumnType("numeric(18,4)");
 
@@ -4592,6 +4596,9 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(1000)");
 
                     b.Property<decimal?>("DefectQty")
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<decimal?>("KgPerUnit")
                         .HasColumnType("numeric(18,4)");
 
                     b.Property<string>("MaterialCode")

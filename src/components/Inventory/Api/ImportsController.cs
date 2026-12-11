@@ -394,12 +394,16 @@ public class ImportsController(
     }
 
     [HttpDelete("{id}")]
-    [RequirePermission("wms.imports.create")]
     public Task<IActionResult> Delete(string id, CancellationToken ct)
     {
         var isAdmin = AdminRoleCheck.IsAdmin(currentUser, User);
+        var canDeleteDraft = isAdmin || (currentUser?.HasPermission("wms.imports.create") ?? false);
+        var canCancelPending = isAdmin || (currentUser?.HasPermission("wms.imports.cancel_pending") ?? false);
+        if (!canDeleteDraft && !canCancelPending)
+            return Task.FromResult<IActionResult>(Forbid());
+
         return WmsVoucherControllerResponses.ExecuteDeleteAsync(
-            () => imports.DeleteAsync(id, allowPendingForAdmin: isAdmin, ct), ct);
+            () => imports.DeleteAsync(id, allowDraft: canDeleteDraft, allowPending: canCancelPending, ct), ct);
     }
 
     [HttpGet("import-template")]

@@ -1211,7 +1211,7 @@ public class ProjectsController(
         var itemQty = t.Items.Sum(i => i.Quantity);
         decimal? totalValue = t.TransactionType == TransactionType.Import
             && !PurchaseOrderReceiptService.IsIssueFromGeneralWarehouse(t)
-            ? t.Items.Sum(i => i.Quantity * i.UnitPrice)
+            ? t.Items.Sum(i => WmsMapper.ComputeTransactionLineAmount(i.Quantity, i.UnitPrice, i.KgPerUnit))
             : null;
 
         return new ProjectLedgerEntryDto(

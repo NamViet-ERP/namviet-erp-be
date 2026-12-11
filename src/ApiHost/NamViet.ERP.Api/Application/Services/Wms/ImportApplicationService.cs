@@ -26,10 +26,16 @@ public interface IImportApplicationService
         string id,
         ApproveImportRequest? request = null,
         CancellationToken ct = default);
+    Task<ImportDto?> ApproveAsync(
+        string id,
+        ApproveImportRequest? request,
+        bool allowExportEvidenceBypass,
+        CancellationToken ct = default);
     Task<ImportDto?> UnapproveAsync(string id, CancellationToken ct = default);
     Task<ImportDto?> SubmitAsync(string id, CancellationToken ct = default);
     Task<bool> DeleteAsync(string id, CancellationToken ct = default);
     Task<bool> DeleteAsync(string id, bool allowPendingForAdmin, CancellationToken ct = default);
+    Task<bool> DeleteAsync(string id, bool allowDraft, bool allowPending, CancellationToken ct = default);
     Task<ImportDto> CreateDraftFromPurchaseOrderAsync(
         string poCode,
         CreateImportFromPoRequest? request = null,
@@ -207,6 +213,7 @@ public sealed class ImportApplicationService(
                 Quantity = i.Qty,
                 PlannedQuantity = i.Qty,
                 UnitPrice = unitPrice,
+                KgPerUnit = i.KgPerUnit is > 0m ? i.KgPerUnit : null,
                 SupplierId = i.SupplierId,
                 SupplierName = ResolveLineSupplierName(i, dto.Supplier),
                 Notes = i.Notes,
@@ -226,9 +233,16 @@ public sealed class ImportApplicationService(
         return WmsMapper.ToImport(t);
     }
 
-    public async Task<ImportDto?> ApproveAsync(
+    public Task<ImportDto?> ApproveAsync(
         string id,
         ApproveImportRequest? request = null,
+        CancellationToken ct = default)
+        => ApproveAsync(id, request, allowExportEvidenceBypass: false, ct);
+
+    public async Task<ImportDto?> ApproveAsync(
+        string id,
+        ApproveImportRequest? request,
+        bool allowExportEvidenceBypass,
         CancellationToken ct = default)
     {
         var confirmOverBudget = request?.ConfirmOverBudget ?? false;
@@ -243,7 +257,13 @@ public sealed class ImportApplicationService(
             throw new DomainRuleException("Chỉ phiếu đã chốt dự kiến (Pending) mới được duyệt kho.");
 
         await stocktakeFreeze.EnsureProjectsNotFrozenAsync([t.BeneficiaryProjectCode], ct);
-        EnsureApprovalEvidence(t);
+        // Admin hoặc user có quyền duyệt không cần chứng từ được bỏ qua đánh giá/ảnh/file chứng từ.
+        var allowExportBypass = allowExportEvidenceBypass || t.IsDirectProcurement;
+        var canBypassEvidence = currentUser.IsInRole(RolePermissionTemplates.AdminRole)
+            || currentUser.HasPermission("wms.imports.approve_without_evidence")
+            || (allowExportBypass && currentUser.HasPermission("wms.exports.approve_without_evidence"));
+        if (!canBypassEvidence)
+            EnsureApprovalEvidence(t);
 
         ApplyReceiveSettlement(t, request);
         if (PurchaseOrderReceiptService.SettlesPurchaseOrder(t))
@@ -610,15 +630,24 @@ public sealed class ImportApplicationService(
     }
 
     public Task<bool> DeleteAsync(string id, CancellationToken ct = default) =>
-        DeleteAsync(id, allowPendingForAdmin: false, ct);
+        DeleteAsync(id, allowDraft: true, allowPending: false, ct);
 
-    public async Task<bool> DeleteAsync(string id, bool allowPendingForAdmin, CancellationToken ct = default)
+    public Task<bool> DeleteAsync(string id, bool allowPendingForAdmin, CancellationToken ct = default) =>
+        DeleteAsync(id, allowDraft: true, allowPending: allowPendingForAdmin, ct);
+
+    public async Task<bool> DeleteAsync(
+        string id,
+        bool allowDraft,
+        bool allowPending,
+        CancellationToken ct = default)
     {
         var t = await FindImportAsync(id, ct);
         if (t is null) return false;
         if (t.ApprovalStatus == ApprovalStatus.Approved)
             throw new DomainRuleException("Phiếu đã duyệt, không thể xóa. Admin vui lòng hủy duyệt trước.");
-        if (t.ApprovalStatus == ApprovalStatus.Pending && !allowPendingForAdmin)
+        if (t.ApprovalStatus == ApprovalStatus.Draft && !allowDraft)
+            throw new DomainRuleException("Bạn không có quyền xóa phiếu nhập kho nháp.");
+        if (t.ApprovalStatus == ApprovalStatus.Pending && !allowPending)
             throw new DomainRuleException("Chỉ phiếu nháp mới được xóa. Phiếu chờ duyệt không thể xóa.");
         if (t.ApprovalStatus != ApprovalStatus.Draft && t.ApprovalStatus != ApprovalStatus.Pending)
             throw new DomainRuleException("Chỉ phiếu nháp mới được xóa.");
@@ -789,6 +818,7 @@ public sealed class ImportApplicationService(
                 Quantity = i.Qty,
                 PlannedQuantity = i.Qty,
                 UnitPrice = i.UnitPrice,
+                KgPerUnit = i.KgPerUnit is > 0m ? i.KgPerUnit : null,
                 SupplierId = i.SupplierId,
                 SupplierName = ResolveLineSupplierName(i, dto.Supplier),
                 Notes = i.Notes,

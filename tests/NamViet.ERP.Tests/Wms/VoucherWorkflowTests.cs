@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Modules.Warehouse.Domain;
+using NamViet.ERP.SharedKernel.Authorization;
 using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Tests.Wms;
@@ -180,6 +181,55 @@ public class VoucherWorkflowTests : IDisposable
             _ctx.Imports.CreateAsync(NewPendingImport(5m)));
 
         Assert.Contains("đóng băng kiểm kê", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Import_approve_without_evidence_fails_for_regular_role_without_permission()
+    {
+        var created = await _ctx.Imports.CreateAsync(NewPendingImport(10m));
+
+        await Assert.ThrowsAsync<DomainRuleException>(() =>
+            _ctx.Imports.ApproveAsync(created.Id));
+    }
+
+    [Fact]
+    public async Task Import_approve_without_evidence_succeeds_when_user_has_import_bypass_permission()
+    {
+        var created = await _ctx.Imports.CreateAsync(NewPendingImport(10m));
+        _ctx.CurrentUser.Permissions = ["wms.imports.approve_without_evidence"];
+
+        var approved = await _ctx.Imports.ApproveAsync(created.Id);
+        Assert.NotNull(approved);
+        Assert.Equal("approved", approved.Status);
+    }
+
+    [Fact]
+    public async Task Direct_export_approve_without_evidence_succeeds_when_user_has_export_bypass_permission()
+    {
+        var createdImport = await _ctx.Imports.CreateAsync(NewPendingImport(10m) with
+        {
+            IsDirectProcurement = true,
+        });
+        var linkedExport = await _ctx.Db.WarehouseTransactions
+            .FirstAsync(t => t.TransactionType == NamViet.ERP.Modules.Warehouse.Domain.Enums.TransactionType.Export
+                && t.LinkedTicketCode == createdImport.VoucherCode);
+
+        _ctx.CurrentUser.Permissions = ["wms.exports.approve_without_evidence"];
+
+        var approvedExport = await _ctx.Exports.ApproveAsync(linkedExport.TicketCode);
+        Assert.NotNull(approvedExport);
+        Assert.Equal("approved", approvedExport.Status);
+    }
+
+    [Fact]
+    public async Task Import_approve_without_evidence_succeeds_for_admin_role()
+    {
+        var created = await _ctx.Imports.CreateAsync(NewPendingImport(10m));
+        _ctx.CurrentUser.Roles = [RolePermissionTemplates.AdminRole];
+
+        var approved = await _ctx.Imports.ApproveAsync(created.Id);
+        Assert.NotNull(approved);
+        Assert.Equal("approved", approved.Status);
     }
 
     private static CreateImportDto NewPendingImport(decimal qty) =>

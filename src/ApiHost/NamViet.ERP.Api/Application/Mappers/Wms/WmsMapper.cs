@@ -103,6 +103,9 @@ public static class WmsMapper
     public static WarehouseDto ToWarehouse(WmsWarehouse w, int totalStock, decimal totalValue) =>
         new(w.Id, w.Code, w.Name, w.Group, w.Address, w.Branch, w.Manager, totalStock, totalValue, w.Status);
 
+    public static decimal ComputeTransactionLineAmount(decimal qty, decimal unitPrice, decimal? kgPerUnit) =>
+        Math.Round(kgPerUnit is > 0m ? qty * kgPerUnit.Value * unitPrice : qty * unitPrice, 2);
+
     public static ImportDto ToImport(WarehouseTransaction t)
     {
         var items = t.Items.Select(i => new ImportItemDto(
@@ -116,7 +119,8 @@ public static class WmsMapper
             i.DefectQty,
             i.ShortageQty,
             i.DefectLineReason,
-            i.ShortageLineReason)).ToList();
+            i.ShortageLineReason,
+            i.KgPerUnit)).ToList();
         var attachments = t.Attachments
             .OrderByDescending(a => a.UploadedAt)
             .Select(a => new ImportAttachmentDto(
@@ -126,7 +130,7 @@ public static class WmsMapper
                 a.StorageKey,
                 FormatCreatedAt(a.UploadedAt)))
             .ToList();
-        var total = items.Sum(x => x.Qty * x.UnitPrice);
+        var total = items.Sum(x => ComputeTransactionLineAmount(x.Qty, x.UnitPrice, x.KgPerUnit));
         return new ImportDto(
             t.Id.ToString(), t.TicketCode, FormatDate(t.CreatedAt),
             t.SupplierName ?? t.Supplier?.SupplierName ?? "",
@@ -180,9 +184,9 @@ public static class WmsMapper
             TransactionItemHelper.ResolveUnit(i),
             i.ConstructionPhase,
             i.UnitPrice,
-            Math.Round(i.Quantity * i.UnitPrice, 2),
+            ComputeTransactionLineAmount(i.Quantity, i.UnitPrice, i.KgPerUnit),
             i.PurchasePlanLineId)).ToList();
-        var totalAmount = Math.Round(t.Items.Sum(i => i.Quantity * i.UnitPrice), 2);
+        var totalAmount = t.Items.Sum(i => ComputeTransactionLineAmount(i.Quantity, i.UnitPrice, i.KgPerUnit));
 
         return new(
             t.Id.ToString(),

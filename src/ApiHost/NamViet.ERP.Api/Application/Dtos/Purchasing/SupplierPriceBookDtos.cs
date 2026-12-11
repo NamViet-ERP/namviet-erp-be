@@ -21,6 +21,7 @@ public record SupplierPriceEntryDto(
     string? Note,
     string? RejectReason,
     string? PriceDeviationReason,
+    string? ImageUrl,
     Guid CreatedById,
     string CreatedByName,
     Guid? ApprovedById,
@@ -57,7 +58,8 @@ public record CreateSupplierPriceEntryRequest(
     string? Source = "Manual",
     string? Note = null,
     string? PriceDeviationReason = null,
-    bool AutoApprove = false);
+    bool AutoApprove = false,
+    string? ImageUrl = null);
 
 public record RejectSupplierPriceEntryRequest(
     string? RejectReason);
@@ -73,7 +75,8 @@ public record UpdateSupplierPriceEntryRequest(
     DateOnly ValidFrom,
     DateOnly? ValidTo,
     string? Note,
-    string? PriceDeviationReason);
+    string? PriceDeviationReason,
+    string? ImageUrl = null);
 
 public record SupplierPriceBookSettingsDto(
     decimal DeviationThresholdPercent = 30m,
@@ -133,7 +136,8 @@ public record SupplierPriceImportCommitRowRequest(
     DateOnly ValidFrom,
     DateOnly? ValidTo,
     string? Note,
-    string? PriceDeviationReason);
+    string? PriceDeviationReason,
+    string? ImageUrl = null);
 
 public record SupplierPriceImportCommitRequest(
     IReadOnlyList<SupplierPriceImportCommitRowRequest> Rows);

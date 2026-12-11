@@ -165,7 +165,7 @@ public sealed class ExportApplicationService(
             var importCode = t.LinkedTicketCode;
             if (string.IsNullOrWhiteSpace(importCode))
                 throw new DomainRuleException("Phiếu xuất thẳng thiếu phiếu nhận hàng liên kết.");
-            await imports.ApproveAsync(importCode, request: null, ct);
+            await imports.ApproveAsync(importCode, request: null, allowExportEvidenceBypass: true, ct);
             t = await FindExportAsync(id, ct);
             if (t is null) return null;
             var directProjectName = await ResolveProjectNameAsync(t, ct);

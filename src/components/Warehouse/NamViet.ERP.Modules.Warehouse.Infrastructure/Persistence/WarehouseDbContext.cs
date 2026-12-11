@@ -532,6 +532,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(i => i.DefectLineReason).HasMaxLength(1000);
             e.Property(i => i.ShortageLineReason).HasMaxLength(1000);
             e.Property(i => i.UnitPrice).HasColumnType("numeric(18,2)").IsRequired();
+            e.Property(i => i.KgPerUnit).HasColumnType("numeric(18,4)");
             e.Property(i => i.ConstructionPhase).HasMaxLength(255);
             e.Property(i => i.SupplierName).HasMaxLength(255);
             e.Ignore(i => i.TotalAmount);
@@ -1265,6 +1266,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(x => x.Note).HasMaxLength(2000);
             e.Property(x => x.RejectReason).HasMaxLength(500);
             e.Property(x => x.PriceDeviationReason).HasMaxLength(500);
+            e.Property(x => x.ImageUrl).HasMaxLength(500);
             e.Property(x => x.CreatedByName).HasMaxLength(200).IsRequired();
             e.Property(x => x.ApprovedByName).HasMaxLength(200);
             e.HasIndex(x => x.MaterialCode);

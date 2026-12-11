@@ -431,7 +431,7 @@ public class AdminUnapproveWmsTests : IDisposable
     {
         var imp = await _imports.CreateAsync(MakeImportDto(10m, status: "pending"));
 
-        _user.SetNonAdmin();
+        _user.SetNonAdmin("wms.imports.create");
         var access = new ProjectWarehouseAccessService(_db, _user);
         var ctrl = new ImportsController(
             _imports, null!, null!, null!, new FakeFileStorage(), access, _db, _user)
@@ -952,10 +952,10 @@ public class AdminUnapproveWmsTests : IDisposable
         public IReadOnlyList<string> Permissions { get; private set; } = [.. PermissionCatalog.All];
         public bool IsAuthenticated => true;
 
-        public void SetNonAdmin()
+        public void SetNonAdmin(params string[] permissions)
         {
             Roles = ["WarehouseKeeper"];
-            Permissions = [];
+            Permissions = permissions;
         }
 
         public bool IsInRole(string role) => Roles.Contains(role, StringComparer.OrdinalIgnoreCase);

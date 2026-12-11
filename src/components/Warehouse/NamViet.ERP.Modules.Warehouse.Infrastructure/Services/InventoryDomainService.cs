@@ -1293,6 +1293,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
                 EffectiveAt = i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt,
                 i.Quantity,
                 i.UnitPrice,
+                i.KgPerUnit,
             })
             .ToListAsync(ct);
 
@@ -1307,7 +1308,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
                     EffectiveAt = g.Max(x => x.EffectiveAt),
                     TransactionId = g.First().TransactionId,
                     TotalQty = g.Sum(x => x.Quantity),
-                    TotalCost = g.Sum(x => x.Quantity * x.UnitPrice),
+                    TotalCost = g.Sum(x => x.Quantity * (x.KgPerUnit != null && x.KgPerUnit > 0 ? x.KgPerUnit.Value : 1m) * x.UnitPrice),
                 })
                 .OrderByDescending(x => x.EffectiveAt)
                 .ThenByDescending(x => x.TransactionId)

@@ -22,7 +22,9 @@ public class WarehouseTransactionItem
     public string? DefectLineReason { get; set; }
     public string? ShortageLineReason { get; set; }
     public decimal UnitPrice { get; set; }                      // Đơn giá tại thời điểm nhập
-    public decimal TotalAmount => Quantity * UnitPrice;         // Thành tiền (tính toán)
+    /// <summary>Khối lượng quy đổi (kg / đơn vị) cho vật tư tính giá theo kg (vd: thép tấm/hình).</summary>
+    public decimal? KgPerUnit { get; set; }
+    public decimal TotalAmount => Quantity * (KgPerUnit is > 0m ? KgPerUnit.Value : 1m) * UnitPrice; // Thành tiền (tính toán)
     public string? ConstructionPhase { get; set; }              // Cấu phần thi công (Móng, Thân, Ống...)
     public string? Notes { get; set; }
     public int? SupplierId { get; set; }

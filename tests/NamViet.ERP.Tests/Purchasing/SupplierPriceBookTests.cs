@@ -1,5 +1,6 @@
 using System.Reflection;
 using ClosedXML.Excel;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
@@ -7,6 +8,7 @@ using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Controllers.Purchasing;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Authorization;
@@ -703,17 +705,183 @@ public sealed class SupplierPriceBookTests
         Assert.Equal("purchasing.supplier_price_book.view", perm!.Permission);
     }
 
-    private sealed class StubCurrentUser(Guid id, string name, IReadOnlyList<string> permissions) : ICurrentUser
+    [Fact]
+    public async Task ImageUrl_CanBeSetOnCreate_AndUpdatedOnPendingAndActive()
+    {
+        await using var db = CreateDb();
+        var (mat, sup) = await SeedMasterDataAsync(db);
+        var user = new StubCurrentUser(Guid.NewGuid(), "Approver", [
+            "purchasing.supplier_price_book.create",
+            "purchasing.supplier_price_book.approve"
+        ]);
+        var svc = new SupplierPriceBookService(db, user);
+
+        var created = await svc.CreateAsync(new CreateSupplierPriceEntryRequest(
+            MaterialCode: mat.MaterialCode,
+            SupplierId: sup.Id,
+            Unit: "Cây",
+            KgPerUnit: 12.5m,
+            UnitPrice: 250_000m,
+            ValidFrom: new DateOnly(2026, 4, 1),
+            ImageUrl: "/api/suppliers/price-book/images/supplier-prices/VT-001_1.png"));
+
+        Assert.Equal("/api/suppliers/price-book/images/supplier-prices/VT-001_1.png", created.ImageUrl);
+
+        var updatedPending = await svc.UpdateAsync(created.Id, new UpdateSupplierPriceEntryRequest(
+            SupplierId: sup.Id,
+            Unit: "Cây",
+            KgPerUnit: 12.5m,
+            UnitPrice: 260_000m,
+            Currency: "VND",
+            MinQty: null,
+            LeadTimeDays: null,
+            ValidFrom: new DateOnly(2026, 4, 1),
+            ValidTo: null,
+            Note: "Cập nhật ảnh báo giá",
+            PriceDeviationReason: null,
+            ImageUrl: "/api/suppliers/price-book/images/supplier-prices/VT-001_2.png"));
+
+        Assert.Equal("/api/suppliers/price-book/images/supplier-prices/VT-001_2.png", updatedPending.ImageUrl);
+
+        var active = await svc.ApproveAsync(created.Id);
+        var updatedActive = await svc.UpdateAsync(active.Id, new UpdateSupplierPriceEntryRequest(
+            SupplierId: active.SupplierId,
+            Unit: active.Unit,
+            KgPerUnit: active.KgPerUnit,
+            UnitPrice: active.UnitPrice,
+            Currency: active.Currency,
+            MinQty: null,
+            LeadTimeDays: null,
+            ValidFrom: active.ValidFrom,
+            ValidTo: new DateOnly(2026, 12, 31),
+            Note: "Gia hạn kèm ảnh mới",
+            PriceDeviationReason: null,
+            ImageUrl: "/api/suppliers/price-book/images/supplier-prices/VT-001_3.png"));
+
+        Assert.Equal("/api/suppliers/price-book/images/supplier-prices/VT-001_3.png", updatedActive.ImageUrl);
+        Assert.Equal(new DateOnly(2026, 12, 31), updatedActive.ValidTo);
+    }
+
+    [Fact]
+    public async Task SimplifiedExcelTemplateAndExport_ExcludeMoqAndLeadTime_AndPreviewParsesTemplate()
+    {
+        await using var db = CreateDb();
+        var (mat, sup) = await SeedMasterDataAsync(db);
+        var user = new StubCurrentUser(Guid.NewGuid(), "Cung ứng", [
+            "purchasing.supplier_price_book.create",
+            "purchasing.supplier_price_book.approve"
+        ]);
+        var svc = new SupplierPriceBookService(db, user);
+
+        // 1. Template has 9 simplified columns, without MOQ / Lead time
+        var templateBytes = svc.BuildImportTemplate();
+        using var tplMs = new MemoryStream(templateBytes);
+        using var tplWb = new XLWorkbook(tplMs);
+        var tplWs = tplWb.Worksheet("BangGiaNCC");
+        var tplHeaders = Enumerable.Range(1, tplWs.LastCellUsed()!.Address.ColumnNumber)
+            .Select(c => tplWs.Cell(1, c).GetString())
+            .ToList();
+
+        Assert.Equal(9, tplHeaders.Count);
+        Assert.DoesNotContain(tplHeaders, h => h.Contains("MOQ", StringComparison.OrdinalIgnoreCase) || h.Contains("tối thiểu", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(tplHeaders, h => h.Contains("Lead", StringComparison.OrdinalIgnoreCase) || h.Contains("Thời gian giao", StringComparison.OrdinalIgnoreCase));
+
+        // 2. Preview parses the simplified template cleanly (including matching supplier by name)
+        tplWs.Cell(2, 1).Value = mat.MaterialCode;
+        tplWs.Cell(2, 2).Value = sup.SupplierName;
+        tplWs.Cell(2, 3).Value = "Cây";
+        tplWs.Cell(2, 4).Value = 12.5m;
+        tplWs.Cell(2, 5).Value = 450_000m;
+        tplWs.Cell(2, 6).Value = "2026-05-01";
+        tplWs.Cell(2, 7).Value = "2026-12-31";
+        tplWs.Cell(2, 8).Value = "Báo giá mẫu mới";
+        tplWs.Cell(2, 9).Value = "";
+
+        using var importMs = new MemoryStream();
+        tplWb.SaveAs(importMs);
+        importMs.Position = 0;
+
+        var preview = await svc.PreviewImportAsync(importMs);
+        Assert.Equal(1, preview.TotalRows);
+        Assert.Equal(1, preview.ValidRows);
+        Assert.Equal(sup.Id, preview.Rows[0].SupplierId);
+        Assert.Equal(450_000m, preview.Rows[0].UnitPrice);
+        Assert.Equal(new DateOnly(2026, 5, 1), preview.Rows[0].ValidFrom);
+        Assert.Equal(new DateOnly(2026, 12, 31), preview.Rows[0].ValidTo);
+
+        // 3. Export omits MOQ and Lead time columns
+        await svc.CreateAsync(new CreateSupplierPriceEntryRequest(
+            mat.MaterialCode, sup.Id, "Cây", 12.5m, 450_000m, ValidFrom: new DateOnly(2026, 5, 1), AutoApprove: true));
+        var exportBytes = await svc.ExportExcelAsync(null, null, null, null, includeHistory: false);
+        using var expMs = new MemoryStream(exportBytes);
+        using var expWb = new XLWorkbook(expMs);
+        var expWs = expWb.Worksheet("SoGiaNCC");
+        var expHeaders = Enumerable.Range(1, expWs.LastCellUsed()!.Address.ColumnNumber)
+            .Select(c => expWs.Cell(1, c).GetString())
+            .ToList();
+
+        Assert.Equal(19, expHeaders.Count);
+        Assert.DoesNotContain(expHeaders, h => h.Contains("tối thiểu", StringComparison.OrdinalIgnoreCase) || h.Contains("MOQ", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(expHeaders, h => h.Contains("Thời gian giao", StringComparison.OrdinalIgnoreCase) || h.Contains("Lead", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ClearAll_RequiresAdmin_AndDeletesAllSupplierPriceEntries()
+    {
+        await using var db = CreateDb();
+        var (mat, sup) = await SeedMasterDataAsync(db);
+        var nonAdmin = new StubCurrentUser(Guid.NewGuid(), "Cung ứng", ["purchasing.supplier_price_book.approve"]);
+        var admin = new StubCurrentUser(
+            Guid.NewGuid(),
+            "Admin",
+            ["purchasing.supplier_price_book.create", "purchasing.supplier_price_book.approve"],
+            [RolePermissionTemplates.AdminRole]);
+
+        var svc = new SupplierPriceBookService(db, admin);
+        await svc.CreateAsync(new CreateSupplierPriceEntryRequest(
+            mat.MaterialCode, sup.Id, "Cây", null, 100_000m, ValidFrom: new DateOnly(2026, 1, 1), AutoApprove: true));
+        await svc.CreateAsync(new CreateSupplierPriceEntryRequest(
+            mat.MaterialCode, sup.Id, "Cây", null, 110_000m, ValidFrom: new DateOnly(2026, 2, 1)));
+
+        var nonAdminCtrl = new SupplierPriceBookController(svc, db, nonAdmin)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        Assert.IsType<ForbidResult>((await nonAdminCtrl.ClearAll()).Result);
+        Assert.Equal(2, await db.SupplierPriceEntries.CountAsync());
+
+        var adminCtrl = new SupplierPriceBookController(svc, db, admin)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        var ok = Assert.IsType<OkObjectResult>((await adminCtrl.ClearAll()).Result);
+        var dto = Assert.IsType<AdminClearResultDto>(ok.Value);
+        Assert.Equal(2, dto.TotalProcessed);
+        Assert.Equal(2, dto.HardDeletedCount);
+        Assert.Empty(await db.SupplierPriceEntries.ToListAsync());
+
+        var uploadMethod = typeof(SupplierPriceBookController).GetMethod(nameof(SupplierPriceBookController.UploadImage));
+        Assert.Equal("purchasing.supplier_price_book.create", uploadMethod?.GetCustomAttribute<RequirePermissionAttribute>()?.Permission);
+
+        var clearMethod = typeof(SupplierPriceBookController).GetMethod(nameof(SupplierPriceBookController.ClearAll));
+        Assert.Equal("purchasing.supplier_price_book.approve", clearMethod?.GetCustomAttribute<RequirePermissionAttribute>()?.Permission);
+    }
+
+    private sealed class StubCurrentUser(
+        Guid id,
+        string name,
+        IReadOnlyList<string> permissions,
+        IReadOnlyList<string>? roles = null) : ICurrentUser
     {
         public Guid Id => id;
         public string Email => "test@namviet.vn";
         public string Name => name;
         public string EmployeeCode => "NV001";
         public int? EmployeeId => 1;
-        public IReadOnlyList<string> Roles => [];
+        public IReadOnlyList<string> Roles => roles ?? [];
         public IReadOnlyList<string> Permissions => permissions;
         public bool IsAuthenticated => true;
-        public bool IsInRole(string role) => false;
+        public bool IsInRole(string role) => Roles.Contains(role, StringComparer.OrdinalIgnoreCase);
         public bool HasPermission(string permission) => permissions.Contains(permission, StringComparer.Ordinal);
     }
 }

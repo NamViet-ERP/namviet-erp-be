@@ -13,4 +13,8 @@ public static class StorageKeyPolicy
     public static bool IsMaterialImage(string? key) =>
         IsFileInDirectory(key, "materials")
         && Path.GetExtension(key!).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif";
+
+    public static bool IsSupplierPriceImage(string? key) =>
+        IsFileInDirectory(key, "supplier-prices")
+        && Path.GetExtension(key!).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif";
 }

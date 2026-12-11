@@ -42,6 +42,7 @@ public class SupplierPriceEntry : BaseEntity
     public string? Note { get; set; }
     public string? RejectReason { get; set; }
     public string? PriceDeviationReason { get; set; }
+    public string? ImageUrl { get; set; }
     public Guid CreatedById { get; set; }
     public string CreatedByName { get; set; } = string.Empty;
     public Guid? ApprovedById { get; set; }

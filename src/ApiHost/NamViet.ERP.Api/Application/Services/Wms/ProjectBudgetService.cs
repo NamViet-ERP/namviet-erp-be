@@ -105,7 +105,7 @@ public sealed class ProjectBudgetService(
                   && codes.Contains(txn.BeneficiaryProjectCode)
                   && !(txn.IsDirectProcurement && txn.WarehouseId != null && txn.WarehouseId != "")
                   && (txn.WarehouseId == null || txn.WarehouseId != factoryId)
-            select new { ProjectCode = txn.BeneficiaryProjectCode!, LineValue = item.Quantity * item.UnitPrice }
+            select new { ProjectCode = txn.BeneficiaryProjectCode!, LineValue = item.Quantity * (item.KgPerUnit != null && item.KgPerUnit > 0 ? item.KgPerUnit.Value : 1m) * item.UnitPrice }
         ).ToListAsync(ct);
 
         var directImportByCode = directImportRows
@@ -121,7 +121,7 @@ public sealed class ProjectBudgetService(
                   && txn.FromWarehouseId == factoryId
                   && txn.BeneficiaryProjectCode != null
                   && codes.Contains(txn.BeneficiaryProjectCode)
-            select new { ProjectCode = txn.BeneficiaryProjectCode!, LineValue = item.Quantity * item.UnitPrice }
+            select new { ProjectCode = txn.BeneficiaryProjectCode!, LineValue = item.Quantity * (item.KgPerUnit != null && item.KgPerUnit > 0 ? item.KgPerUnit.Value : 1m) * item.UnitPrice }
         ).ToListAsync(ct);
 
         var factoryIssuedByCode = factoryIssuedRows
@@ -137,7 +137,7 @@ public sealed class ProjectBudgetService(
                   && txn.ToWarehouseId == factoryId
                   && txn.ProjectCode != null
                   && codes.Contains(txn.ProjectCode)
-            select new { ProjectCode = txn.ProjectCode!, LineValue = item.Quantity * item.UnitPrice }
+            select new { ProjectCode = txn.ProjectCode!, LineValue = item.Quantity * (item.KgPerUnit != null && item.KgPerUnit > 0 ? item.KgPerUnit.Value : 1m) * item.UnitPrice }
         ).ToListAsync(ct);
 
         var factoryReturnedByCode = factoryReturnedRows
@@ -215,7 +215,8 @@ public sealed class ProjectBudgetService(
     }
 
     public decimal SumImportValue(WarehouseTransaction transaction) =>
-        transaction.Items.Sum(i => i.Quantity * i.UnitPrice);
+        transaction.Items.Sum(i =>
+            NamViet.ERP.Api.Application.Mappers.Wms.WmsMapper.ComputeTransactionLineAmount(i.Quantity, i.UnitPrice, i.KgPerUnit));
 
     public async Task EnsureImportApprovalWithinBudgetAsync(
         WarehouseTransaction transaction,

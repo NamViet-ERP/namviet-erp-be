@@ -22,8 +22,8 @@ internal sealed class FakeCurrentUser : ICurrentUser
     public string Name => "Test Keeper";
     public string EmployeeCode => "NV-TEST";
     public int? EmployeeId => null;
-    public IReadOnlyList<string> Roles => ["Warehouse_Keeper"];
-    public IReadOnlyList<string> Permissions => [];
+    public IReadOnlyList<string> Roles { get; set; } = ["Warehouse_Keeper"];
+    public IReadOnlyList<string> Permissions { get; set; } = [];
     public bool IsAuthenticated => true;
     public bool IsInRole(string role) => Roles.Contains(role);
     public bool HasPermission(string permission) => Permissions.Contains(permission);

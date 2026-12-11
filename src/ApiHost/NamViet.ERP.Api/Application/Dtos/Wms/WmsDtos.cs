@@ -19,7 +19,8 @@ public record ImportItemDto(
     decimal? DefectQty = null,
     decimal? ShortageQty = null,
     string? DefectLineReason = null,
-    string? ShortageLineReason = null);
+    string? ShortageLineReason = null,
+    decimal? KgPerUnit = null);
 public record ImportAttachmentDto(
     Guid Id,
     string Kind,

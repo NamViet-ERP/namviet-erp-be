@@ -213,7 +213,7 @@ public sealed class PurchasingDashboardService(
                 && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
                 && !i.Transaction.IsDirectProcurement
                 && i.Transaction.WarehouseId == factoryWarehouseId)
-            .SumAsync(i => (decimal?)(i.Quantity * i.UnitPrice), ct) ?? 0m;
+            .SumAsync(i => (decimal?)(i.Quantity * (i.KgPerUnit != null && i.KgPerUnit > 0 ? i.KgPerUnit.Value : 1m) * i.UnitPrice), ct) ?? 0m;
 
         var totalPaidAmount = await (
             from p in db.PurchasePayments.AsNoTracking()
@@ -280,7 +280,7 @@ public sealed class PurchasingDashboardService(
                 var unitPrice = i.UnitPrice > 0
                     ? i.UnitPrice
                     : wacMap.GetValueOrDefault(i.MaterialCode);
-                return i.Quantity * unitPrice;
+                return i.Quantity * (i.KgPerUnit is > 0m ? i.KgPerUnit.Value : 1m) * unitPrice;
             });
 
             if (isReturn)

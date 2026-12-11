@@ -304,6 +304,7 @@ public static class RolePermissionTemplates
         ..WmsViewOnlyPermissions,
         "wms.imports.create",
         "wms.imports.update",
+        "wms.imports.cancel_pending",
     ];
 
     /** Trưởng cung ứng: quyền cung ứng + duyệt L1 KHMH/PO + từ chối. */

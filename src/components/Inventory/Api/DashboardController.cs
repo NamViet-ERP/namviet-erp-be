@@ -56,13 +56,13 @@ public class DashboardController(WarehouseDbContext db, IWmsCatalogQueryService 
                 .Where(item => item.Transaction.CreatedAt >= start
                     && item.Transaction.CreatedAt < end
                     && item.Transaction.TransactionType == TransactionType.Import)
-                .SumAsync(item => (decimal?)(item.Quantity * item.UnitPrice), ct) ?? 0m;
+                .SumAsync(item => (decimal?)(item.Quantity * (item.KgPerUnit != null && item.KgPerUnit > 0 ? item.KgPerUnit.Value : 1m) * item.UnitPrice), ct) ?? 0m;
 
             var exportValue = await db.WarehouseTransactionItems
                 .Where(item => item.Transaction.CreatedAt >= start
                     && item.Transaction.CreatedAt < end
                     && item.Transaction.TransactionType == TransactionType.Export)
-                .SumAsync(item => (decimal?)(item.Quantity * item.UnitPrice), ct) ?? 0m;
+                .SumAsync(item => (decimal?)(item.Quantity * (item.KgPerUnit != null && item.KgPerUnit > 0 ? item.KgPerUnit.Value : 1m) * item.UnitPrice), ct) ?? 0m;
 
             result.Add(new DashboardTrendDto(
                 start.ToString("MM/yyyy"),
@@ -168,7 +168,7 @@ public class DashboardController(WarehouseDbContext db, IWmsCatalogQueryService 
                 g.Key.MaterialCode,
                 g.Key.MaterialName,
                 Qty = g.Sum(x => x.ti.Quantity),
-                Value = g.Sum(x => x.ti.Quantity * x.ti.UnitPrice)
+                Value = g.Sum(x => x.ti.Quantity * (x.ti.KgPerUnit != null && x.ti.KgPerUnit > 0 ? x.ti.KgPerUnit.Value : 1m) * x.ti.UnitPrice)
             })
             .ToListAsync(ct);
 

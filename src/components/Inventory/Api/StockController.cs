@@ -132,7 +132,7 @@ public class StockController(
             {
                 MaterialCode = g.Key,
                 TotalQty = g.Sum(x => x.Quantity),
-                TotalCost = g.Sum(x => x.Quantity * x.UnitPrice),
+                TotalCost = g.Sum(x => x.Quantity * (x.KgPerUnit != null && x.KgPerUnit > 0 ? x.KgPerUnit.Value : 1m) * x.UnitPrice),
             })
             .ToDictionaryAsync(
                 x => x.MaterialCode,

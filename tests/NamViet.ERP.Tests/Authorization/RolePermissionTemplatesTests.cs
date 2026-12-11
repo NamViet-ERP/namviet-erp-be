@@ -151,4 +151,20 @@ public class RolePermissionTemplatesTests
         Assert.Contains("purchasing.orders.approve_l2", permissions);
         Assert.Contains("purchasing.orders.reject", permissions);
     }
+
+    [Fact]
+    public void WmsImportsCancelPending_is_in_catalog_and_assigned_to_procurement_roles()
+    {
+        Assert.True(PermissionCatalog.IsValid("wms.imports.cancel_pending"));
+
+        var procurement = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementRole);
+        var procurementLead = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementLeadRole);
+        var warehouse = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.WarehouseRole);
+        var pm = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.PmRole);
+
+        Assert.Contains("wms.imports.cancel_pending", procurement);
+        Assert.Contains("wms.imports.cancel_pending", procurementLead);
+        Assert.DoesNotContain("wms.imports.cancel_pending", warehouse);
+        Assert.DoesNotContain("wms.imports.cancel_pending", pm);
+    }
 }

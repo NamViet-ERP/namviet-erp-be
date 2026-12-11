@@ -160,7 +160,8 @@ public sealed class PurchaseOrderReceiptService(
                     ReservedPending: row.PendingQty,
                     Available: row.Available,
                     UnitPrice: line.PoPrice,
-                    GeneralAvailableQty: generalAvailable);
+                    GeneralAvailableQty: generalAvailable,
+                    KgPerUnit: line.KgPerUnit);
             })
             .ToList();
 
@@ -260,7 +261,8 @@ public sealed class PurchaseOrderReceiptService(
                 UnitPrice: line.PoPrice,
                 Supplier: order.SupplierNameSnapshot ?? order.Supplier?.SupplierName,
                 SupplierId: order.SupplierId,
-                Notes: $"{PoItemNotePrefix}{line.Id}"));
+                Notes: $"{PoItemNotePrefix}{line.Id}",
+                KgPerUnit: line.KgPerUnit));
         }
 
         if (unresolved.Count > 0)
@@ -280,7 +282,8 @@ public sealed class PurchaseOrderReceiptService(
             : "";
         var projectCode = isFactoryPo ? null : order.ProjectCode;
 
-        var total = Math.Round(importItems.Sum(i => i.Qty * i.UnitPrice), 2);
+        var total = importItems.Sum(i =>
+            NamViet.ERP.Api.Application.Mappers.Wms.WmsMapper.ComputeTransactionLineAmount(i.Qty, i.UnitPrice, i.KgPerUnit));
         var supplierName = order.SupplierNameSnapshot ?? order.Supplier?.SupplierName ?? "";
         var poLabel = FormatPrefixedCode("PO", order.Code);
         var planSuffix = string.IsNullOrWhiteSpace(order.PlanCode)

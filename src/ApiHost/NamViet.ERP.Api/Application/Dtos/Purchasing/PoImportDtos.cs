@@ -11,7 +11,8 @@ public record PoImportLinePreviewDto(
     decimal Available,
     decimal UnitPrice,
     /// <summary>Tồn khả dụng kho trung tâm (tồn thực tế − giữ chỗ).</summary>
-    decimal GeneralAvailableQty = 0);
+    decimal GeneralAvailableQty = 0,
+    decimal? KgPerUnit = null);
 
 public record PoImportPreviewDto(
     string PoCode,

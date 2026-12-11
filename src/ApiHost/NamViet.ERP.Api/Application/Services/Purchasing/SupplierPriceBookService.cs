@@ -426,6 +426,7 @@ public sealed class SupplierPriceBookService(
             Source = source,
             Note = TrimOrNull(request.Note, 2000),
             PriceDeviationReason = TrimOrNull(request.PriceDeviationReason, 500),
+            ImageUrl = TrimOrNull(request.ImageUrl, 500),
             CreatedById = currentUser.Id,
             CreatedByName = actorName,
             CreatedAt = now,
@@ -507,6 +508,7 @@ public sealed class SupplierPriceBookService(
             entry.ValidTo = request.ValidTo;
             entry.Note = TrimOrNull(request.Note, 2000);
             entry.PriceDeviationReason = TrimOrNull(request.PriceDeviationReason, 500);
+            entry.ImageUrl = TrimOrNull(request.ImageUrl, 500);
             entry.UpdatedAt = now;
         }
         else if (entry.Status == SupplierPriceStatuses.Active)
@@ -516,7 +518,7 @@ public sealed class SupplierPriceBookService(
                 || request.ValidFrom != entry.ValidFrom)
             {
                 throw new DomainRuleException(
-                    "Dòng giá đang Hiệu lực chỉ cho phép gia hạn ngày hết hiệu lực, SL tối thiểu, thời gian giao hàng và ghi chú; không được sửa đơn giá, nhà cung cấp hoặc ngày bắt đầu.");
+                    "Dòng giá đang Hiệu lực chỉ cho phép gia hạn ngày hết hiệu lực, ảnh báo giá và ghi chú; không được sửa đơn giá, nhà cung cấp hoặc ngày bắt đầu.");
             }
 
             if (request.ValidTo is not null && request.ValidTo < entry.ValidFrom)
@@ -526,6 +528,7 @@ public sealed class SupplierPriceBookService(
             entry.MinQty = request.MinQty;
             entry.LeadTimeDays = request.LeadTimeDays;
             entry.Note = TrimOrNull(request.Note, 2000);
+            entry.ImageUrl = TrimOrNull(request.ImageUrl, 500);
             entry.UpdatedAt = now;
         }
         else
@@ -638,13 +641,11 @@ public sealed class SupplierPriceBookService(
             "Tên vật tư",
             "Nhà cung cấp",
             "ĐVT",
-            "Kg/ĐVT",
-            "Đơn giá",
+            "Barem (Kg/ĐVT)",
+            "Đơn giá (chưa VAT)",
             "Tiền tệ",
             "Đã gồm VAT",
             "VAT (%)",
-            "SL tối thiểu",
-            "Thời gian giao (ngày)",
             "Hiệu lực từ",
             "Hiệu lực đến",
             "Trạng thái",
@@ -680,17 +681,15 @@ public sealed class SupplierPriceBookService(
             ws.Cell(r, 8).Value = item.Currency;
             ws.Cell(r, 9).Value = item.VatIncluded ? "Có" : "Không";
             if (item.VatRate.HasValue) ws.Cell(r, 10).Value = item.VatRate.Value;
-            if (item.MinQty.HasValue) ws.Cell(r, 11).Value = item.MinQty.Value;
-            if (item.LeadTimeDays.HasValue) ws.Cell(r, 12).Value = item.LeadTimeDays.Value;
-            ws.Cell(r, 13).Value = item.ValidFrom.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            ws.Cell(r, 14).Value = item.ValidTo?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
-            ws.Cell(r, 15).Value = item.Status;
-            ws.Cell(r, 16).Value = item.Source;
-            ws.Cell(r, 17).Value = item.PriceDeviationReason ?? "";
-            ws.Cell(r, 18).Value = item.Note ?? "";
-            ws.Cell(r, 19).Value = item.CreatedByName;
-            ws.Cell(r, 20).Value = item.ApprovedByName ?? "";
-            ws.Cell(r, 21).Value = item.ApprovedAt?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "";
+            ws.Cell(r, 11).Value = item.ValidFrom.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            ws.Cell(r, 12).Value = item.ValidTo?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
+            ws.Cell(r, 13).Value = item.Status;
+            ws.Cell(r, 14).Value = item.Source;
+            ws.Cell(r, 15).Value = item.PriceDeviationReason ?? "";
+            ws.Cell(r, 16).Value = item.Note ?? "";
+            ws.Cell(r, 17).Value = item.CreatedByName;
+            ws.Cell(r, 18).Value = item.ApprovedByName ?? "";
+            ws.Cell(r, 19).Value = item.ApprovedAt?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? "";
         }
 
         ws.Columns().AdjustToContents();
@@ -764,16 +763,11 @@ public sealed class SupplierPriceBookService(
         string[] headers =
         [
             "Mã vật tư (*)",
-            "Mã NCC",
+            "Mã/Tên NCC (tuỳ chọn)",
             "ĐVT",
-            "Kg/ĐVT",
-            "Đơn giá (*)",
-            "Tiền tệ",
-            "Đã gồm VAT (Có/Không)",
-            "Thuế suất VAT (%)",
-            "SL tối thiểu",
-            "Thời gian giao (ngày)",
-            "Hiệu lực từ (YYYY-MM-DD)",
+            "Barem (Kg/ĐVT)",
+            "Đơn giá (chưa VAT) (*)",
+            "Ngày hiệu lực (YYYY-MM-DD)",
             "Hiệu lực đến (YYYY-MM-DD)",
             "Ghi chú",
             "Lý do chênh lệch giá (>30%)"
@@ -793,15 +787,10 @@ public sealed class SupplierPriceBookService(
         ws.Cell(2, 3).Value = "Cây";
         ws.Cell(2, 4).Value = 12.5m;
         ws.Cell(2, 5).Value = 450000m;
-        ws.Cell(2, 6).Value = "VND";
-        ws.Cell(2, 7).Value = "Không";
-        ws.Cell(2, 8).Value = 10m;
-        ws.Cell(2, 9).Value = 10m;
-        ws.Cell(2, 10).Value = 7;
-        ws.Cell(2, 11).Value = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        ws.Cell(2, 12).Value = "";
-        ws.Cell(2, 13).Value = "Báo giá định kỳ quý";
-        ws.Cell(2, 14).Value = "";
+        ws.Cell(2, 6).Value = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        ws.Cell(2, 7).Value = "";
+        ws.Cell(2, 8).Value = "Báo giá định kỳ quý";
+        ws.Cell(2, 9).Value = "";
 
         ws.Columns().AdjustToContents();
 
@@ -825,8 +814,14 @@ public sealed class SupplierPriceBookService(
 
         var materials = await db.Materials.AsNoTracking()
             .ToDictionaryAsync(m => m.MaterialCode, StringComparer.OrdinalIgnoreCase, ct);
-        var suppliersByCode = await db.Suppliers.AsNoTracking()
-            .ToDictionaryAsync(s => s.SupplierCode, StringComparer.OrdinalIgnoreCase, ct);
+        var allSuppliers = await db.Suppliers.AsNoTracking().ToListAsync(ct);
+        var suppliersByCode = allSuppliers
+            .GroupBy(s => s.SupplierCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var suppliersByName = allSuppliers
+            .Where(s => !string.IsNullOrWhiteSpace(s.SupplierName))
+            .GroupBy(s => s.SupplierName.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         var activePrices = await db.SupplierPriceEntries.AsNoTracking()
             .Where(x => x.Status == SupplierPriceStatuses.Active)
             .OrderByDescending(x => x.ValidFrom)
@@ -837,29 +832,30 @@ public sealed class SupplierPriceBookService(
         var settings = await GetSettingsAsync(ct);
         var thresholdRatio = settings.DeviationThresholdPercent / 100m;
 
+        var colMap = DetectImportColumns(ws.Row(1));
         var maxRow = ws.LastRowUsed()?.RowNumber() ?? 1;
         var previewRows = new List<SupplierPriceImportPreviewRowDto>();
 
         for (var r = 2; r <= maxRow; r++)
         {
             var row = ws.Row(r);
-            var materialCode = row.Cell(1).GetString().Trim();
-            var supplierCode = row.Cell(2).GetString().Trim();
-            var unitRaw = row.Cell(3).GetString().Trim();
-            var kgPerUnitRaw = row.Cell(4).GetString().Trim();
-            var unitPriceRaw = row.Cell(5).GetString().Trim();
-            var currencyRaw = row.Cell(6).GetString().Trim();
-            var vatIncRaw = row.Cell(7).GetString().Trim();
-            var vatRateRaw = row.Cell(8).GetString().Trim();
-            var minQtyRaw = row.Cell(9).GetString().Trim();
-            var leadTimeRaw = row.Cell(10).GetString().Trim();
-            var validFromRaw = row.Cell(11).GetString().Trim();
-            var validToRaw = row.Cell(12).GetString().Trim();
-            var noteRaw = row.Cell(13).GetString().Trim();
-            var deviationReasonRaw = row.Cell(14).GetString().Trim();
+            var materialCode = row.Cell(colMap.MaterialCode).GetString().Trim();
+            var supplierKey = row.Cell(colMap.Supplier).GetString().Trim();
+            var unitRaw = row.Cell(colMap.Unit).GetString().Trim();
+            var kgPerUnitRaw = row.Cell(colMap.KgPerUnit).GetString().Trim();
+            var unitPriceRaw = row.Cell(colMap.UnitPrice).GetString().Trim();
+            var currencyRaw = colMap.Currency > 0 ? row.Cell(colMap.Currency).GetString().Trim() : "";
+            var vatIncRaw = colMap.VatIncluded > 0 ? row.Cell(colMap.VatIncluded).GetString().Trim() : "";
+            var vatRateRaw = colMap.VatRate > 0 ? row.Cell(colMap.VatRate).GetString().Trim() : "";
+            var minQtyRaw = colMap.MinQty > 0 ? row.Cell(colMap.MinQty).GetString().Trim() : "";
+            var leadTimeRaw = colMap.LeadTimeDays > 0 ? row.Cell(colMap.LeadTimeDays).GetString().Trim() : "";
+            var validFromRaw = row.Cell(colMap.ValidFrom).GetString().Trim();
+            var validToRaw = row.Cell(colMap.ValidTo).GetString().Trim();
+            var noteRaw = row.Cell(colMap.Note).GetString().Trim();
+            var deviationReasonRaw = row.Cell(colMap.DeviationReason).GetString().Trim();
 
             if (string.IsNullOrWhiteSpace(materialCode)
-                && string.IsNullOrWhiteSpace(supplierCode)
+                && string.IsNullOrWhiteSpace(supplierKey)
                 && string.IsNullOrWhiteSpace(unitPriceRaw))
             {
                 continue;
@@ -877,10 +873,13 @@ public sealed class SupplierPriceBookService(
             }
 
             Supplier? supplier = null;
-            if (!string.IsNullOrWhiteSpace(supplierCode))
+            if (!string.IsNullOrWhiteSpace(supplierKey))
             {
-                if (!suppliersByCode.TryGetValue(supplierCode, out supplier))
-                    errors.Add($"Mã NCC '{supplierCode}' không tồn tại.");
+                if (!suppliersByCode.TryGetValue(supplierKey, out supplier)
+                    && !suppliersByName.TryGetValue(supplierKey, out supplier))
+                {
+                    errors.Add($"Nhà cung cấp '{supplierKey}' không tồn tại.");
+                }
             }
 
             var unit = !string.IsNullOrWhiteSpace(unitRaw)
@@ -890,13 +889,13 @@ public sealed class SupplierPriceBookService(
                 errors.Add("Đơn vị tính không được để trống.");
 
             decimal unitPrice = 0;
-            if (!TryParseDecimal(row.Cell(5), unitPriceRaw, out unitPrice) || unitPrice <= 0)
+            if (!TryParseDecimal(row.Cell(colMap.UnitPrice), unitPriceRaw, out unitPrice) || unitPrice <= 0)
                 errors.Add("Đơn giá phải lớn hơn 0.");
 
             decimal? kgPerUnit = null;
             if (!string.IsNullOrWhiteSpace(kgPerUnitRaw))
             {
-                if (TryParseDecimal(row.Cell(4), kgPerUnitRaw, out var parsedKg) && parsedKg >= 0)
+                if (TryParseDecimal(row.Cell(colMap.KgPerUnit), kgPerUnitRaw, out var parsedKg) && parsedKg >= 0)
                     kgPerUnit = parsedKg;
                 else
                     errors.Add("Kg/ĐVT không hợp lệ.");
@@ -906,25 +905,25 @@ public sealed class SupplierPriceBookService(
             var vatIncluded = ParseBool(vatIncRaw);
 
             decimal? vatRate = null;
-            if (!string.IsNullOrWhiteSpace(vatRateRaw))
+            if (colMap.VatRate > 0 && !string.IsNullOrWhiteSpace(vatRateRaw))
             {
-                if (TryParseDecimal(row.Cell(8), vatRateRaw, out var parsedVat) && parsedVat >= 0)
+                if (TryParseDecimal(row.Cell(colMap.VatRate), vatRateRaw, out var parsedVat) && parsedVat >= 0)
                     vatRate = parsedVat;
                 else
                     errors.Add("Thuế suất VAT không hợp lệ.");
             }
 
             decimal? minQty = null;
-            if (!string.IsNullOrWhiteSpace(minQtyRaw))
+            if (colMap.MinQty > 0 && !string.IsNullOrWhiteSpace(minQtyRaw))
             {
-                if (TryParseDecimal(row.Cell(9), minQtyRaw, out var parsedMin) && parsedMin >= 0)
+                if (TryParseDecimal(row.Cell(colMap.MinQty), minQtyRaw, out var parsedMin) && parsedMin >= 0)
                     minQty = parsedMin;
                 else
                     errors.Add("SL tối thiểu không hợp lệ.");
             }
 
             int? leadTimeDays = null;
-            if (!string.IsNullOrWhiteSpace(leadTimeRaw))
+            if (colMap.LeadTimeDays > 0 && !string.IsNullOrWhiteSpace(leadTimeRaw))
             {
                 if (int.TryParse(leadTimeRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedLead) && parsedLead >= 0)
                     leadTimeDays = parsedLead;
@@ -935,7 +934,7 @@ public sealed class SupplierPriceBookService(
             DateOnly? validFrom = DateOnly.FromDateTime(DateTime.UtcNow);
             if (!string.IsNullOrWhiteSpace(validFromRaw))
             {
-                if (TryParseDateOnly(row.Cell(11), validFromRaw, out var parsedFrom))
+                if (TryParseDateOnly(row.Cell(colMap.ValidFrom), validFromRaw, out var parsedFrom))
                     validFrom = parsedFrom;
                 else
                 {
@@ -947,7 +946,7 @@ public sealed class SupplierPriceBookService(
             DateOnly? validTo = null;
             if (!string.IsNullOrWhiteSpace(validToRaw))
             {
-                if (TryParseDateOnly(row.Cell(12), validToRaw, out var parsedTo))
+                if (TryParseDateOnly(row.Cell(colMap.ValidTo), validToRaw, out var parsedTo))
                     validTo = parsedTo;
                 else
                     errors.Add("Ngày hiệu lực đến không hợp lệ (định dạng YYYY-MM-DD).");
@@ -984,7 +983,7 @@ public sealed class SupplierPriceBookService(
                 MaterialCode: material?.MaterialCode ?? materialCode,
                 MaterialName: material?.MaterialName,
                 SupplierId: supplier?.Id,
-                SupplierCode: supplier?.SupplierCode ?? (string.IsNullOrWhiteSpace(supplierCode) ? null : supplierCode),
+                SupplierCode: supplier?.SupplierCode ?? (string.IsNullOrWhiteSpace(supplierKey) ? null : supplierKey),
                 SupplierName: supplier?.SupplierName,
                 Unit: unit,
                 KgPerUnit: kgPerUnit,
@@ -1299,6 +1298,7 @@ public sealed class SupplierPriceBookService(
         x.Note,
         x.RejectReason,
         x.PriceDeviationReason,
+        x.ImageUrl,
         x.CreatedById,
         x.CreatedByName,
         x.ApprovedById,
@@ -1306,4 +1306,55 @@ public sealed class SupplierPriceBookService(
         x.ApprovedAt,
         x.CreatedAt,
         x.UpdatedAt);
+
+    private sealed record ImportColumnMap(
+        int MaterialCode,
+        int Supplier,
+        int Unit,
+        int KgPerUnit,
+        int UnitPrice,
+        int Currency,
+        int VatIncluded,
+        int VatRate,
+        int MinQty,
+        int LeadTimeDays,
+        int ValidFrom,
+        int ValidTo,
+        int Note,
+        int DeviationReason);
+
+    private static ImportColumnMap DetectImportColumns(IXLRow headerRow)
+    {
+        var lastCol = headerRow.LastCellUsed()?.Address.ColumnNumber ?? 0;
+        int colMaterial = 1, colSupplier = 2, colUnit = 3, colKg = 4, colPrice = 5;
+        int colCurrency = 0, colVatInc = 0, colVatRate = 0, colMinQty = 0, colLead = 0;
+        int colFrom = 6, colTo = 7, colNote = 8, colReason = 9;
+
+        for (var c = 1; c <= lastCol; c++)
+        {
+            var raw = headerRow.Cell(c).GetString().Trim();
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var h = raw.ToLowerInvariant();
+
+            if (h.Contains("mã vật tư") || h.Contains("ma vat tu")) colMaterial = c;
+            else if (h.Contains("ncc") || h.Contains("nhà cung cấp")) colSupplier = c;
+            else if (h.Contains("barem") || h.Contains("kg/đvt") || h.Contains("kg/dvt")) colKg = c;
+            else if (h == "đvt" || h == "dvt" || h.Contains("đơn vị tính")) colUnit = c;
+            else if (h.Contains("đơn giá") || h.Contains("don gia")) colPrice = c;
+            else if (h.Contains("tiền tệ") || h.Contains("tien te")) colCurrency = c;
+            else if (h.Contains("đã gồm vat") || h.Contains("da gom vat")) colVatInc = c;
+            else if (h.Contains("thuế suất") || h.Contains("vat (%)")) colVatRate = c;
+            else if (h.Contains("sl tối thiểu") || h.Contains("moq")) colMinQty = c;
+            else if (h.Contains("thời gian giao") || h.Contains("lead time")) colLead = c;
+            else if (h.Contains("hiệu lực từ") || h.Contains("ngày hiệu lực")) colFrom = c;
+            else if (h.Contains("hiệu lực đến")) colTo = c;
+            else if (h.Contains("ghi chú")) colNote = c;
+            else if (h.Contains("chênh lệch") || h.Contains("lý do")) colReason = c;
+        }
+
+        return new ImportColumnMap(
+            colMaterial, colSupplier, colUnit, colKg, colPrice,
+            colCurrency, colVatInc, colVatRate, colMinQty, colLead,
+            colFrom, colTo, colNote, colReason);
+    }
 }

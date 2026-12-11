@@ -2,11 +2,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Purchasing;
+using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Application.Validators;
 using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
 using NamViet.ERP.Tests.Wms;
 
 namespace NamViet.ERP.Tests.Purchasing;
@@ -498,6 +500,127 @@ public class PurchaseOrderReceiptServiceTests : IDisposable
             IsActive = true,
         });
         _db.SaveChanges();
+    }
+
+    [Fact]
+    public async Task DualModeWeight_SteelPo_PropagatesKgPerUnit_ThroughPreviewDraftImportAndFactoryWac3()
+    {
+        var plan = await _plans.CreateAsync(new CreatePurchasePlanRequest("DA-TEST", "steel"), CancellationToken.None);
+        var planEntity = await _db.PurchasePlans.Include(p => p.Lines).FirstAsync(p => p.Code == plan.Code);
+        planEntity.TargetScope = PurchaseTargetScopes.Factory;
+        planEntity.TargetWarehouseId = WmsWarehouseIds.Factory;
+        planEntity.ProjectCode = null;
+        planEntity.Lines.Add(new PurchasePlanLine
+        {
+            PlanCode = planEntity.Code,
+            LineNo = 1,
+            MaterialCode = "VT-ONG",
+            ProductName = "Ống thép",
+            Unit = "Cây",
+            Quantity = 2m,
+            KgPerUnit = 2434m,
+            ProposalSupplierName = "NCC Alpha",
+            SelectedSupplierName = "NCC Alpha",
+            PurchaseStatus = PurchaseLineStatuses.NotPurchased,
+            BudgetUnitPrice = 26313m,
+            BudgetAmount = 2m * 2434m * 26313m,
+        });
+        _plans.RecalcTotals(planEntity);
+        await _db.SaveChangesAsync();
+        await _plans.SubmitAsync(planEntity.Code, CancellationToken.None);
+        await _plans.ApproveL1Async(planEntity.Code, CancellationToken.None);
+        await _plans.ApproveL2Async(planEntity.Code, CancellationToken.None);
+
+        var lineId = planEntity.Lines.First().Id;
+        var createdPo = await _orders.CreateAsync(
+            new CreatePurchaseOrderRequest(
+                planEntity.Code,
+                1,
+                null,
+                null,
+                [new CreatePurchaseOrderLineRequest(lineId, 2m, 26313m, null, null, KgPerUnit: 2434m)],
+                Installments: [new PurchaseOrderInstallmentRequest(1, 100, ["invoice"])]),
+            CancellationToken.None);
+        await _orders.ApproveAsync(createdPo.Code, CancellationToken.None);
+        var placedPo = (await _orders.PlaceAsync(createdPo.Code, CancellationToken.None))!;
+
+        var preview = await _receipt.PreviewImportFromPoAsync(placedPo.Code);
+        var previewLine = Assert.Single(preview.Lines);
+        Assert.Equal(26313m, previewLine.UnitPrice);
+        Assert.Equal(2434m, previewLine.KgPerUnit);
+
+        var inventory = new InventoryDomainService(_db);
+        var imports = new ImportApplicationService(
+            _db,
+            inventory,
+            new ProjectBudgetService(_db),
+            new StocktakeFreezeGuard(_db),
+            _user,
+            _receipt,
+            new FakePurchaseDefectApplicationService(),
+            new FakeSupplierDeliveryEvaluationService(),
+            new FakeFileStorage(),
+            new FakeActivityEventWriter());
+
+        var draft = await imports.CreateDraftFromPurchaseOrderAsync(placedPo.Code);
+        var draftItem = Assert.Single(draft.Items);
+        Assert.Equal(2434m, draftItem.KgPerUnit);
+        Assert.Equal(26313m, draftItem.UnitPrice);
+        Assert.Equal(128_091_684.00m, draft.TotalValue);
+
+        var persistedItem = await _db.WarehouseTransactionItems
+            .AsNoTracking()
+            .FirstAsync(i => i.TicketCode == draft.VoucherCode);
+        Assert.Equal(2434m, persistedItem.KgPerUnit);
+        Assert.Equal(128_091_684.00m, persistedItem.TotalAmount);
+
+        await imports.SubmitAsync(draft.Id);
+        var txn = await _db.WarehouseTransactions.FirstAsync(t => t.TicketCode == draft.VoucherCode);
+        txn.ReceiptEvaluation = "Đạt chuẩn";
+        _db.WarehouseTransactionAttachments.AddRange(
+            new WarehouseTransactionAttachment
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = txn.TicketCode,
+                Kind = "photo",
+                FileName = "steel.jpg",
+                StorageKey = "imports/steel.jpg",
+                UploadedAt = DateTime.UtcNow,
+            },
+            new WarehouseTransactionAttachment
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = txn.TicketCode,
+                Kind = "document",
+                FileName = "invoice.pdf",
+                StorageKey = "imports/invoice.pdf",
+                UploadedAt = DateTime.UtcNow,
+            });
+        await _db.SaveChangesAsync();
+
+        var approved = await imports.ApproveAsync(draft.Id);
+        Assert.NotNull(approved);
+        Assert.Equal(128_091_684.00m, approved!.TotalValue);
+        Assert.Equal(2434m, Assert.Single(approved.Items).KgPerUnit);
+
+        var wac3 = await inventory.GetFactoryWac3LotsAsync("VT-ONG");
+        Assert.Equal(2434m * 26313m, wac3);
+    }
+
+    [Fact]
+    public async Task DualModeWeight_NormalPo_NullKgPerUnit_UsesQtyTimesPoPrice()
+    {
+        var order = await SeedPlacedOrderAsync(qty: 10m, orderQty: 4m);
+
+        var preview = await _receipt.PreviewImportFromPoAsync(order.Code);
+        var previewLine = Assert.Single(preview.Lines);
+        Assert.Null(previewLine.KgPerUnit);
+        Assert.Equal(1000m, previewLine.UnitPrice);
+
+        var draftDto = await _receipt.BuildImportDraftFromPoAsync(order.Code);
+        var item = Assert.Single(draftDto.Items);
+        Assert.Null(item.KgPerUnit);
+        Assert.Equal(4000.00m, draftDto.TotalValue);
     }
 
     public void Dispose() => _db.Dispose();

@@ -69,14 +69,14 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
             .Where(i => i.Transaction!.TransactionType == TransactionType.Import)
             .Where(i => !fromUtc.HasValue || i.Transaction.CreatedAt >= fromUtc.Value)
             .Where(i => !toUtc.HasValue || i.Transaction.CreatedAt < toUtc.Value)
-            .SumAsync(i => (decimal?)(i.Quantity * i.UnitPrice), ct) ?? 0m;
+            .SumAsync(i => (decimal?)(i.Quantity * (i.KgPerUnit != null && i.KgPerUnit > 0 ? i.KgPerUnit.Value : 1m) * i.UnitPrice), ct) ?? 0m;
 
         var exportValue = await db.WarehouseTransactionItems
             .AsNoTracking()
             .Where(i => i.Transaction!.TransactionType == TransactionType.Export)
             .Where(i => !fromUtc.HasValue || i.Transaction.CreatedAt >= fromUtc.Value)
             .Where(i => !toUtc.HasValue || i.Transaction.CreatedAt < toUtc.Value)
-            .SumAsync(i => (decimal?)(i.Quantity * i.UnitPrice), ct) ?? 0m;
+            .SumAsync(i => (decimal?)(i.Quantity * (i.KgPerUnit != null && i.KgPerUnit > 0 ? i.KgPerUnit.Value : 1m) * i.UnitPrice), ct) ?? 0m;
 
         return new WmsMovementSummaryDto(importCount, importValue, exportCount, exportValue, transferCount);
     }
