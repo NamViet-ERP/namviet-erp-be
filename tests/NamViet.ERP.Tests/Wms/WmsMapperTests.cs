@@ -44,6 +44,8 @@ public class WmsMapperTests
     [InlineData("PM", "Quản lý dự án (PM)")]
     [InlineData("BOD", "Ban Giám Đốc (Giám đốc)")]
     [InlineData("Department_Manager", "Trưởng phòng")]
+    [InlineData("Procurement_Lead", "Trưởng bộ phận mua hàng")]
+    [InlineData("Procurement_Boss", "Giám đốc cung ứng")]
     public void ToClientRoleLabel_maps_labels(string role, string expected)
     {
         Assert.Equal(expected, WmsMapper.ToClientRoleLabel(role));

@@ -281,7 +281,12 @@ public sealed class ImportApplicationService(
             item.Quantity = item.AcceptedQty ?? planned;
         }
 
-        await projectBudget.EnsureImportApprovalWithinBudgetAsync(t, confirmOverBudget, ct);
+        var canViewPrices = currentUser.IsInRole(RolePermissionTemplates.AdminRole)
+            || currentUser.HasPermission("wms.prices.view");
+        await projectBudget.EnsureImportApprovalWithinBudgetAsync(
+            t,
+            confirmOverBudget: confirmOverBudget || !canViewPrices,
+            ct);
 
         t.ApprovalStatus = ApprovalStatus.Approved;
         t.WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Approved;

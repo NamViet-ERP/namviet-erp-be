@@ -108,10 +108,11 @@ public class ExportsController(
         WmsVoucherControllerResponses.ExecuteAsync(() => exports.ApproveAsync(id, ct), ct);
 
     [HttpPost("{id}/unapprove")]
-    [RequirePermission("wms.exports.approve")]
+    [RequireAnyPermission("wms.exports.unapprove", "wms.exports.approve")]
     public async Task<ActionResult<ExportDto>> Unapprove(string id, CancellationToken ct)
     {
-        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+        if (!AdminRoleCheck.IsAdmin(currentUser, User)
+            && !currentUser.HasPermission("wms.exports.unapprove"))
             return Forbid();
         return await WmsVoucherControllerResponses.ExecuteAsync(() => exports.UnapproveAsync(id, ct), ct);
     }

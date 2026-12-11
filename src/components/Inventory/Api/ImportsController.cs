@@ -257,10 +257,11 @@ public class ImportsController(
     }
 
     [HttpPost("{id}/unapprove")]
-    [RequirePermission("wms.imports.approve")]
+    [RequireAnyPermission("wms.imports.unapprove", "wms.imports.approve")]
     public async Task<ActionResult<ImportDto>> Unapprove(string id, CancellationToken ct)
     {
-        if (!AdminRoleCheck.IsAdmin(currentUser, User))
+        if (!AdminRoleCheck.IsAdmin(currentUser, User)
+            && !currentUser.HasPermission("wms.imports.unapprove"))
             return Forbid();
 
         try

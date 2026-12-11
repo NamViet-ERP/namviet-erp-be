@@ -232,6 +232,43 @@ public class VoucherWorkflowTests : IDisposable
         Assert.Equal("approved", approved.Status);
     }
 
+    [Fact]
+    public async Task Import_approve_over_budget_succeeds_for_storekeeper_without_price_permission()
+    {
+        var project = await _ctx.Db.Projects.SingleAsync(p => p.ProjectCode == "DA-TEST");
+        project.MaterialBudget = 1_000m;
+        await _ctx.Db.SaveChangesAsync();
+
+        var imports = _ctx.CreateImportServiceWithRealBudget();
+        var created = await imports.CreateAsync(NewPendingImport(10m)); // 10 * 1000 = 10,000 > 1,000
+        await _ctx.SeedImportApprovalEvidenceAsync(created.Id);
+
+        _ctx.CurrentUser.Roles = ["Warehouse_Keeper"];
+        _ctx.CurrentUser.Permissions = [];
+
+        var approved = await imports.ApproveAsync(created.Id, new ApproveImportRequest(ConfirmOverBudget: false));
+        Assert.NotNull(approved);
+        Assert.Equal("approved", approved.Status);
+    }
+
+    [Fact]
+    public async Task Import_approve_over_budget_throws_for_user_with_price_permission_when_unconfirmed()
+    {
+        var project = await _ctx.Db.Projects.SingleAsync(p => p.ProjectCode == "DA-TEST");
+        project.MaterialBudget = 1_000m;
+        await _ctx.Db.SaveChangesAsync();
+
+        var imports = _ctx.CreateImportServiceWithRealBudget();
+        var created = await imports.CreateAsync(NewPendingImport(10m)); // 10 * 1000 = 10,000 > 1,000
+        await _ctx.SeedImportApprovalEvidenceAsync(created.Id);
+
+        _ctx.CurrentUser.Roles = ["Procurement_Staff"];
+        _ctx.CurrentUser.Permissions = ["wms.prices.view"];
+
+        await Assert.ThrowsAsync<ImportBudgetExceededException>(() =>
+            imports.ApproveAsync(created.Id, new ApproveImportRequest(ConfirmOverBudget: false)));
+    }
+
     private static CreateImportDto NewPendingImport(decimal qty) =>
         new(
             VoucherCode: "",

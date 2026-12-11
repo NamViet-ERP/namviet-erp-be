@@ -277,6 +277,14 @@ internal sealed class WmsVoucherTestContext : IDisposable
         SeedBaseline();
     }
 
+    public ImportApplicationService CreateImportServiceWithRealBudget() =>
+        new(
+            Db, Inventory, new ProjectBudgetService(Db, Inventory), new StocktakeFreezeGuard(Db), CurrentUser,
+            new PurchaseOrderReceiptService(Db, new FakePurchaseWarrantyService()),
+            new FakePurchaseDefectApplicationService(),
+            new FakeSupplierDeliveryEvaluationService(),
+            new FakeFileStorage(), new FakeActivityEventWriter());
+
     public void SeedProjectStock(string materialCode, decimal actualQty)
     {
         var existing = Db.ProjectInventories

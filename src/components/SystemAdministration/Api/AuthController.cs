@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Auth;
 using NamViet.ERP.Api.Application.Mappers.Wms;
+using NamViet.ERP.Api.Application.Services.Admin;
 using NamViet.ERP.Api.Application.Services.Hr;
 using NamViet.ERP.Api.Infrastructure.Auth;
 using NamViet.ERP.Api.Infrastructure.Authorization;
@@ -26,6 +27,7 @@ namespace NamViet.ERP.Api.Controllers;
 public class AuthController(
     IMediator mediator,
     UserManager<ApplicationUser> userManager,
+    RoleManager<ApplicationRole> roleManager,
     IPermissionService permissionService,
     IEmployeeInfoProvider employeeInfo,
     IEmployeeAccountLinkSynchronizer accountLinks,
@@ -171,13 +173,16 @@ public class AuthController(
 
         department ??= linked?.DepartmentName;
 
+        var roleEntity = await roleManager.FindByNameAsync(identityRole);
+        var roleLabel = AdminRoleNaming.DisplayLabel(roleEntity?.Description, identityRole);
+
         return new AuthUserDto(
             user.Id.ToString(),
             user.UserName ?? user.Email ?? "",
             clientRole,
             user.Name,
             initials,
-            WmsMapper.ToClientRoleLabel(identityRole),
+            roleLabel,
             user.Email ?? "",
             linked?.EmployeeId.ToString(),
             linked?.ClientStatus,

@@ -60,6 +60,8 @@ public static class WmsMapper
         "Admin" => "Quản trị viên",
         "Accountant" => "Kế toán trưởng",
         "Procurement" => "Phòng mua hàng",
+        "Procurement_Lead" => "Trưởng bộ phận mua hàng",
+        "Procurement_Boss" => "Giám đốc cung ứng",
         "PM" => "Quản lý dự án (PM)",
         "HR" => "Nhân sự (HR)",
         "Staff" => "Nhân viên",

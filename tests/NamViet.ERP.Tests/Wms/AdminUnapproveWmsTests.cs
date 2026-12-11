@@ -856,6 +856,32 @@ public class AdminUnapproveWmsTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportsAndExportsUnapproveControllers_Allow_NonAdmin_WithUnapprovePermission_AndForbid_WithoutIt()
+    {
+        var access = new ProjectWarehouseAccessService(_db, _user);
+        var http = new ControllerContext { HttpContext = new DefaultHttpContext() };
+
+        var importsCtrl = new ImportsController(
+            _imports, null!, null!, null!, new FakeFileStorage(), access, _db, _user)
+        { ControllerContext = http };
+        var exportsCtrl = new ExportsController(
+            _exports, null!, null!, access, _db, _user)
+        { ControllerContext = http };
+
+        _user.SetNonAdmin(["wms.imports.approve", "wms.exports.approve"]);
+        Assert.IsType<ForbidResult>((await importsCtrl.Unapprove("missing-id", CancellationToken.None)).Result);
+        Assert.IsType<ForbidResult>((await exportsCtrl.Unapprove("missing-id", CancellationToken.None)).Result);
+
+        _user.SetNonAdmin(["wms.imports.unapprove"]);
+        Assert.IsType<NotFoundResult>((await importsCtrl.Unapprove("missing-id", CancellationToken.None)).Result);
+        Assert.IsType<ForbidResult>((await exportsCtrl.Unapprove("missing-id", CancellationToken.None)).Result);
+
+        _user.SetNonAdmin(["wms.exports.unapprove"]);
+        Assert.IsType<ForbidResult>((await importsCtrl.Unapprove("missing-id", CancellationToken.None)).Result);
+        Assert.IsType<NotFoundResult>((await exportsCtrl.Unapprove("missing-id", CancellationToken.None)).Result);
+    }
+
+    [Fact]
     public async Task ImportApplicationService_DuplicateMaterialLines_ProjectAndFactoryImports_SumOntoSingleInventoryRow()
     {
         const string dupCode = "PK-BDA-SKF-UCF 212";

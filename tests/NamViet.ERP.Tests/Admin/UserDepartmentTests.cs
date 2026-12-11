@@ -113,6 +113,7 @@ public sealed class UserDepartmentTests : IDisposable
         var dto1 = Assert.IsType<AuthUserDto>(me1.Value);
         Assert.Equal("Phòng Kho vận", dto1.Department);
         Assert.Equal(dept.Id, dto1.DepartmentId);
+        Assert.Equal("Nhân viên kho", dto1.RoleLabel);
 
         var controller2 = CreateAuthController(employeeInfo, userFallback.Id);
         var me2 = Assert.IsType<OkObjectResult>(await controller2.Me(CancellationToken.None));
@@ -300,6 +301,7 @@ public sealed class UserDepartmentTests : IDisposable
         var controller = new AuthController(
             new NoOpMediator(),
             _userManager,
+            _roleManager,
             _sp.GetRequiredService<IPermissionService>(),
             employeeInfo,
             new StubLinkSynchronizer(),
