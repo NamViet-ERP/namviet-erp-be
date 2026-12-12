@@ -1,10 +1,17 @@
 using System.Reflection;
 using System.Security.Claims;
+using FluentValidation;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
+using NamViet.ERP.Api.Application.Validators;
 using NamViet.ERP.Api.Controllers;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Modules.Warehouse.Application.DTOs;
+using NamViet.ERP.Modules.Warehouse.Domain.Entities;
+using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Authorization;
 using NamViet.ERP.SharedKernel.Interfaces;
@@ -133,5 +140,100 @@ public class ProjectsControllerAuthorizationTests
         Assert.NotNull(attr);
         Assert.Equal("wms.projects.update", attr.Permission);
         Assert.True(PermissionCatalog.IsValid(attr.Permission));
+    }
+
+    private static ProjectsController CreateController(WarehouseDbContext db, ClaimsPrincipal user) =>
+        new(
+            db,
+            null!,
+            new ProjectBudgetService(db),
+            new CreateProjectValidator(),
+            new InlineValidator<UpdateProjectRequest>())
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = user }
+            }
+        };
+
+    [Fact]
+    public async Task GetLedger_masks_TotalValue_to_null_when_user_lacks_price_visibility()
+    {
+        var options = new DbContextOptionsBuilder<WarehouseDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        using var db = new WarehouseDbContext(options);
+
+        db.Projects.Add(new Project
+        {
+            ProjectCode = "DA-2026-001",
+            ProjectName = "Dự án Hạ tầng Nam Việt"
+        });
+        db.WarehouseTransactions.Add(new WarehouseTransaction
+        {
+            TicketCode = "NK-2026-001",
+            TransactionType = TransactionType.Import,
+            ProjectCode = "DA-2026-001",
+            CreatedById = Guid.NewGuid(),
+            CreatedByName = "Nguyễn Văn A",
+            Items =
+            [
+                new WarehouseTransactionItem
+                {
+                    TicketCode = "NK-2026-001",
+                    MaterialCode = "VT-THEP-01",
+                    Quantity = 10m,
+                    PlannedQuantity = 10m,
+                    UnitPrice = 150_000m
+                }
+            ]
+        });
+        await db.SaveChangesAsync();
+
+        var warehouseKeeper = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Role, RolePermissionTemplates.WarehouseRole)],
+            "Test"));
+        var controllerWithoutPrice = CreateController(db, warehouseKeeper);
+
+        var hiddenResult = await controllerWithoutPrice.GetLedger("DA-2026-001", CancellationToken.None);
+        var hiddenOk = Assert.IsType<OkObjectResult>(hiddenResult.Result);
+        var hiddenEntries = Assert.IsType<List<ProjectLedgerEntryDto>>(hiddenOk.Value);
+        var hiddenEntry = Assert.Single(hiddenEntries);
+        Assert.Null(hiddenEntry.TotalValue);
+
+        var priceViewer = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(PermissionCatalog.ClaimType, PriceVisibility.Permission)],
+            "Test"));
+        var controllerWithPrice = CreateController(db, priceViewer);
+
+        var visibleResult = await controllerWithPrice.GetLedger("DA-2026-001", CancellationToken.None);
+        var visibleOk = Assert.IsType<OkObjectResult>(visibleResult.Result);
+        var visibleEntries = Assert.IsType<List<ProjectLedgerEntryDto>>(visibleOk.Value);
+        var visibleEntry = Assert.Single(visibleEntries);
+        Assert.Equal(1_500_000m, visibleEntry.TotalValue);
+    }
+
+    [Fact]
+    public async Task GetCostBreakdown_returns_Forbid_when_user_lacks_price_visibility()
+    {
+        var options = new DbContextOptionsBuilder<WarehouseDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        using var db = new WarehouseDbContext(options);
+
+        db.Projects.Add(new Project
+        {
+            ProjectCode = "DA-2026-001",
+            ProjectName = "Dự án Hạ tầng Nam Việt"
+        });
+        await db.SaveChangesAsync();
+
+        var userWithoutPrice = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Role, RolePermissionTemplates.WarehouseRole)],
+            "Test"));
+        var controller = CreateController(db, userWithoutPrice);
+
+        var result = await controller.GetCostBreakdown("DA-2026-001", CancellationToken.None);
+        Assert.IsType<ForbidResult>(result.Result);
     }
 }

@@ -317,6 +317,8 @@ public class ProjectsController(
     [RequireAnyPermission("wms.projects.view:all", "purchasing.plans.view")]
     public async Task<ActionResult<ProjectCostBreakdownDto>> GetCostBreakdown(string code, CancellationToken ct)
     {
+        if (!CanViewPrices())
+            return Forbid();
         var exists = await db.Projects.AsNoTracking().AnyAsync(x => x.ProjectCode == code, ct);
         if (!exists) return NotFound();
         return Ok(await projectBudget.GetProjectCostBreakdownAsync(code, ct));
@@ -416,7 +418,10 @@ public class ProjectsController(
             .OrderByDescending(t => t.CreatedAt)
             .ToListAsync(ct);
 
+        var canViewPrices = CanViewPrices();
         var entries = transactions.Select(MapLedgerEntry).ToList();
+        if (!canViewPrices)
+            entries = entries.Select(entry => entry with { TotalValue = null }).ToList();
         return Ok(entries);
     }
 
@@ -1202,6 +1207,11 @@ public class ProjectsController(
 
         return (fromPo, fromGeneral);
     }
+
+    private bool CanViewPrices() =>
+        User is not null
+            ? PriceVisibility.CanViewPrices(User)
+            : currentUser is not null && PriceVisibility.CanViewPrices(currentUser);
 
     private static string? NormalizeOptional(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
