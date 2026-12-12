@@ -6,6 +6,8 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Controllers.Wms;
+using NamViet.ERP.Modules.Warehouse.Domain.Entities;
+using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Authorization;
 
@@ -116,5 +118,35 @@ public class WmsReportsPriceVisibilityTests
         Assert.Equal(
             ["Số phiếu nhập", "Giá trị nhập", "Số phiếu xuất", "Giá trị xuất", "Số phiếu chuyển"],
             visibleLabels);
+    }
+
+    [Fact]
+    public async Task GetPendingReportAsync_uses_beneficiary_project_code_when_project_code_is_null()
+    {
+        var options = new DbContextOptionsBuilder<WarehouseDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var db = new WarehouseDbContext(options);
+
+        db.WarehouseTransactions.Add(new WarehouseTransaction
+        {
+            TicketCode = "NK-9001",
+            TransactionType = TransactionType.Import,
+            ApprovalStatus = ApprovalStatus.Pending,
+            IsDirectProcurement = false,
+            ProjectCode = null,
+            BeneficiaryProjectCode = "DA-2026-01",
+            CreatedByName = "Nguyễn Văn A",
+            CreatedAt = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc)
+        });
+        await db.SaveChangesAsync();
+
+        var service = new WmsReportService(db);
+        var report = await service.GetPendingReportAsync();
+
+        var row = Assert.Single(report.Items);
+        Assert.Equal("import", row.Kind);
+        Assert.Equal("NK-9001", row.VoucherCode);
+        Assert.Equal("DA-2026-01", row.Project);
     }
 }

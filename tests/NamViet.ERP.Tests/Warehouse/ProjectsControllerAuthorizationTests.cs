@@ -125,7 +125,7 @@ public class ProjectsControllerAuthorizationTests
     }
 
     [Fact]
-    public void UpdateWarehouseConfig_requires_wms_projects_update_permission()
+    public void UpdateWarehouseConfig_requires_wms_warehouse_projects_update_permission()
     {
         var method = typeof(ProjectsController).GetMethod(
             nameof(ProjectsController.UpdateWarehouseConfig),
@@ -138,8 +138,12 @@ public class ProjectsControllerAuthorizationTests
 
         var attr = method.GetCustomAttribute<RequirePermissionAttribute>();
         Assert.NotNull(attr);
-        Assert.Equal("wms.projects.update", attr.Permission);
+        Assert.Equal("wms.warehouse_projects.update", attr.Permission);
+        Assert.NotEqual("wms.projects.update", attr.Permission);
         Assert.True(PermissionCatalog.IsValid(attr.Permission));
+
+        Assert.Contains("wms.warehouse_projects.update", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.AdminRole));
+        Assert.DoesNotContain("wms.warehouse_projects.update", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.WarehouseRole));
     }
 
     private static ProjectsController CreateController(WarehouseDbContext db, ClaimsPrincipal user) =>

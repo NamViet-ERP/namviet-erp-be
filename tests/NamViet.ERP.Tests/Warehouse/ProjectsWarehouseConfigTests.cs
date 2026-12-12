@@ -1,5 +1,7 @@
+using System.Security.Claims;
 using System.Text.Json;
 using FluentValidation;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Services.Wms;
@@ -8,6 +10,7 @@ using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Authorization;
 
 namespace NamViet.ERP.Tests.Warehouse;
 
@@ -28,7 +31,18 @@ public class ProjectsWarehouseConfigTests : IDisposable
             null!,
             new ProjectBudgetService(_db),
             new InlineValidator<CreateProjectRequest>(),
-            new InlineValidator<UpdateProjectRequest>());
+            new InlineValidator<UpdateProjectRequest>())
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                        [new Claim(PermissionCatalog.ClaimType, PriceVisibility.Permission)],
+                        "Test"))
+                }
+            }
+        };
     }
 
     public void Dispose()
@@ -422,5 +436,75 @@ public class ProjectsWarehouseConfigTests : IDisposable
         Assert.Equal(2, dto.WarehouseKeepers.Count);
         Assert.Contains(dto.WarehouseKeepers, k => k.UserId == initialKeeperId && k.DisplayName == "Phạm Quốc Bảo (Cập nhật)");
         Assert.Contains(dto.WarehouseKeepers, k => k.UserId == addedKeeperId && k.DisplayName == "Ngô Quang Huy");
+    }
+
+    [Fact]
+    public async Task UpdateWarehouseConfig_returns_Forbid_when_material_budget_is_set_without_price_visibility()
+    {
+        await SeedProjectAsync();
+        var controllerWithoutPrice = new ProjectsController(
+            _db,
+            null!,
+            new ProjectBudgetService(_db),
+            new InlineValidator<CreateProjectRequest>(),
+            new InlineValidator<UpdateProjectRequest>())
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                        [new Claim(PermissionCatalog.ClaimType, "wms.warehouse_projects.update")],
+                        "Test"))
+                }
+            }
+        };
+
+        var request = new UpdateProjectWarehouseConfigRequest(
+            WarehouseKeepers: null,
+            MaterialBudget: 999_000_000m);
+
+        var actionResult = await controllerWithoutPrice.UpdateWarehouseConfig("DA-2026-002", request, CancellationToken.None);
+
+        Assert.IsType<ForbidResult>(actionResult.Result);
+        var project = await _db.Projects.FirstAsync(p => p.ProjectCode == "DA-2026-002");
+        Assert.Equal(500_000_000m, project.MaterialBudget);
+    }
+
+    [Fact]
+    public async Task UpdateWarehouseConfig_allows_updating_keepers_without_price_visibility_when_budget_is_null()
+    {
+        await SeedProjectAsync();
+        var newKeeperId = Guid.NewGuid();
+        var controllerWithoutPrice = new ProjectsController(
+            _db,
+            null!,
+            new ProjectBudgetService(_db),
+            new InlineValidator<CreateProjectRequest>(),
+            new InlineValidator<UpdateProjectRequest>())
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                        [new Claim(PermissionCatalog.ClaimType, "wms.warehouse_projects.update")],
+                        "Test"))
+                }
+            }
+        };
+
+        var request = new UpdateProjectWarehouseConfigRequest(
+            WarehouseKeepers: [new ProjectWarehouseKeeperDto(newKeeperId, "Trần Văn Minh")],
+            MaterialBudget: null);
+
+        var actionResult = await controllerWithoutPrice.UpdateWarehouseConfig("DA-2026-002", request, CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(actionResult.Result);
+        var dto = Assert.IsType<ProjectDto>(ok.Value);
+        Assert.NotNull(dto.WarehouseKeepers);
+        var keeper = Assert.Single(dto.WarehouseKeepers);
+        Assert.Equal(newKeeperId, keeper.UserId);
+        Assert.Equal("Trần Văn Minh", keeper.DisplayName);
     }
 }

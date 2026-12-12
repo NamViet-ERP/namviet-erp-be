@@ -736,12 +736,17 @@ public class ProjectsController(
     }
 
     [HttpPatch("{code}/warehouse-config")]
-    [RequirePermission("wms.projects.update")]
+    [RequirePermission("wms.warehouse_projects.update")]
     public async Task<ActionResult<ProjectDto>> UpdateWarehouseConfig(
         string code,
         [FromBody] UpdateProjectWarehouseConfigRequest request,
         CancellationToken ct = default)
     {
+        if (request.MaterialBudget.HasValue && !CanViewPrices())
+        {
+            return Forbid();
+        }
+
         var project = await db.Projects.FirstOrDefaultAsync(p => p.ProjectCode == code, ct);
         if (project is null) return NotFound();
 

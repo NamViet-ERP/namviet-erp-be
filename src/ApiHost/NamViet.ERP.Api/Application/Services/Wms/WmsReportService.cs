@@ -127,7 +127,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 t.TicketCode,
                 t.CreatedAt.ToString("dd/MM/yyyy"),
                 t.CreatedByName,
-                t.ProjectCode))
+                t.BeneficiaryProjectCode ?? t.ProjectCode))
             .ToListAsync(ct);
 
         var pendingExports = await db.WarehouseTransactions
@@ -141,7 +141,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 t.TicketCode,
                 t.CreatedAt.ToString("dd/MM/yyyy"),
                 t.CreatedByName,
-                t.ProjectCode))
+                t.BeneficiaryProjectCode ?? t.ProjectCode))
             .ToListAsync(ct);
 
         var pendingTransfers = await db.WarehouseTransactions
@@ -155,7 +155,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 t.TicketCode,
                 t.CreatedAt.ToString("dd/MM/yyyy"),
                 t.CreatedByName,
-                t.ProjectCode))
+                t.BeneficiaryProjectCode ?? t.ProjectCode))
             .ToListAsync(ct);
 
         var pendingStocktakes = await db.Stocktakes
