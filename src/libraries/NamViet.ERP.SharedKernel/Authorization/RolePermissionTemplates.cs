@@ -72,6 +72,7 @@ public static class RolePermissionTemplates
     private static readonly string[] WmsViewOnlyPermissions =
     [
         "wms.dashboard.view",
+        "wms.warehouse_projects.view",
         "wms.stock.view:all",
         "wms.projects.view:all",
         "wms.materials.view:all",
@@ -183,6 +184,7 @@ public static class RolePermissionTemplates
     [
         ..CorePermissions,
         "wms.dashboard.view",
+        "wms.warehouse_projects.view",
         "wms.stock.view:all",
         "wms.projects.view:all",
         "wms.projects.create",

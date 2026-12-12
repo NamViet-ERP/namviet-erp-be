@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.SharedKernel.Authorization;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
@@ -15,7 +16,11 @@ public class WmsReportsController(IWmsReportService reports) : ControllerBase
     [RequirePermission("wms.reports.view:all")]
     public async Task<ActionResult<WmsMovementSummaryDto>> MovementSummary(
         [FromQuery] DateOnly? dateFrom, [FromQuery] DateOnly? dateTo, CancellationToken ct)
-        => Ok(await reports.GetMovementSummaryAsync(dateFrom, dateTo, ct));
+    {
+        var summary = await reports.GetMovementSummaryAsync(dateFrom, dateTo, ct);
+        var canViewPrices = PriceVisibility.CanViewPrices(User);
+        return Ok(canViewPrices ? summary : summary with { ImportValue = 0m, ExportValue = 0m });
+    }
 
     [HttpGet("stock")]
     [RequirePermission("wms.reports.view:all")]
@@ -34,7 +39,8 @@ public class WmsReportsController(IWmsReportService reports) : ControllerBase
         [FromQuery] DateOnly? dateFrom, [FromQuery] DateOnly? dateTo, CancellationToken ct)
     {
         var summary = await reports.GetMovementSummaryAsync(dateFrom, dateTo, ct);
-        var bytes = reports.BuildMovementSummaryWorkbook(summary);
+        var canViewPrices = PriceVisibility.CanViewPrices(User);
+        var bytes = reports.BuildMovementSummaryWorkbook(summary, canViewPrices);
         return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "bao-cao-nhap-xuat.xlsx");
     }

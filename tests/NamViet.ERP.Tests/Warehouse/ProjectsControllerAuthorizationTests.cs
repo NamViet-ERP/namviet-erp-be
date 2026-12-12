@@ -52,6 +52,26 @@ public class ProjectsControllerAuthorizationTests
     }
 
     [Theory]
+    [InlineData(nameof(ProjectsController.GetAll))]
+    [InlineData(nameof(ProjectsController.GetById))]
+    [InlineData(nameof(ProjectsController.GetInventory))]
+    [InlineData(nameof(ProjectsController.GetLedger))]
+    public void Project_warehouse_view_actions_allow_wms_warehouse_projects_view(string actionName)
+    {
+        var method = typeof(ProjectsController).GetMethod(actionName);
+        Assert.NotNull(method);
+
+        var anyAttr = method.GetCustomAttribute<RequireAnyPermissionAttribute>();
+        Assert.NotNull(anyAttr);
+
+        var policy = anyAttr.Policy;
+        Assert.NotNull(policy);
+        Assert.Contains("wms.projects.view:all", policy);
+        Assert.Contains("wms.warehouse_projects.view", policy);
+        Assert.DoesNotContain("wms.stock.view:all", policy);
+    }
+
+    [Theory]
     [InlineData("Kho hàng", true)]
     [InlineData("Kho hang", true)]
     [InlineData("Thủ kho", true)]

@@ -17,7 +17,7 @@ public interface IWmsReportService
 
     Task<WmsPendingReportDto> GetPendingReportAsync(CancellationToken ct = default);
 
-    byte[] BuildMovementSummaryWorkbook(WmsMovementSummaryDto summary);
+    byte[] BuildMovementSummaryWorkbook(WmsMovementSummaryDto summary, bool includeValues = true);
     byte[] BuildStockReportWorkbook(IReadOnlyList<WmsStockReportRowDto> rows);
     byte[] BuildPendingReportWorkbook(WmsPendingReportDto report);
 }
@@ -192,18 +192,23 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         return new WmsPendingReportDto(importCount, exportCount, transferCount, stocktakeCount, items);
     }
 
-    public byte[] BuildMovementSummaryWorkbook(WmsMovementSummaryDto summary) =>
-        BuildWorkbook(
-            "Nhap xuat",
-            MovementHeaders,
-            new[]
-            {
-                new object?[] { "Số phiếu nhập", summary.ImportCount },
-                new object?[] { "Giá trị nhập", summary.ImportValue },
-                new object?[] { "Số phiếu xuất", summary.ExportCount },
-                new object?[] { "Giá trị xuất", summary.ExportValue },
-                new object?[] { "Số phiếu chuyển", summary.TransferCount },
-            });
+    public byte[] BuildMovementSummaryWorkbook(WmsMovementSummaryDto summary, bool includeValues = true)
+    {
+        var rows = new List<object?[]>
+        {
+            new object?[] { "Số phiếu nhập", summary.ImportCount },
+        };
+        if (includeValues)
+            rows.Add(new object?[] { "Giá trị nhập", summary.ImportValue });
+
+        rows.Add(new object?[] { "Số phiếu xuất", summary.ExportCount });
+        if (includeValues)
+            rows.Add(new object?[] { "Giá trị xuất", summary.ExportValue });
+
+        rows.Add(new object?[] { "Số phiếu chuyển", summary.TransferCount });
+
+        return BuildWorkbook("Nhap xuat", MovementHeaders, rows);
+    }
 
     public byte[] BuildStockReportWorkbook(IReadOnlyList<WmsStockReportRowDto> rows) =>
         BuildWorkbook(

@@ -132,7 +132,7 @@ public class ProjectsController(
     }
 
     [HttpGet]
-    [RequireAnyPermission("wms.projects.view:all", "purchasing.plans.create", "purchasing.plans.view")]
+    [RequireAnyPermission("wms.projects.view:all", "wms.warehouse_projects.view", "purchasing.plans.create", "purchasing.plans.view")]
     public async Task<ActionResult<PagedResult<ProjectDto>>> GetAll(
         [FromQuery] int page = 1, [FromQuery] int pageSize = 20,
         [FromQuery] string? search = null, [FromQuery] string? status = null,
@@ -303,7 +303,7 @@ public class ProjectsController(
     }
 
     [HttpGet("{code}")]
-    [RequireAnyPermission("wms.projects.view:all", "purchasing.plans.create", "purchasing.plans.view")]
+    [RequireAnyPermission("wms.projects.view:all", "wms.warehouse_projects.view", "purchasing.plans.create", "purchasing.plans.view")]
     public async Task<ActionResult<ProjectDto>> GetById(string code, CancellationToken ct)
     {
         var p = await db.Projects.FirstOrDefaultAsync(x => x.ProjectCode == code, ct);
@@ -323,7 +323,7 @@ public class ProjectsController(
     }
 
     [HttpGet("{code}/inventory")]
-    [RequirePermission("wms.projects.view:all")]
+    [RequireAnyPermission("wms.projects.view:all", "wms.warehouse_projects.view")]
     public async Task<ActionResult<List<ProjectInventoryDto>>> GetInventory(string code, CancellationToken ct)
     {
         var pendingHl = await inventory.GetPendingStockDefectQtyByMaterialAsync(code, null, ct);
@@ -399,7 +399,7 @@ public class ProjectsController(
     }
 
     [HttpGet("{code}/ledger")]
-    [RequirePermission("wms.projects.view:all")]
+    [RequireAnyPermission("wms.projects.view:all", "wms.warehouse_projects.view")]
     public async Task<ActionResult<List<ProjectLedgerEntryDto>>> GetLedger(string code, CancellationToken ct)
     {
         if (!await db.Projects.AnyAsync(p => p.ProjectCode == code, ct))

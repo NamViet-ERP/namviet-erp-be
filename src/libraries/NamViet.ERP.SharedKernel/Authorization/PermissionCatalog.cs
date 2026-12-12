@@ -48,6 +48,7 @@ public static class PermissionCatalog
 
         // WMS
         new("wms.dashboard.view", "WMS", "Dashboard", "Xem tổng quan kho"),
+        new("wms.warehouse_projects.view", "WMS", "WarehouseProjects", "Xem kho dự án"),
         new("wms.stock.view:all", "WMS", "Stock", "Xem tồn kho"),
         new("wms.projects.view:all", "WMS", "Projects", "Xem danh sách dự án"),
         new("wms.projects.create", "WMS", "Projects", "Tạo dự án"),
