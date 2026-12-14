@@ -21,7 +21,7 @@ public class PurchasePriceBookController(
     ICurrentUser? currentUser = null) : ControllerBase
 {
     [HttpGet("items")]
-    [RequirePermission("purchasing.pricebook.view")]
+    [RequirePermission("purchasing.pricebook.items.view")]
     public async Task<ActionResult<IReadOnlyList<PriceBookItemDto>>> Items(
         [FromQuery] string? search,
         [FromQuery] int? categoryId,
@@ -31,7 +31,7 @@ public class PurchasePriceBookController(
         Ok(await priceBook.ListItemsAsync(search, categoryId, fromDate, toDate, ct));
 
     [HttpGet("items/{code}")]
-    [RequirePermission("purchasing.pricebook.view")]
+    [RequirePermission("purchasing.pricebook.items.view")]
     public async Task<ActionResult<PriceBookItemDetailDto>> Item(string code, CancellationToken ct)
     {
         var row = await priceBook.GetItemAsync(code, ct);
@@ -39,7 +39,7 @@ public class PurchasePriceBookController(
     }
 
     [HttpGet("item")]
-    [RequirePermission("purchasing.pricebook.view")]
+    [RequirePermission("purchasing.pricebook.items.view")]
     public async Task<ActionResult<PriceBookItemDetailDto>> ItemByQuery(
         [FromQuery] string code,
         CancellationToken ct)
@@ -52,7 +52,7 @@ public class PurchasePriceBookController(
     }
 
     [HttpGet("matrix")]
-    [RequirePermission("purchasing.pricebook.view")]
+    [RequirePermission("purchasing.pricebook.matrix.view")]
     public async Task<ActionResult<PriceBookMatrixDto>> Matrix(
         [FromQuery] int categoryId, CancellationToken ct)
     {
@@ -67,12 +67,12 @@ public class PurchasePriceBookController(
     }
 
     [HttpGet("categories")]
-    [RequirePermission("purchasing.pricebook.view")]
+    [RequirePermission("purchasing.pricebook.groups.view")]
     public async Task<ActionResult<IReadOnlyList<PriceBookCategoryRowDto>>> Categories(CancellationToken ct) =>
         Ok(await priceBook.CategoriesAsync(ct));
 
     [HttpGet("margins")]
-    [RequirePermission("purchasing.pricebook.view")]
+    [RequirePermission("purchasing.pricebook.margins.view")]
     public async Task<ActionResult<IReadOnlyList<PriceBookMarginRowDto>>> Margins(CancellationToken ct) =>
         Ok(await priceBook.MarginsAsync(ct));
 
@@ -92,7 +92,7 @@ public class PurchasePriceBookController(
     }
 
     [HttpGet("estimates")]
-    [RequirePermission("purchasing.pricebook.view")]
+    [RequirePermission("purchasing.pricebook.estimates.view")]
     public async Task<ActionResult<IReadOnlyList<PriceBookEstimateRowDto>>> Estimates(CancellationToken ct) =>
         Ok(await priceBook.EstimatesAsync(ct));
 

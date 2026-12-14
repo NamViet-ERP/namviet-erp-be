@@ -48,23 +48,53 @@ public sealed partial class PurchaseOrderService
         var relative =
             $"purchasing/orders/{installment.PoCode}/installments/{stageNumber}/{normalizedDocType}/{Guid.NewGuid():N}{ext}";
         var stored = await fileStorage.SaveAsync(content, relative, contentType, ct);
+        var now = DateTime.UtcNow;
+        var safeFileName = Path.GetFileName(fileName);
+        var uploadedByName = currentUser.IsAuthenticated ? currentUser.Name : null;
+
         var document = new PurchaseOrderInstallmentDocument
         {
             InstallmentId = installment.Id,
             DocType = normalizedDocType,
-            FileName = Path.GetFileName(fileName),
+            FileName = safeFileName,
             ContentType = string.IsNullOrWhiteSpace(contentType)
                 ? "application/octet-stream"
                 : contentType.Trim(),
             StoragePath = stored.StorageKey,
-            UploadedAt = DateTime.UtcNow,
-            UploadedByName = currentUser.IsAuthenticated ? currentUser.Name : null,
+            UploadedAt = now,
+            UploadedByName = uploadedByName,
         };
         installment.Documents.Add(document);
-        installment.PurchaseOrder.UpdatedAt = DateTime.UtcNow;
+
+        db.PurchaseOrderAttachments.Add(new PurchaseOrderAttachment
+        {
+            PoCode = installment.PoCode,
+            DocType = MapInstallmentDocTypeToAttachmentDocType(normalizedDocType),
+            FileName = safeFileName,
+            StorageKey = stored.StorageKey,
+            UploadedAt = now,
+            UploadedByName = uploadedByName,
+        });
+
+        installment.PurchaseOrder.UpdatedAt = now;
         await db.SaveChangesAsync(ct);
         return ToInstallmentDocumentDto(document);
     }
+
+    private static string MapInstallmentDocTypeToAttachmentDocType(string normalizedDocType) =>
+        normalizedDocType.Trim().ToUpperInvariant() switch
+        {
+            "CO" => PurchaseOrderAttachmentDocTypes.Co,
+            "CQ" => PurchaseOrderAttachmentDocTypes.Cq,
+            "CNXK" => PurchaseOrderAttachmentDocTypes.Cnxk,
+            "BBGH" => PurchaseOrderAttachmentDocTypes.Bbgh,
+            "BBNT" => PurchaseOrderAttachmentDocTypes.Bbnt,
+            "TOKHAI" => PurchaseOrderAttachmentDocTypes.Tokhai,
+            "IV" or "HD" or "INVOICE" => PurchaseOrderAttachmentDocTypes.Invoice,
+            "PL" => PurchaseOrderAttachmentDocTypes.Pl,
+            "CONTRACT" or "HOPDONG" => PurchaseOrderAttachmentDocTypes.Contract,
+            _ => PurchaseOrderAttachmentDocTypes.Other,
+        };
 
     public async Task<PurchaseOrderInstallmentDocumentDto?> GetInstallmentDocumentAsync(
         string code, int stageNumber, int documentId, CancellationToken ct = default)

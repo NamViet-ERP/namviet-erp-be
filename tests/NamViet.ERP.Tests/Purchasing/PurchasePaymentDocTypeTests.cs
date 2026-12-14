@@ -314,6 +314,192 @@ public sealed class PurchasePaymentDocTypeTests : IDisposable
     }
 
     [Fact]
+    public async Task UploadInstallmentDocumentAsync_AcceptsJpgAndPngImagesForBbgh_AndPersistsMetadata()
+    {
+        var user = new FakeCurrentUser();
+        var plans = new PurchasePlanService(
+            _db, new PurchasePlanCodeGenerator(_db), user, new FakeActivityEventWriter(),
+            new CreatePurchasePlanRequestValidator(), new UpdatePurchasePlanRequestValidator());
+        var orders = new PurchaseOrderService(
+            _db, new PurchaseOrderCodeGenerator(_db), plans, user, new FakeActivityEventWriter(),
+            new FakeFileStorage(),
+            new CreatePurchaseOrderRequestValidator(), new UpdatePurchaseOrderRequestValidator());
+
+        _db.Projects.Add(new Project
+        {
+            ProjectCode = "DA-BBGH-IMG",
+            ProjectName = "Dự án ảnh BBGH",
+            PmName = "PM",
+            StartDate = new DateOnly(2026, 12, 1),
+            Status = ProjectStatus.Active,
+        });
+        _db.Suppliers.Add(new Supplier
+        {
+            Id = 202,
+            SupplierCode = "NCC-BBGH",
+            SupplierName = "NCC Giao hàng",
+            MaxDebtDays = 30,
+            ApprovalStatus = SupplierApprovalStatuses.Approved,
+        });
+        _db.Materials.Add(new Material
+        {
+            MaterialCode = "VT-BBGH",
+            MaterialName = "Ống thép D114",
+            CategoryId = 1,
+            Unit = "Cây",
+            IsActive = true,
+        });
+        await _db.SaveChangesAsync();
+
+        var createdPlan = await plans.CreateAsync(new CreatePurchasePlanRequest("DA-BBGH-IMG", "test bbgh image"));
+        var plan = await _db.PurchasePlans.Include(p => p.Lines).FirstAsync(p => p.Code == createdPlan.Code);
+        plan.Lines.Add(new PurchasePlanLine
+        {
+            PlanCode = plan.Code,
+            LineNo = 1,
+            MaterialCode = "VT-BBGH",
+            ProductName = "Ống thép D114",
+            Unit = "Cây",
+            Quantity = 20,
+            ProposalSupplierName = "NCC Giao hàng",
+            SelectedSupplierName = "NCC Giao hàng",
+            PurchaseStatus = PurchaseLineStatuses.NotPurchased,
+            BudgetUnitPrice = 200_000,
+            BudgetAmount = 4_000_000,
+        });
+        plans.RecalcTotals(plan);
+        await _db.SaveChangesAsync();
+        await plans.SubmitAsync(plan.Code);
+        await plans.ApproveL1Async(plan.Code);
+        await plans.ApproveL2Async(plan.Code);
+
+        var po = await orders.CreateAsync(new CreatePurchaseOrderRequest(
+            PlanCode: plan.Code,
+            SupplierId: 202,
+            OrderDate: null,
+            Note: null,
+            Lines: [new CreatePurchaseOrderLineRequest(plan.Lines.First().Id, 20, 200_000, null, null)],
+            Installments: [new PurchaseOrderInstallmentRequest(1, 100m, ["BBGH"])]));
+
+        await orders.ApproveAsync(po.Code);
+
+        using var jpgStream = new MemoryStream([0xFF, 0xD8, 0xFF, 0xE0]);
+        var jpgDoc = await orders.UploadInstallmentDocumentAsync(
+            po.Code, 1, "bbgh", "bbgh-mat-truoc.jpg", "image/jpeg", jpgStream);
+        Assert.NotNull(jpgDoc);
+        Assert.Equal("BBGH", jpgDoc.DocType);
+        Assert.Equal("bbgh-mat-truoc.jpg", jpgDoc.FileName);
+        Assert.Equal("image/jpeg", jpgDoc.ContentType);
+
+        using var pngStream = new MemoryStream([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        var pngDoc = await orders.UploadInstallmentDocumentAsync(
+            po.Code, 1, "BBGH", "bbgh-ky-nhan.png", "image/png", pngStream);
+        Assert.NotNull(pngDoc);
+        Assert.Equal("BBGH", pngDoc.DocType);
+        Assert.Equal("bbgh-ky-nhan.png", pngDoc.FileName);
+        Assert.Equal("image/png", pngDoc.ContentType);
+
+        var listed = await orders.ListInstallmentDocumentsAsync(po.Code, 1);
+        Assert.NotNull(listed);
+        Assert.Equal(2, listed.Count);
+        Assert.Contains(listed, d => d.FileName == "bbgh-mat-truoc.jpg" && d.ContentType == "image/jpeg");
+        Assert.Contains(listed, d => d.FileName == "bbgh-ky-nhan.png" && d.ContentType == "image/png");
+    }
+
+    [Fact]
+    public async Task UploadInstallmentDocumentAsync_AutoSyncsToPurchaseOrderAttachments()
+    {
+        var user = new FakeCurrentUser();
+        var plans = new PurchasePlanService(
+            _db, new PurchasePlanCodeGenerator(_db), user, new FakeActivityEventWriter(),
+            new CreatePurchasePlanRequestValidator(), new UpdatePurchasePlanRequestValidator());
+        var orders = new PurchaseOrderService(
+            _db, new PurchaseOrderCodeGenerator(_db), plans, user, new FakeActivityEventWriter(),
+            new FakeFileStorage(),
+            new CreatePurchaseOrderRequestValidator(), new UpdatePurchaseOrderRequestValidator());
+
+        _db.Projects.Add(new Project
+        {
+            ProjectCode = "DA-SYNC-ATT",
+            ProjectName = "Dự án đồng bộ hồ sơ",
+            PmName = "PM",
+            StartDate = new DateOnly(2026, 12, 1),
+            Status = ProjectStatus.Active,
+        });
+        _db.Suppliers.Add(new Supplier
+        {
+            Id = 203,
+            SupplierCode = "NCC-SYNC",
+            SupplierName = "NCC Đồng bộ",
+            MaxDebtDays = 30,
+            ApprovalStatus = SupplierApprovalStatuses.Approved,
+        });
+        _db.Materials.Add(new Material
+        {
+            MaterialCode = "VT-SYNC",
+            MaterialName = "Van công nghiệp DN100",
+            CategoryId = 1,
+            Unit = "Cái",
+            IsActive = true,
+        });
+        await _db.SaveChangesAsync();
+
+        var createdPlan = await plans.CreateAsync(new CreatePurchasePlanRequest("DA-SYNC-ATT", "sync test"));
+        var plan = await _db.PurchasePlans.Include(p => p.Lines).FirstAsync(p => p.Code == createdPlan.Code);
+        plan.Lines.Add(new PurchasePlanLine
+        {
+            PlanCode = plan.Code,
+            LineNo = 1,
+            MaterialCode = "VT-SYNC",
+            ProductName = "Van công nghiệp DN100",
+            Unit = "Cái",
+            Quantity = 5,
+            ProposalSupplierName = "NCC Đồng bộ",
+            SelectedSupplierName = "NCC Đồng bộ",
+            PurchaseStatus = PurchaseLineStatuses.NotPurchased,
+            BudgetUnitPrice = 1_000_000,
+            BudgetAmount = 5_000_000,
+        });
+        plans.RecalcTotals(plan);
+        await _db.SaveChangesAsync();
+        await plans.SubmitAsync(plan.Code);
+        await plans.ApproveL1Async(plan.Code);
+        await plans.ApproveL2Async(plan.Code);
+
+        var po = await orders.CreateAsync(new CreatePurchaseOrderRequest(
+            PlanCode: plan.Code,
+            SupplierId: 203,
+            OrderDate: null,
+            Note: null,
+            Lines: [new CreatePurchaseOrderLineRequest(plan.Lines.First().Id, 5, 1_000_000, null, null)],
+            Installments: [new PurchaseOrderInstallmentRequest(1, 100m, ["CO", "BBGH"])]));
+
+        await orders.ApproveAsync(po.Code);
+
+        using var coStream = new MemoryStream(Encoding.UTF8.GetBytes("%PDF-1.4 co"));
+        var coDoc = await orders.UploadInstallmentDocumentAsync(
+            po.Code, 1, "CO", "co-van-dn100.pdf", "application/pdf", coStream);
+        Assert.NotNull(coDoc);
+
+        using var bbghStream = new MemoryStream([0xFF, 0xD8, 0xFF, 0xE0]);
+        var bbghDoc = await orders.UploadInstallmentDocumentAsync(
+            po.Code, 1, "BBGH", "bbgh-van-dn100.jpg", "image/jpeg", bbghStream);
+        Assert.NotNull(bbghDoc);
+
+        var attachments = await orders.ListAttachmentsAsync(po.Code);
+        Assert.NotNull(attachments);
+        Assert.Equal(2, attachments.Count);
+        Assert.Contains(attachments, a =>
+            a.DocType == PurchaseOrderAttachmentDocTypes.Co
+            && a.FileName == "co-van-dn100.pdf"
+            && a.StorageKey == coDoc.StoragePath);
+        Assert.Contains(attachments, a =>
+            a.DocType == PurchaseOrderAttachmentDocTypes.Bbgh
+            && a.FileName == "bbgh-van-dn100.jpg"
+            && a.StorageKey == bbghDoc.StoragePath);
+    }
+
+    [Fact]
     public void PermissionsAndControllerPolicies_AreCataloguedAndEnforced()
     {
         Assert.True(PermissionCatalog.IsValid("purchasing.settings.update"));

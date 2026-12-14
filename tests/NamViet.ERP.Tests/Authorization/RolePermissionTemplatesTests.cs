@@ -167,4 +167,42 @@ public class RolePermissionTemplatesTests
         Assert.DoesNotContain("wms.imports.cancel_pending", warehouse);
         Assert.DoesNotContain("wms.imports.cancel_pending", pm);
     }
+
+    [Fact]
+    public void PriceBookTabPermissions_are_in_catalog_and_assigned_to_roles_with_pricebook_view()
+    {
+        string[] tabPermissions =
+        [
+            "purchasing.pricebook.items.view",
+            "purchasing.pricebook.matrix.view",
+            "purchasing.pricebook.groups.view",
+            "purchasing.pricebook.estimates.view",
+            "purchasing.pricebook.margins.view",
+        ];
+
+        foreach (var perm in tabPermissions)
+        {
+            Assert.True(PermissionCatalog.IsValid(perm), $"Permission '{perm}' is not defined in PermissionCatalog");
+        }
+
+        foreach (var (roleName, permissions) in RolePermissionTemplates.ByIdentityRoleName)
+        {
+            var permSet = permissions.ToHashSet(StringComparer.Ordinal);
+
+            if (permSet.Contains("purchasing.pricebook.view"))
+            {
+                foreach (var perm in tabPermissions)
+                {
+                    Assert.Equal(1, permissions.Count(p => p == perm));
+                }
+            }
+            else
+            {
+                foreach (var perm in tabPermissions)
+                {
+                    Assert.DoesNotContain(perm, permSet);
+                }
+            }
+        }
+    }
 }

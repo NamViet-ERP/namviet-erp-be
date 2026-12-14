@@ -39,8 +39,8 @@ public sealed class PurchaseDocumentService(WarehouseDbContext db) : IPurchaseDo
 
         if (!string.IsNullOrWhiteSpace(poCode))
         {
-            var code = poCode.Trim();
-            query = query.Where(x => x.a.PoCode == code);
+            var foldedPo = VietnameseTextSearch.Fold(poCode);
+            query = query.Where(x => VietnameseTextSearch.Fold(x.a.PoCode).Contains(foldedPo));
         }
 
         if (!string.IsNullOrWhiteSpace(projectCode))

@@ -22,7 +22,7 @@ public sealed class PurchasePriceBookControllerTests
 
         var perm = method.GetCustomAttribute<RequirePermissionAttribute>();
         Assert.NotNull(perm);
-        Assert.Equal("purchasing.pricebook.view", perm.Permission);
+        Assert.Equal("purchasing.pricebook.items.view", perm.Permission);
         Assert.True(PermissionCatalog.IsValid(perm.Permission));
 
         var codeParam = method.GetParameters().FirstOrDefault(p => p.Name == "code");
@@ -94,6 +94,27 @@ public sealed class PurchasePriceBookControllerTests
 
         Assert.IsType<NotFoundResult>(result.Result);
         Assert.Equal(code, stub.LastRequestedCode);
+    }
+
+    [Theory]
+    [InlineData(nameof(PurchasePriceBookController.Items), "purchasing.pricebook.items.view")]
+    [InlineData(nameof(PurchasePriceBookController.Item), "purchasing.pricebook.items.view")]
+    [InlineData(nameof(PurchasePriceBookController.ItemByQuery), "purchasing.pricebook.items.view")]
+    [InlineData(nameof(PurchasePriceBookController.Matrix), "purchasing.pricebook.matrix.view")]
+    [InlineData(nameof(PurchasePriceBookController.Categories), "purchasing.pricebook.groups.view")]
+    [InlineData(nameof(PurchasePriceBookController.Estimates), "purchasing.pricebook.estimates.view")]
+    [InlineData(nameof(PurchasePriceBookController.Margins), "purchasing.pricebook.margins.view")]
+    [InlineData(nameof(PurchasePriceBookController.UpsertSellPrice), "purchasing.pricebook.update")]
+    [InlineData(nameof(PurchasePriceBookController.UpsertEstimatePrice), "purchasing.pricebook.update")]
+    public void Endpoints_RequireExpectedIndependentPermission(string methodName, string expectedPermission)
+    {
+        var method = typeof(PurchasePriceBookController).GetMethod(methodName);
+        Assert.NotNull(method);
+
+        var perm = method.GetCustomAttribute<RequirePermissionAttribute>();
+        Assert.NotNull(perm);
+        Assert.Equal(expectedPermission, perm.Permission);
+        Assert.True(PermissionCatalog.IsValid(perm.Permission));
     }
 
     private sealed class StubPurchasePriceBookService(
