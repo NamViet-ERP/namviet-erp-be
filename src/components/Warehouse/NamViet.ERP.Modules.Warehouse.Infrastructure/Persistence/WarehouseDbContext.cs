@@ -1144,9 +1144,9 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(p => p.PreVatAmount).HasColumnType("numeric(18,2)");
             e.Property(p => p.VatPercent).HasColumnType("numeric(5,2)");
             e.Property(p => p.VatAmount).HasColumnType("numeric(18,2)");
-            e.Property(p => p.PreVatAmount).HasColumnType("numeric(18,2)");
-            e.Property(p => p.VatPercent).HasColumnType("numeric(5,2)");
-            e.Property(p => p.VatAmount).HasColumnType("numeric(18,2)");
+            e.Property(p => p.VatScope).HasMaxLength(20).HasDefaultValue("stage").IsRequired();
+            e.Property(p => p.VatBasePercent).HasPrecision(5, 2);
+            e.Property(p => p.VatLinesJson).HasColumnType("text");
             e.Property(p => p.Amount).HasColumnType("numeric(18,2)");
             e.Property(p => p.Status).HasMaxLength(30).IsRequired();
             e.Property(p => p.Note).HasMaxLength(2000);

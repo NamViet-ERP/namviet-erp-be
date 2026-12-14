@@ -371,7 +371,24 @@ public static class PurchasingMapper
         payment.PaidByName,
         payment.PreVatAmount,
         payment.VatPercent,
-        payment.VatAmount);
+        payment.VatAmount,
+        string.IsNullOrWhiteSpace(payment.VatScope) ? "stage" : payment.VatScope,
+        DeserializeVatLines(payment.VatLinesJson),
+        payment.VatBasePercent);
+
+    private static IReadOnlyList<PurchasePaymentVatLineDto>? DeserializeVatLines(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        {
+            return JsonSerializer.Deserialize<List<PurchasePaymentVatLineDto>>(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     private static List<string> DeserializeDocTypes(string json)
     {

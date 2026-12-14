@@ -37,6 +37,7 @@ public sealed class PurchasePaymentPlanService(WarehouseDbContext db) : IPurchas
         var q = db.PurchaseOrders.AsNoTracking()
             .Include(o => o.Installments)
             .Include(o => o.Project)
+            .Include(o => o.Supplier)
             .Where(o => o.ApprovalStatus == PurchaseOrderApprovalStatuses.Approved
                         && o.Installments.Any());
 
@@ -74,6 +75,8 @@ public sealed class PurchasePaymentPlanService(WarehouseDbContext db) : IPurchas
                 VietnameseTextSearch.Fold(o.Code).Contains(s)
                 || VietnameseTextSearch.Fold(o.ProjectCode).Contains(s)
                 || (o.Project != null && VietnameseTextSearch.Fold(o.Project.ProjectName).Contains(s))
+                || (o.Supplier != null && VietnameseTextSearch.Fold(o.Supplier.SupplierName).Contains(s))
+                || VietnameseTextSearch.Fold(o.SupplierNameSnapshot).Contains(s)
                 || VietnameseTextSearch.Fold(o.Note).Contains(s));
         }
 
@@ -145,7 +148,8 @@ public sealed class PurchasePaymentPlanService(WarehouseDbContext db) : IPurchas
                 computedPaymentStatus,
                 completed,
                 stages.Count,
-                stages);
+                stages,
+                SupplierName: order.Supplier?.SupplierName ?? order.SupplierNameSnapshot);
         }).ToList();
 
         var totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));

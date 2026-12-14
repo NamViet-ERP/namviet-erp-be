@@ -15,6 +15,9 @@ public class PurchasePayment : BaseEntity
     public decimal PreVatAmount { get; set; }
     public decimal? VatPercent { get; set; }
     public decimal VatAmount { get; set; }
+    public string VatScope { get; set; } = "stage";
+    public decimal? VatBasePercent { get; set; }
+    public string? VatLinesJson { get; set; }
     public decimal Amount { get; set; }
     public DateOnly DueDate { get; set; }
     public string Status { get; set; } = PurchasePaymentStatuses.Draft;

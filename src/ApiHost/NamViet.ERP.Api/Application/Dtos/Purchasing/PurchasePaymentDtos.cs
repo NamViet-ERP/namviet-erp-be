@@ -1,5 +1,17 @@
 namespace NamViet.ERP.Api.Application.Dtos.Purchasing;
 
+public record PurchasePaymentVatLineDto(
+    int PoItemId,
+    string MaterialName,
+    decimal PreVatAmount,
+    decimal? VatRate,
+    decimal VatAmount);
+
+public record CreatePurchasePaymentVatLineRequest(
+    int PoItemId,
+    decimal? VatRate,
+    decimal? VatAmount = null);
+
 public record PurchasePaymentDto(
     string Code,
     string PoCode,
@@ -17,7 +29,10 @@ public record PurchasePaymentDto(
     string? PaidByName,
     decimal PreVatAmount = 0m,
     decimal? VatPercent = null,
-    decimal VatAmount = 0m);
+    decimal VatAmount = 0m,
+    string VatScope = "stage",
+    IReadOnlyList<PurchasePaymentVatLineDto>? VatLines = null,
+    decimal? VatBasePercent = null);
 
 public record PurchasePaymentPagedResponse(
     IReadOnlyList<PurchasePaymentDto> Items,
@@ -33,4 +48,7 @@ public record CreatePurchasePaymentRequest(
     DateOnly DueDate,
     string? Note,
     decimal? VatPercent = null,
-    decimal? VatAmount = null);
+    decimal? VatAmount = null,
+    string? VatScope = null,
+    IReadOnlyList<CreatePurchasePaymentVatLineRequest>? VatLines = null,
+    decimal? VatBasePercent = null);

@@ -126,9 +126,12 @@ public sealed class PurchasePaymentService(
         if (request.VatAmount is < 0m)
             throw new PurchasingConflictException("Tiền thuế VAT không được âm.");
 
+        var vatScope = NormalizeVatScope(request.VatScope);
+
         var poCode = request.PoCode.Trim();
         var order = await db.PurchaseOrders
             .Include(o => o.Supplier)
+            .Include(o => o.Items)
             .Include(o => o.Installments)
                 .ThenInclude(i => i.Documents)
             .FirstOrDefaultAsync(o => o.Code == poCode, ct)
@@ -153,12 +156,10 @@ public sealed class PurchasePaymentService(
         if (preVat <= 0)
             throw new PurchasingConflictException("Số tiền đợt thanh toán phải > 0.");
 
-        var vatAmount = request.VatAmount.HasValue
-            ? Math.Round(request.VatAmount.Value, 2)
-            : request.VatPercent.HasValue
-                ? Math.Round(preVat * request.VatPercent.Value / 100m, 2)
-                : 0m;
+        var effectiveVatBasePercent = ResolveVatBasePercent(vatScope, stage.Percent, request.VatBasePercent);
+        var (vatAmount, vatLines, maxPoVatAllowed) = ComputeVatAndLimit(order, effectiveVatBasePercent, request);
         var amount = Math.Round(preVat + vatAmount, 2);
+        var vatLinesJson = vatLines is { Count: > 0 } ? JsonSerializer.Serialize(vatLines) : null;
 
         return await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
         {
@@ -169,6 +170,7 @@ public sealed class PurchasePaymentService(
 
             var reloadedOrder = await db.PurchaseOrders
                 .Include(o => o.Supplier)
+                .Include(o => o.Items)
                 .Include(o => o.Installments)
                     .ThenInclude(i => i.Documents)
                 .FirstOrDefaultAsync(o => o.Code == poCode, ct)
@@ -177,6 +179,14 @@ public sealed class PurchasePaymentService(
             var reloadedStage = await ResolveNextStageAsync(reloadedOrder, ct)
                 ?? throw new PurchasingConflictException(
                     $"PO '{poCode}' không còn đợt nào cần tạo DNTT (đã đủ hoặc đang chờ thanh toán đợt hiện tại).");
+
+            var priorVat = await db.PurchasePayments
+                .Where(p => p.PoCode == poCode && p.Status != PurchasePaymentStatuses.Cancelled)
+                .SumAsync(p => p.VatAmount, ct);
+
+            if (priorVat + vatAmount > maxPoVatAllowed)
+                throw new PurchasingConflictException(
+                    $"Tổng tiền VAT lũy kế các đợt ({priorVat + vatAmount:N0} đ) vượt quá giới hạn VAT của PO ({maxPoVatAllowed:N0} đ). Vui lòng kiểm tra lại phạm vi hóa đơn.");
 
             var code = await codeGenerator.NextAsync(ct);
             var now = DateTime.UtcNow;
@@ -191,6 +201,9 @@ public sealed class PurchasePaymentService(
                 PreVatAmount = preVat,
                 VatPercent = request.VatPercent.HasValue ? Math.Round(request.VatPercent.Value, 2) : null,
                 VatAmount = vatAmount,
+                VatScope = vatScope,
+                VatBasePercent = Math.Round(effectiveVatBasePercent, 2),
+                VatLinesJson = vatLinesJson,
                 Amount = amount,
                 DueDate = request.DueDate,
                 Status = PurchasePaymentStatuses.Draft,
@@ -388,6 +401,112 @@ public sealed class PurchasePaymentService(
 
     private static decimal StageAmount(decimal poTotal, decimal percent) =>
         Math.Round(poTotal * percent / 100m, 2);
+
+    private static string NormalizeVatScope(string? rawScope)
+    {
+        if (string.IsNullOrWhiteSpace(rawScope))
+            return "stage";
+
+        var normalized = rawScope.Trim().ToLowerInvariant();
+        if (normalized is not ("stage" or "full_po" or "custom"))
+            throw new PurchasingConflictException(
+                "Phạm vi hóa đơn VAT không hợp lệ (chỉ chấp nhận 'stage', 'full_po' hoặc 'custom').");
+
+        return normalized;
+    }
+
+    private static decimal ResolveVatBasePercent(string vatScope, decimal stagePercent, decimal? requestedBasePercent)
+    {
+        return vatScope switch
+        {
+            "stage" => stagePercent,
+            "full_po" => 100m,
+            "custom" => requestedBasePercent is > 0m and <= 100m
+                ? requestedBasePercent.Value
+                : throw new PurchasingConflictException(
+                    "Tỷ lệ cơ sở tính VAT (VatBasePercent) phải lớn hơn 0% và tối đa 100%."),
+            _ => throw new PurchasingConflictException(
+                "Phạm vi hóa đơn VAT không hợp lệ (chỉ chấp nhận 'stage', 'full_po' hoặc 'custom')."),
+        };
+    }
+
+    private static (decimal VatAmount, List<PurchasePaymentVatLineDto>? VatLines, decimal MaxPoVatAllowed) ComputeVatAndLimit(
+        PurchaseOrder order,
+        decimal effectiveVatBasePercent,
+        CreatePurchasePaymentRequest request)
+    {
+        if (request.VatLines is { Count: > 0 })
+        {
+            var itemsById = order.Items.ToDictionary(i => i.Id);
+            var lineReqByItemId = new Dictionary<int, CreatePurchasePaymentVatLineRequest>();
+
+            foreach (var line in request.VatLines)
+            {
+                if (!itemsById.ContainsKey(line.PoItemId))
+                    throw new PurchasingConflictException($"Dòng vật tư PO #{line.PoItemId} không thuộc PO '{order.Code}'.");
+                if (line.VatRate is < 0m or > 100m)
+                    throw new PurchasingConflictException("Thuế suất VAT từng dòng phải từ 0% đến 100%.");
+                if (line.VatAmount is < 0m)
+                    throw new PurchasingConflictException("Tiền thuế VAT từng dòng không được âm.");
+                if (!lineReqByItemId.TryAdd(line.PoItemId, line))
+                    throw new PurchasingConflictException($"Trùng lặp dòng vật tư PO #{line.PoItemId} trong bảng VAT.");
+            }
+
+            var vatLines = new List<PurchasePaymentVatLineDto>(order.Items.Count);
+            foreach (var item in order.Items)
+            {
+                lineReqByItemId.TryGetValue(item.Id, out var lineReq);
+                var itemTotal = PurchasingMapper.ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
+                var baseAmount = Math.Round(itemTotal * effectiveVatBasePercent / 100m, 2);
+                var effectiveRate = lineReq?.VatRate ?? request.VatPercent ?? 0m;
+                var lineVat = lineReq?.VatAmount.HasValue == true
+                    ? Math.Round(lineReq.VatAmount.Value, 2)
+                    : Math.Round(baseAmount * effectiveRate / 100m, 2);
+
+                vatLines.Add(new PurchasePaymentVatLineDto(
+                    item.Id,
+                    item.Name,
+                    baseAmount,
+                    lineReq?.VatRate,
+                    lineVat));
+            }
+
+            var computedVat = Math.Round(vatLines.Sum(x => x.VatAmount), 2);
+            decimal vatAmount;
+            if (request.VatAmount.HasValue)
+            {
+                if (Math.Abs(request.VatAmount.Value - computedVat) > 1000m)
+                    throw new PurchasingConflictException(
+                        $"Tiền thuế VAT ({request.VatAmount.Value:N0} đ) chênh lệch quá 1.000 đ so với tổng VAT từng dòng ({computedVat:N0} đ).");
+                vatAmount = Math.Round(request.VatAmount.Value, 2);
+            }
+            else
+            {
+                vatAmount = computedVat;
+            }
+
+            var maxPoVatAllowed = order.Items.Sum(item =>
+            {
+                lineReqByItemId.TryGetValue(item.Id, out var lr);
+                var rate = lr?.VatRate ?? request.VatPercent ?? 0m;
+                var itemTotal = PurchasingMapper.ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
+                return Math.Round(itemTotal * rate / 100m, 2);
+            }) + 1000m;
+
+            return (vatAmount, vatLines, maxPoVatAllowed);
+        }
+
+        var vatBase = Math.Round(order.TotalAmount * effectiveVatBasePercent / 100m, 2);
+        var simpleVatAmount = request.VatAmount.HasValue
+            ? Math.Round(request.VatAmount.Value, 2)
+            : request.VatPercent.HasValue
+                ? Math.Round(vatBase * request.VatPercent.Value / 100m, 2)
+                : 0m;
+        var simpleMaxPoVatAllowed = Math.Round(
+            order.TotalAmount * Math.Max(10m, request.VatPercent ?? 10m) / 100m, 2) + 1000m;
+
+        return (simpleVatAmount, null, simpleMaxPoVatAllowed);
+    }
 
     private static List<string> GetMissingRequiredDocs(PurchaseOrderInstallment stage)
     {

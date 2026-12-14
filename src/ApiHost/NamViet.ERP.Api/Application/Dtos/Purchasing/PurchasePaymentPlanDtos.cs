@@ -17,7 +17,8 @@ public record PurchasePaymentPlanRowDto(
     string PoPaymentStatus,
     int CompletedStages,
     int TotalStages,
-    IReadOnlyList<PurchasePaymentPlanStageDto> Stages);
+    IReadOnlyList<PurchasePaymentPlanStageDto> Stages,
+    string? SupplierName = null);
 
 public record PurchasePaymentPlanPagedResponse(
     IReadOnlyList<PurchasePaymentPlanRowDto> Items,

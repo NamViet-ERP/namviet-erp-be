@@ -2547,8 +2547,22 @@ namespace NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("VatAmount")
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<decimal?>("VatBasePercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<string>("VatLinesJson")
+                        .HasColumnType("text");
+
                     b.Property<decimal?>("VatPercent")
                         .HasColumnType("numeric(5,2)");
+
+                    b.Property<string>("VatScope")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("stage");
 
                     b.HasKey("Code");
 

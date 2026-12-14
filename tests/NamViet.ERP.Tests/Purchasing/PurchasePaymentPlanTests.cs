@@ -163,6 +163,52 @@ public class PurchasePaymentPlanTests : IDisposable
         Assert.Equal("PO-002", resPaid.Items[0].PoCode);
     }
 
+    [Fact]
+    public async Task PaymentPlanService_ListAsync_ReturnsAndSearchesSupplierName()
+    {
+        var supplier = new Supplier
+        {
+            SupplierName = "Công ty CP Thép Hòa Phát",
+        };
+        _db.Suppliers.Add(supplier);
+        await _db.SaveChangesAsync();
+
+        var poWithSupplier = new PurchaseOrder
+        {
+            Code = "PO-NCC-1",
+            PlanCode = "KHMH-NCC-1",
+            ProjectCode = "DA-01",
+            SupplierId = supplier.Id,
+            ApprovalStatus = PurchaseOrderApprovalStatuses.Approved,
+            TotalAmount = 1_000_000m,
+            PaymentStatus = PurchaseOrderPaymentStatuses.Unpaid,
+            Installments = [new PurchaseOrderInstallment { Id = 30, PoCode = "PO-NCC-1", StageNumber = 1, Percent = 100 }],
+        };
+        var poWithSnapshot = new PurchaseOrder
+        {
+            Code = "PO-NCC-2",
+            PlanCode = "KHMH-NCC-2",
+            ProjectCode = "DA-02",
+            SupplierNameSnapshot = "Công ty TNHH Xi Măng Bỉm Sơn",
+            ApprovalStatus = PurchaseOrderApprovalStatuses.Approved,
+            TotalAmount = 2_000_000m,
+            PaymentStatus = PurchaseOrderPaymentStatuses.Unpaid,
+            Installments = [new PurchaseOrderInstallment { Id = 31, PoCode = "PO-NCC-2", StageNumber = 1, Percent = 100 }],
+        };
+        _db.PurchaseOrders.AddRange(poWithSupplier, poWithSnapshot);
+        await _db.SaveChangesAsync();
+
+        var bySupplier = await _planService.ListAsync(1, 20, "hoa phat", null, null);
+        Assert.Single(bySupplier.Items);
+        Assert.Equal("PO-NCC-1", bySupplier.Items[0].PoCode);
+        Assert.Equal("Công ty CP Thép Hòa Phát", bySupplier.Items[0].SupplierName);
+
+        var bySnapshot = await _planService.ListAsync(1, 20, "bim son", null, null);
+        Assert.Single(bySnapshot.Items);
+        Assert.Equal("PO-NCC-2", bySnapshot.Items[0].PoCode);
+        Assert.Equal("Công ty TNHH Xi Măng Bỉm Sơn", bySnapshot.Items[0].SupplierName);
+    }
+
     public void Dispose()
     {
         _db.Dispose();
