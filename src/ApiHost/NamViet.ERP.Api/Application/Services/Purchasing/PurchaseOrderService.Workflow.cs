@@ -692,6 +692,8 @@ public sealed partial class PurchaseOrderService
             await RecalculatePlanLinePurchasePricingAsync(
                 planLineIds, planLines, excludePoCode: order.Code, includeItems: null, ct);
 
+            await PurchasePlanService.SyncOpenRevisionLinesAsync(db, planLines.Values, ct);
+
             var plan = await RequirePlanAsync(order.PlanCode, ct);
             planService.RecalcTotals(plan);
 
@@ -776,6 +778,8 @@ public sealed partial class PurchaseOrderService
 
         await RecalculatePlanLinePurchasePricingAsync(
             planLineIds, planLines, excludePoCode: order.Code, includeItems: order.Items, ct);
+
+        await PurchasePlanService.SyncOpenRevisionLinesAsync(db, planLines.Values, ct);
 
         // Backfill MaterialCode nếu lúc tạo PO chưa khớp VT (không xóa Name/Sku hiện có).
         var materials = await db.Materials.AsNoTracking().Where(m => m.IsActive).ToListAsync(ct);
@@ -871,6 +875,8 @@ public sealed partial class PurchaseOrderService
             await RecalculatePlanLinePurchasePricingAsync(
                 planLineIds, planLines, excludePoCode: order.Code, includeItems: null, ct);
 
+            await PurchasePlanService.SyncOpenRevisionLinesAsync(db, planLines.Values, ct);
+
             if (order.Plan is not null)
                 planService.RecalcTotals(order.Plan);
         }
@@ -956,6 +962,13 @@ public sealed partial class PurchaseOrderService
                 poItem.PlanLine.PurchaseStatus = ResolvePurchaseStatus(poItem.PlanLine);
             }
         }
+
+        var updatedPlanLines = order.Items
+            .Where(i => i.PlanLine is not null)
+            .Select(i => i.PlanLine!)
+            .Distinct()
+            .ToList();
+        await PurchasePlanService.SyncOpenRevisionLinesAsync(db, updatedPlanLines, ct);
 
         order.DeliveryStatus = PurchaseOrderReceiptService.ResolveDeliveryStatus(order.Items);
         order.UpdatedAt = now;

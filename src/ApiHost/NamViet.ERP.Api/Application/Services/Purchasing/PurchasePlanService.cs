@@ -43,6 +43,14 @@ public interface IPurchasePlanService
     Task<PurchasePlanDetailDto?> RejectAsync(string code, RejectPurchasePlanRequest request, CancellationToken ct = default);
     Task<PurchasePlanDetailDto> RemakeAsync(string code, CancellationToken ct = default);
     Task<PurchasePlanDetailDto> ReviseAsync(string code, CancellationToken ct = default);
+    Task<IReadOnlyList<PurchasePlanRevisionDto>?> ListRevisionsAsync(string code, CancellationToken ct = default);
+    Task<PurchasePlanRevisionDto?> CreateRevisionAsync(string code, CreatePurchasePlanRevisionRequest? request, CancellationToken ct = default);
+    Task<PurchasePlanRevisionDto?> UpdateRevisionAsync(string code, int revisionId, UpdatePurchasePlanRevisionRequest request, CancellationToken ct = default);
+    Task<PurchasePlanRevisionDto?> SubmitRevisionAsync(string code, int revisionId, CancellationToken ct = default);
+    Task<PurchasePlanRevisionDto?> ApproveRevisionL1Async(string code, int revisionId, CancellationToken ct = default);
+    Task<PurchasePlanRevisionDto?> ApproveRevisionL2Async(string code, int revisionId, CancellationToken ct = default);
+    Task<PurchasePlanRevisionDto?> RejectRevisionAsync(string code, int revisionId, string? reason, CancellationToken ct = default);
+    Task<bool> DeleteRevisionAsync(string code, int revisionId, CancellationToken ct = default);
     void RecalcTotals(PurchasePlan plan);
     /// <summary>Đồng bộ cột Tổng chi (PaidTotal) từ các PO đã thanh toán.</summary>
     Task SyncPaidTotalAsync(string planCode, CancellationToken ct = default);
@@ -261,6 +269,24 @@ public sealed partial class PurchasePlanService(
     {
         var plan = await LoadDetailAsync(code, ct);
         if (plan is null) return null;
+
+        if (IsOpenRevision(plan))
+        {
+            var sourceIds = plan.Lines
+                .Where(l => l.SourcePlanLineId.HasValue)
+                .Select(l => l.SourcePlanLineId!.Value)
+                .ToList();
+            if (sourceIds.Count > 0)
+            {
+                var sourceLinesById = await LoadSourceLinesByIdAsync(sourceIds, ct);
+                foreach (var line in plan.Lines)
+                {
+                    if (line.SourcePlanLineId is int sid && sourceLinesById.TryGetValue(sid, out var srcLine))
+                        ApplyLiveExecution(line, srcLine);
+                }
+            }
+        }
+
         var paid = await SumPaidTotalForPlanAsync(code, ct);
         var pendingByLineId = await LoadPendingOrderedByLineIdAsync(plan.Lines.Select(l => l.Id), ct);
 
@@ -473,11 +499,14 @@ public sealed partial class PurchasePlanService(
                 throw new PurchasingConflictException("Chỉ thay thế dòng khi phiếu ở trạng thái nháp.");
 
             Dictionary<int, PurchasePlanLine>? existingBySourceId = null;
+            Dictionary<int, PurchasePlanLine>? sourceLinesById = null;
             if (!string.IsNullOrWhiteSpace(plan.SupersedesPlanCode))
             {
                 existingBySourceId = plan.Lines
                     .Where(l => l.SourcePlanLineId.HasValue)
                     .ToDictionary(l => l.SourcePlanLineId!.Value);
+
+                sourceLinesById = await LoadSourceLinesByIdAsync(existingBySourceId.Keys, ct);
 
                 var seenSourceIds = new HashSet<int>();
                 foreach (var src in request.Lines)
@@ -489,14 +518,17 @@ public sealed partial class PurchasePlanService(
                 foreach (var (sourceLineId, existing) in existingBySourceId)
                 {
                     var matched = request.Lines.FirstOrDefault(l => l.SourcePlanLineId == sourceLineId);
-                    if (existing.OrderedQty > 0)
+                    var liveOrderedQty = sourceLinesById.TryGetValue(sourceLineId, out var liveLine)
+                        ? liveLine.OrderedQty
+                        : existing.OrderedQty;
+                    if (liveOrderedQty > 0)
                     {
                         if (matched is null)
                             throw new PurchasingConflictException(
-                                $"Dòng '{existing.ProductName}' đã đặt mua ({existing.OrderedQty:G29} {existing.Unit}), không thể xóa khỏi phiên bản điều chỉnh.");
-                        if (matched.Quantity < existing.OrderedQty)
+                                $"Dòng '{existing.ProductName}' đã đặt mua ({liveOrderedQty:G29} {existing.Unit}), không thể xóa khỏi phiên bản điều chỉnh.");
+                        if (matched.Quantity < liveOrderedQty)
                             throw new PurchasingConflictException(
-                                $"Dòng '{existing.ProductName}' đã đặt mua {existing.OrderedQty:G29} {existing.Unit}, số lượng mới ({matched.Quantity:G29}) không được nhỏ hơn số lượng đã đặt.");
+                                $"Dòng '{existing.ProductName}' đã đặt mua {liveOrderedQty:G29} {existing.Unit}, số lượng mới ({matched.Quantity:G29}) không được nhỏ hơn số lượng đã đặt.");
                     }
                 }
             }
@@ -546,9 +578,10 @@ public sealed partial class PurchasePlanService(
                     && existingBySourceId.TryGetValue(sourceId, out var prevLine))
                 {
                     newLine.SourcePlanLineId = prevLine.SourcePlanLineId;
-                    newLine.OrderedQty = prevLine.OrderedQty;
-                    newLine.ReceivedQty = prevLine.ReceivedQty;
-                    newLine.DefectQty = prevLine.DefectQty;
+                    if (sourceLinesById != null && sourceLinesById.TryGetValue(sourceId, out var liveLine))
+                        ApplyLiveExecution(newLine, liveLine);
+                    else
+                        ApplyLiveExecution(newLine, prevLine);
                 }
                 plan.Lines.Add(newLine);
             }

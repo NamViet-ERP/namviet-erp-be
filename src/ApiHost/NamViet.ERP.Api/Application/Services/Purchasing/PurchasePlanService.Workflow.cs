@@ -188,15 +188,16 @@ public sealed partial class PurchasePlanService
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         var now = DateTime.UtcNow;
+
+        if (!string.IsNullOrWhiteSpace(plan.SupersedesPlanCode))
+            await ApplyRevisionSupersedeAndSyncAsync(plan, now, ct);
+
         plan.Status = PurchasePlanStatuses.Approved;
         plan.IsLatestRevision = true;
         plan.L2ApprovedById = currentUser.IsAuthenticated ? currentUser.Id : null;
         plan.L2ApprovedByName = currentUser.IsAuthenticated ? currentUser.Name : null;
         plan.L2ApprovedAt = now;
         plan.UpdatedAt = now;
-
-        if (!string.IsNullOrWhiteSpace(plan.SupersedesPlanCode))
-            await ApplyRevisionSupersedeAndSyncAsync(plan, now, ct);
 
         await MaterialCeilingSync.ApplyFromPlanAsync(db, code, ct);
         await db.SaveChangesAsync(ct);
@@ -275,6 +276,27 @@ public sealed partial class PurchasePlanService
             .Include(p => p.Lines)
             .FirstOrDefaultAsync(p => p.Code == revision.SupersedesPlanCode, ct);
         if (oldPlan is null) return;
+
+        var revLineBySourceId = revision.Lines
+            .Where(l => l.SourcePlanLineId.HasValue)
+            .ToDictionary(l => l.SourcePlanLineId!.Value);
+
+        foreach (var oldLine in oldPlan.Lines)
+        {
+            revLineBySourceId.TryGetValue(oldLine.Id, out var revLine);
+            if (oldLine.OrderedQty > 0)
+            {
+                if (revLine is null)
+                    throw new PurchasingConflictException(
+                        $"Dòng '{oldLine.ProductName}' đã đặt mua ({oldLine.OrderedQty:G29} {oldLine.Unit}) trên bản đang chạy, không thể duyệt bản điều chỉnh đã xóa dòng này.");
+                if (revLine.Quantity < oldLine.OrderedQty)
+                    throw new PurchasingConflictException(
+                        $"Dòng '{oldLine.ProductName}' đã đặt mua {oldLine.OrderedQty:G29} {oldLine.Unit} trên bản đang chạy, số lượng điều chỉnh ({revLine.Quantity:G29}) không được nhỏ hơn số lượng đã đặt.");
+            }
+
+            if (revLine is not null)
+                ApplyLiveExecution(revLine, oldLine);
+        }
 
         oldPlan.Status = PurchasePlanStatuses.Superseded;
         oldPlan.IsLatestRevision = false;

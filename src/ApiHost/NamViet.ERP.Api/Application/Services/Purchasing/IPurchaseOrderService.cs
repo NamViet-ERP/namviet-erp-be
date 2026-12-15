@@ -60,5 +60,20 @@ public interface IPurchaseOrderService
         string code, int stageNumber, int documentId, CancellationToken ct = default);
     Task<PurchaseOrderInstallmentDto?> CompleteInstallmentAsync(
         string code, int stageNumber, CancellationToken ct = default);
+
+    Task<IReadOnlyList<PurchaseOrderRevisionDto>?> ListRevisionsAsync(string code, CancellationToken ct = default);
+    Task<PurchaseOrderRevisionDto?> CreateRevisionAsync(
+        string code, CreatePurchaseOrderRevisionRequest? request, CancellationToken ct = default);
+    Task<PurchaseOrderRevisionDto?> UpdateRevisionAsync(
+        string code, int revisionId, UpdatePurchaseOrderRevisionRequest request, CancellationToken ct = default);
+    Task<PurchaseOrderRevisionDto?> SubmitRevisionAsync(
+        string code, int revisionId, CancellationToken ct = default);
+    Task<PurchaseOrderRevisionDto?> ApproveRevisionL1Async(
+        string code, int revisionId, CancellationToken ct = default);
+    Task<PurchaseOrderRevisionDto?> ApproveRevisionL2Async(
+        string code, int revisionId, CancellationToken ct = default);
+    Task<PurchaseOrderRevisionDto?> RejectRevisionAsync(
+        string code, int revisionId, string? reason, CancellationToken ct = default);
+    Task<bool> DeleteRevisionAsync(string code, int revisionId, CancellationToken ct = default);
 }
 

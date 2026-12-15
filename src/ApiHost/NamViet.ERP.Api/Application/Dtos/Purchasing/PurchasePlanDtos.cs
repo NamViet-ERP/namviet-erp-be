@@ -32,7 +32,8 @@ public record PurchasePlanDto(
     string? PendingRevisionStatus = null,
     string TargetScope = PurchaseTargetScopes.Project,
     string? TargetWarehouseId = null,
-    bool IsUsed = false);
+    bool IsUsed = false,
+    int CurrentRevisionNumber = 1);
 
 public record PurchasePlanRevisionSummaryDto(
     string Code,
@@ -80,7 +81,106 @@ public record PurchasePlanDetailDto(
     List<PurchasePlanRevisionSummaryDto>? Revisions = null,
     string TargetScope = PurchaseTargetScopes.Project,
     string? TargetWarehouseId = null,
-    bool IsUsed = false);
+    bool IsUsed = false,
+    int CurrentRevisionNumber = 1);
+
+// ── In-place KHMH / MHPS Revisions ──────────────────────────────────────────
+
+public record PurchasePlanRevisionLineDto(
+    int? PlanLineId,
+    int LineNo,
+    string LineType,
+    string? SystemName,
+    string? Category,
+    string? MaterialCode,
+    string ProductName,
+    string? Spec,
+    string? Description,
+    string Unit,
+    decimal Quantity,
+    decimal? KgPerUnit,
+    decimal? BudgetUnitPrice,
+    decimal? BudgetAmount,
+    DateOnly? RequiredDate,
+    DateOnly? ExpectedDeliveryDate,
+    string? LineNote,
+    decimal OrderedQty = 0m,
+    decimal ReceivedQty = 0m,
+    decimal DefectQty = 0m,
+    decimal FactoryIssuedQty = 0m);
+
+public record PurchasePlanRevisionLineDiffDto(
+    string ChangeType,
+    int? PlanLineId,
+    string? MaterialCode,
+    string ProductName,
+    string Unit,
+    decimal? BeforeQuantity,
+    decimal? AfterQuantity,
+    decimal? BeforeBudgetUnitPrice,
+    decimal? AfterBudgetUnitPrice,
+    decimal? BeforeBudgetAmount,
+    decimal? AfterBudgetAmount,
+    string? BeforeLineType,
+    string? AfterLineType,
+    string? BeforeLineNote,
+    string? AfterLineNote);
+
+public record PurchasePlanRevisionDto(
+    int Id,
+    string PlanCode,
+    int RevisionNumber,
+    string Status,
+    string? Reason,
+    string? Note,
+    decimal BudgetTotal,
+    decimal PreviousBudgetTotal,
+    IReadOnlyList<PurchasePlanRevisionLineDto> Lines,
+    IReadOnlyList<PurchasePlanRevisionLineDiffDto> DiffLines,
+    Guid? CreatedById,
+    string? CreatedByName,
+    DateTime CreatedAt,
+    Guid? SubmittedById,
+    string? SubmittedByName,
+    DateTime? SubmittedAt,
+    Guid? L1ApprovedById,
+    string? L1ApprovedByName,
+    DateTime? L1ApprovedAt,
+    Guid? L2ApprovedById,
+    string? L2ApprovedByName,
+    DateTime? L2ApprovedAt,
+    Guid? RejectedById,
+    string? RejectedByName,
+    DateTime? RejectedAt,
+    string? RejectReason,
+    DateTime UpdatedAt);
+
+public record CreatePurchasePlanRevisionRequest(string? Reason = null);
+
+public record UpdatePurchasePlanRevisionLineRequest(
+    int? PlanLineId = null,
+    string? LineType = PurchasePlanLineTypes.Material,
+    string? SystemName = null,
+    string? Category = null,
+    string? MaterialCode = null,
+    string ProductName = "",
+    string? Spec = null,
+    string? Description = null,
+    string Unit = "",
+    decimal Quantity = 0m,
+    decimal? KgPerUnit = null,
+    decimal? BudgetUnitPrice = null,
+    decimal? BudgetAmount = null,
+    DateOnly? RequiredDate = null,
+    DateOnly? ExpectedDeliveryDate = null,
+    string? LineNote = null);
+
+public record UpdatePurchasePlanRevisionRequest(
+    string? Reason,
+    string? Note,
+    IReadOnlyList<UpdatePurchasePlanRevisionLineRequest> Lines);
+
+public record RejectPurchasePlanRevisionRequest(string? Reason = null);
 
 public record PurchasePlanRelatedPoDto(
     string Code,

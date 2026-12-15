@@ -1,0 +1,1009 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Mappers.Purchasing;
+using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Modules.Warehouse.Domain.Entities;
+using NamViet.ERP.Modules.Warehouse.Domain.SupplierEvaluation;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
+
+namespace NamViet.ERP.Api.Application.Services.Purchasing;
+
+public sealed partial class PurchasePlanService
+{
+    private static readonly JsonSerializerOptions PlanRevisionJsonOptions = new(JsonSerializerDefaults.Web);
+
+    public async Task<IReadOnlyList<PurchasePlanRevisionDto>?> ListRevisionsAsync(
+        string code, CancellationToken ct = default)
+    {
+        var trimmed = code.Trim();
+        var plan = await db.PurchasePlans.AsNoTracking()
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
+        if (plan is null) return null;
+
+        var rows = await db.PurchasePlanRevisions.AsNoTracking()
+            .Where(r => r.PlanCode == trimmed)
+            .OrderByDescending(r => r.RevisionNumber)
+            .ToListAsync(ct);
+
+        var liveById = plan.Lines.ToDictionary(l => l.Id);
+        var approvedByNumber = rows
+            .Where(r => string.Equals(r.Status, PurchasePlanRevisionStatuses.Approved, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(r => r.RevisionNumber)
+            .ToList();
+
+        return rows.Select(r =>
+        {
+            var prevApproved = approvedByNumber
+                .Where(a => a.RevisionNumber < r.RevisionNumber)
+                .LastOrDefault();
+            var baselineLines = prevApproved is not null
+                ? DeserializePlanRevisionLines(prevApproved.LinesJson)
+                : (r.RevisionNumber == 1 ? DeserializePlanRevisionLines(r.LinesJson) : BuildPlanBaselineLines(plan.Lines));
+            return ToPlanRevisionDto(r, baselineLines, liveById);
+        }).ToList();
+    }
+
+    public async Task<PurchasePlanRevisionDto?> CreateRevisionAsync(
+        string code, CreatePurchasePlanRevisionRequest? request, CancellationToken ct = default)
+    {
+        var trimmed = code.Trim();
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        await TicketCodeAllocator.AcquireNamedLockAsync(db, $"pur_plan_{trimmed}", ct);
+
+        var plan = await db.PurchasePlans
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
+        if (plan is null) return null;
+
+        EnsurePlanAllowsInPlaceRevision(plan);
+
+        var existingRevisions = await db.PurchasePlanRevisions
+            .Where(r => r.PlanCode == plan.Code)
+            .ToListAsync(ct);
+
+        var hasOpen = existingRevisions.Any(r =>
+            r.Status is PurchasePlanRevisionStatuses.Draft
+                or PurchasePlanRevisionStatuses.PendingL1
+                or PurchasePlanRevisionStatuses.PendingL2);
+        if (hasOpen)
+            throw new PurchasingConflictException(
+                "Kế hoạch đang có một phiên bản điều chỉnh chưa hoàn tất (nháp hoặc chờ duyệt). Vui lòng xử lý hoặc xóa trước khi tạo mới.");
+
+        var now = DateTime.UtcNow;
+        var actorId = currentUser.IsAuthenticated ? currentUser.Id : (Guid?)null;
+        var actorName = CurrentPlanActorName();
+        var baselineLines = BuildPlanBaselineLines(plan.Lines);
+        var baselineJson = JsonSerializer.Serialize(baselineLines, PlanRevisionJsonOptions);
+
+        int maxRev;
+        if (existingRevisions.Count == 0)
+        {
+            var v1 = new PurchasePlanRevision
+            {
+                PlanCode = plan.Code,
+                RevisionNumber = 1,
+                Status = PurchasePlanRevisionStatuses.Approved,
+                Reason = "Phiên bản gốc (baseline)",
+                Note = plan.Note,
+                BudgetTotal = plan.BudgetTotal,
+                PreviousBudgetTotal = plan.BudgetTotal,
+                LinesJson = baselineJson,
+                CreatedById = plan.CreatedById ?? actorId,
+                CreatedByName = plan.CreatedByName ?? actorName,
+                CreatedAt = plan.L2ApprovedAt ?? plan.CreatedAt,
+                SubmittedAt = plan.SubmittedAt,
+                L1ApprovedById = plan.L1ApprovedById,
+                L1ApprovedByName = plan.L1ApprovedByName,
+                L1ApprovedAt = plan.L1ApprovedAt,
+                L2ApprovedById = plan.L2ApprovedById,
+                L2ApprovedByName = plan.L2ApprovedByName,
+                L2ApprovedAt = plan.L2ApprovedAt,
+                UpdatedAt = now,
+            };
+            db.PurchasePlanRevisions.Add(v1);
+            maxRev = 1;
+        }
+        else
+        {
+            maxRev = existingRevisions.Max(r => r.RevisionNumber);
+        }
+
+        var nextRevNumber = maxRev + 1;
+        var draft = new PurchasePlanRevision
+        {
+            PlanCode = plan.Code,
+            RevisionNumber = nextRevNumber,
+            Status = PurchasePlanRevisionStatuses.Draft,
+            Reason = string.IsNullOrWhiteSpace(request?.Reason) ? null : request.Reason.Trim(),
+            Note = plan.Note,
+            BudgetTotal = plan.BudgetTotal,
+            PreviousBudgetTotal = plan.BudgetTotal,
+            LinesJson = baselineJson,
+            CreatedById = actorId,
+            CreatedByName = actorName,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+
+        db.PurchasePlanRevisions.Add(draft);
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Purchasing,
+            ActivityActions.PlanUpdated,
+            $"Tạo bản điều chỉnh v{nextRevNumber} cho [{plan.Code}]",
+            ActivityCategories.Plan,
+            EntityType: "purchase_plan",
+            EntityCode: plan.Code), ct);
+
+        return ToPlanRevisionDto(draft, baselineLines, plan.Lines.ToDictionary(l => l.Id));
+    }
+
+    public async Task<PurchasePlanRevisionDto?> UpdateRevisionAsync(
+        string code, int revisionId, UpdatePurchasePlanRevisionRequest request, CancellationToken ct = default)
+    {
+        var trimmed = code.Trim();
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        await TicketCodeAllocator.AcquireNamedLockAsync(db, $"pur_plan_{trimmed}", ct);
+
+        var plan = await db.PurchasePlans
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
+        if (plan is null) return null;
+
+        var revision = await db.PurchasePlanRevisions
+            .FirstOrDefaultAsync(r => r.Id == revisionId && r.PlanCode == plan.Code, ct);
+        if (revision is null) return null;
+
+        var isEditable = revision.Status is PurchasePlanRevisionStatuses.Draft
+            or PurchasePlanRevisionStatuses.Rejected;
+        if (!isEditable)
+            throw new PurchasingConflictException("Chỉ sửa được bản điều chỉnh ở trạng thái nháp hoặc bị từ chối.");
+
+        if (request.Lines is null || request.Lines.Count == 0)
+            throw new PurchasingConflictException("Bản điều chỉnh phải có ít nhất một dòng.");
+
+        var validatedLines = await ValidateAndBuildPlanRevisionLinesAsync(plan, request.Lines, ct);
+        var newBudgetTotal = Math.Round(validatedLines.Sum(l => l.BudgetAmount ?? 0m), 2);
+
+        revision.Reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
+        revision.Note = request.Note is null ? revision.Note : (string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim());
+        revision.PreviousBudgetTotal = plan.BudgetTotal;
+        revision.BudgetTotal = newBudgetTotal;
+        revision.LinesJson = JsonSerializer.Serialize(validatedLines, PlanRevisionJsonOptions);
+
+        if (string.Equals(revision.Status, PurchasePlanRevisionStatuses.Rejected, StringComparison.OrdinalIgnoreCase))
+        {
+            revision.Status = PurchasePlanRevisionStatuses.Draft;
+            revision.RejectedById = null;
+            revision.RejectedByName = null;
+            revision.RejectedAt = null;
+            revision.RejectReason = null;
+        }
+
+        revision.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+
+        var baselineLines = BuildPlanBaselineLines(plan.Lines);
+        return ToPlanRevisionDto(revision, baselineLines, plan.Lines.ToDictionary(l => l.Id));
+    }
+
+    public async Task<PurchasePlanRevisionDto?> SubmitRevisionAsync(
+        string code, int revisionId, CancellationToken ct = default)
+    {
+        var trimmed = code.Trim();
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        await TicketCodeAllocator.AcquireNamedLockAsync(db, $"pur_plan_{trimmed}", ct);
+
+        var plan = await db.PurchasePlans.AsNoTracking()
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
+        if (plan is null) return null;
+
+        var revision = await db.PurchasePlanRevisions
+            .FirstOrDefaultAsync(r => r.Id == revisionId && r.PlanCode == trimmed, ct);
+        if (revision is null) return null;
+
+        var canSubmit = revision.Status is PurchasePlanRevisionStatuses.Draft
+            or PurchasePlanRevisionStatuses.Rejected;
+        if (!canSubmit)
+            throw new PurchasingConflictException("Chỉ gửi duyệt được bản điều chỉnh ở trạng thái nháp hoặc bị từ chối.");
+
+        if (string.IsNullOrWhiteSpace(revision.Reason))
+            throw new PurchasingConflictException("Vui lòng nhập lý do điều chỉnh trước khi gửi duyệt.");
+
+        var revLines = DeserializePlanRevisionLines(revision.LinesJson);
+        if (revLines.Count == 0)
+            throw new PurchasingConflictException("Bản điều chỉnh phải có ít nhất một dòng.");
+
+        var now = DateTime.UtcNow;
+        var actorId = currentUser.IsAuthenticated ? currentUser.Id : (Guid?)null;
+        var actorName = CurrentPlanActorName();
+
+        revision.Status = PurchasePlanRevisionStatuses.PendingL1;
+        revision.SubmittedById = actorId;
+        revision.SubmittedByName = actorName;
+        revision.SubmittedAt = now;
+        revision.L1ApprovedById = null;
+        revision.L1ApprovedByName = null;
+        revision.L1ApprovedAt = null;
+        revision.L2ApprovedById = null;
+        revision.L2ApprovedByName = null;
+        revision.L2ApprovedAt = null;
+        revision.RejectedById = null;
+        revision.RejectedByName = null;
+        revision.RejectedAt = null;
+        revision.RejectReason = null;
+        revision.UpdatedAt = now;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Purchasing,
+            ActivityActions.PlanUpdated,
+            $"Gửi duyệt bản điều chỉnh v{revision.RevisionNumber} cho [{trimmed}]",
+            ActivityCategories.Plan,
+            EntityType: "purchase_plan",
+            EntityCode: trimmed), ct);
+
+        return ToPlanRevisionDto(revision, BuildPlanBaselineLines(plan.Lines), plan.Lines.ToDictionary(l => l.Id));
+    }
+
+    public async Task<PurchasePlanRevisionDto?> ApproveRevisionL1Async(
+        string code, int revisionId, CancellationToken ct = default)
+    {
+        var trimmed = code.Trim();
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        await TicketCodeAllocator.AcquireNamedLockAsync(db, $"pur_plan_{trimmed}", ct);
+
+        var plan = await db.PurchasePlans.AsNoTracking()
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
+        if (plan is null) return null;
+
+        var revision = await db.PurchasePlanRevisions
+            .FirstOrDefaultAsync(r => r.Id == revisionId && r.PlanCode == trimmed, ct);
+        if (revision is null) return null;
+
+        if (!string.Equals(revision.Status, PurchasePlanRevisionStatuses.PendingL1, StringComparison.OrdinalIgnoreCase))
+            throw new PurchasingConflictException("Bản điều chỉnh không đang chờ duyệt cấp 1.");
+
+        var now = DateTime.UtcNow;
+        revision.Status = PurchasePlanRevisionStatuses.PendingL2;
+        revision.L1ApprovedById = currentUser.IsAuthenticated ? currentUser.Id : null;
+        revision.L1ApprovedByName = CurrentPlanActorName();
+        revision.L1ApprovedAt = now;
+        revision.UpdatedAt = now;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Purchasing,
+            ActivityActions.PlanUpdated,
+            $"Duyệt cấp 1 bản điều chỉnh v{revision.RevisionNumber} cho [{trimmed}]",
+            ActivityCategories.Plan,
+            EntityType: "purchase_plan",
+            EntityCode: trimmed), ct);
+
+        return ToPlanRevisionDto(revision, BuildPlanBaselineLines(plan.Lines), plan.Lines.ToDictionary(l => l.Id));
+    }
+
+    public async Task<PurchasePlanRevisionDto?> ApproveRevisionL2Async(
+        string code, int revisionId, CancellationToken ct = default)
+    {
+        var trimmed = code.Trim();
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        await TicketCodeAllocator.AcquireNamedLockAsync(db, $"pur_plan_{trimmed}", ct);
+
+        var plan = await db.PurchasePlans
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
+        if (plan is null) return null;
+
+        var revision = await db.PurchasePlanRevisions
+            .FirstOrDefaultAsync(r => r.Id == revisionId && r.PlanCode == plan.Code, ct);
+        if (revision is null) return null;
+
+        if (!string.Equals(revision.Status, PurchasePlanRevisionStatuses.PendingL2, StringComparison.OrdinalIgnoreCase))
+            throw new PurchasingConflictException("Bản điều chỉnh không đang chờ duyệt cấp 2.");
+
+        EnsurePlanAllowsInPlaceRevision(plan);
+
+        var revLines = DeserializePlanRevisionLines(revision.LinesJson);
+        if (revLines.Count == 0)
+            throw new PurchasingConflictException("Bản điều chỉnh phải có ít nhất một dòng.");
+
+        var baselineLines = BuildPlanBaselineLines(plan.Lines);
+
+        // Re-validate ALL live guards against current DB state before mutating anything.
+        var reqLines = revLines.Select(l => new UpdatePurchasePlanRevisionLineRequest(
+            PlanLineId: l.PlanLineId,
+            LineType: l.LineType,
+            SystemName: l.SystemName,
+            Category: l.Category,
+            MaterialCode: l.MaterialCode,
+            ProductName: l.ProductName,
+            Spec: l.Spec,
+            Description: l.Description,
+            Unit: l.Unit,
+            Quantity: l.Quantity,
+            KgPerUnit: l.KgPerUnit,
+            BudgetUnitPrice: l.BudgetUnitPrice,
+            BudgetAmount: l.BudgetAmount,
+            RequiredDate: l.RequiredDate,
+            ExpectedDeliveryDate: l.ExpectedDeliveryDate,
+            LineNote: l.LineNote)).ToList();
+
+        var validatedLines = await ValidateAndBuildPlanRevisionLinesAsync(plan, reqLines, ct);
+
+        var existingById = plan.Lines.ToDictionary(l => l.Id);
+        var keptIds = validatedLines
+            .Where(l => l.PlanLineId.HasValue)
+            .Select(l => l.PlanLineId!.Value)
+            .ToHashSet();
+
+        var deletedLines = plan.Lines
+            .Where(l => !keptIds.Contains(l.Id))
+            .ToList();
+
+        // Handle PO item references for deleted lines BEFORE removing them.
+        if (deletedLines.Count > 0)
+        {
+            var deletedIds = deletedLines.Select(l => l.Id).ToList();
+            var refPoItems = await db.PurchaseOrderItems
+                .Include(i => i.PurchaseOrder)
+                    .ThenInclude(o => o.Items)
+                .Where(i => i.PlanLineId.HasValue && deletedIds.Contains(i.PlanLineId.Value))
+                .ToListAsync(ct);
+
+            var touchedDraftPos = new HashSet<PurchaseOrder>();
+
+            foreach (var poItem in refPoItems)
+            {
+                var po = poItem.PurchaseOrder;
+                var isCancelledOrRejected =
+                    string.Equals(po.ApprovalStatus, PurchaseOrderApprovalStatuses.Cancelled, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(po.ApprovalStatus, PurchaseOrderApprovalStatuses.Rejected, StringComparison.OrdinalIgnoreCase);
+
+                if (isCancelledOrRejected)
+                {
+                    // CRITICAL FK DeleteBehavior.Restrict fix: sever link so PostgreSQL never throws 23503.
+                    poItem.PlanLineId = null;
+                    continue;
+                }
+
+                var isDraftNotPlaced =
+                    string.Equals(po.ApprovalStatus, PurchaseOrderApprovalStatuses.Draft, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(po.OrderPlacementStatus, PurchaseOrderPlacementStatuses.NotPlaced, StringComparison.OrdinalIgnoreCase);
+
+                if (isDraftNotPlaced)
+                {
+                    po.Items.Remove(poItem);
+                    db.PurchaseOrderItems.Remove(poItem);
+                    touchedDraftPos.Add(po);
+                    continue;
+                }
+
+                var lineName = poItem.PlanLineId is int lid && existingById.TryGetValue(lid, out var dl)
+                    ? dl.ProductName
+                    : poItem.Name;
+                throw new PurchasingConflictException(
+                    $"Không thể xóa dòng '{lineName}' vì đang được tham chiếu bởi đơn mua hàng {po.Code} ({po.ApprovalStatus}).");
+            }
+
+            foreach (var draftPo in touchedDraftPos)
+            {
+                if (draftPo.Items.Count == 0)
+                {
+                    throw new PurchasingConflictException(
+                        $"Đơn hàng nháp {draftPo.Code} không còn dòng vật tư hợp lệ sau khi điều chỉnh KHMH. Vui lòng cập nhật hoặc xóa đơn hàng nháp {draftPo.Code} trước khi duyệt.");
+                }
+                draftPo.TotalAmount = Math.Round(
+                    draftPo.Items.Sum(i => PurchasingMapper.ComputePoLineAmount(i.Ordered, i.PoPrice, i.KgPerUnit)), 2);
+                draftPo.UpdatedAt = DateTime.UtcNow;
+            }
+
+            foreach (var dl in deletedLines)
+            {
+                plan.Lines.Remove(dl);
+                db.PurchasePlanLines.Remove(dl);
+            }
+        }
+
+        // IN-PLACE reconciliation: update matched lines preserving Id & execution fields; insert new lines.
+        var addedLineMap = new List<(int Index, PurchasePlanLine Entity)>();
+        for (var idx = 0; idx < validatedLines.Count; idx++)
+        {
+            var revLine = validatedLines[idx];
+            var lineNo = idx + 1;
+
+            if (revLine.PlanLineId is int existingId && existingById.TryGetValue(existingId, out var existing))
+            {
+                existing.LineNo = lineNo;
+                existing.LineType = revLine.LineType;
+                existing.SystemName = revLine.SystemName;
+                existing.Category = revLine.Category;
+                existing.MaterialCode = revLine.MaterialCode;
+                existing.ProductName = revLine.ProductName;
+                existing.Spec = revLine.Spec;
+                existing.Description = revLine.Description;
+                existing.Unit = revLine.Unit;
+                existing.Quantity = revLine.Quantity;
+                existing.KgPerUnit = revLine.KgPerUnit;
+                existing.BudgetUnitPrice = revLine.BudgetUnitPrice;
+                existing.BudgetAmount = revLine.BudgetAmount;
+                existing.RequiredDate = revLine.RequiredDate;
+                existing.ExpectedDeliveryDate = revLine.ExpectedDeliveryDate;
+                existing.LineNote = revLine.LineNote;
+            }
+            else
+            {
+                var newLine = new PurchasePlanLine
+                {
+                    PlanCode = plan.Code,
+                    LineNo = lineNo,
+                    LineType = revLine.LineType,
+                    SystemName = revLine.SystemName,
+                    Category = revLine.Category,
+                    MaterialCode = revLine.MaterialCode,
+                    ProductName = revLine.ProductName,
+                    Spec = revLine.Spec,
+                    Description = revLine.Description,
+                    Unit = revLine.Unit,
+                    Quantity = revLine.Quantity,
+                    KgPerUnit = revLine.KgPerUnit,
+                    BudgetUnitPrice = revLine.BudgetUnitPrice,
+                    BudgetAmount = revLine.BudgetAmount,
+                    RequiredDate = revLine.RequiredDate,
+                    ExpectedDeliveryDate = revLine.ExpectedDeliveryDate,
+                    LineNote = revLine.LineNote,
+                    PurchaseStatus = PurchaseLineStatuses.NotPurchased,
+                    OrderedQty = 0m,
+                    ReceivedQty = 0m,
+                    DefectQty = 0m,
+                    FactoryIssuedQty = 0m,
+                };
+                plan.Lines.Add(newLine);
+                addedLineMap.Add((idx, newLine));
+            }
+        }
+
+        var now = DateTime.UtcNow;
+        var actorId = currentUser.IsAuthenticated ? currentUser.Id : (Guid?)null;
+        var actorName = CurrentPlanActorName();
+
+        if (revision.Note is not null)
+            plan.Note = revision.Note;
+
+        RecalcTotals(plan);
+        plan.CurrentRevisionNumber = revision.RevisionNumber;
+        plan.UpdatedAt = now;
+
+        revision.Status = PurchasePlanRevisionStatuses.Approved;
+        revision.L2ApprovedById = actorId;
+        revision.L2ApprovedByName = actorName;
+        revision.L2ApprovedAt = now;
+        revision.BudgetTotal = plan.BudgetTotal;
+        revision.UpdatedAt = now;
+
+        await SyncEstimateOnRevisionApprovedAsync(plan.Code, plan, now, ct);
+        await MaterialCeilingSync.ApplyFromPlanAsync(db, plan.Code, ct);
+
+        await db.SaveChangesAsync(ct);
+
+        if (addedLineMap.Count > 0)
+        {
+            foreach (var (idx, entity) in addedLineMap)
+            {
+                validatedLines[idx] = validatedLines[idx] with { PlanLineId = entity.Id, LineNo = entity.LineNo };
+            }
+            revision.LinesJson = JsonSerializer.Serialize(validatedLines, PlanRevisionJsonOptions);
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (tx is not null) await tx.CommitAsync(ct);
+
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Purchasing,
+            ActivityActions.PlanUpdated,
+            $"Duyệt cấp 2 & áp dụng bản điều chỉnh v{revision.RevisionNumber} cho [{plan.Code}]",
+            ActivityCategories.Plan,
+            EntityType: "purchase_plan",
+            EntityCode: plan.Code), ct);
+
+        return ToPlanRevisionDto(revision, baselineLines, plan.Lines.ToDictionary(l => l.Id));
+    }
+
+    public async Task<PurchasePlanRevisionDto?> RejectRevisionAsync(
+        string code, int revisionId, string? reason, CancellationToken ct = default)
+    {
+        var trimmed = code.Trim();
+        await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+        await TicketCodeAllocator.AcquireNamedLockAsync(db, $"pur_plan_{trimmed}", ct);
+
+        var plan = await db.PurchasePlans.AsNoTracking()
+            .Include(p => p.Lines)
+            .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
+        if (plan is null) return null;
+
+        var revision = await db.PurchasePlanRevisions
+            .FirstOrDefaultAsync(r => r.Id == revisionId && r.PlanCode == trimmed, ct);
+        if (revision is null) return null;
+
+        var isPending = revision.Status is PurchasePlanRevisionStatuses.PendingL1
+            or PurchasePlanRevisionStatuses.PendingL2;
+        if (!isPending)
+            throw new PurchasingConflictException("Chỉ từ chối được bản điều chỉnh đang chờ duyệt cấp 1 hoặc cấp 2.");
+
+        var now = DateTime.UtcNow;
+        revision.Status = PurchasePlanRevisionStatuses.Rejected;
+        revision.RejectedById = currentUser.IsAuthenticated ? currentUser.Id : null;
+        revision.RejectedByName = CurrentPlanActorName();
+        revision.RejectedAt = now;
+        revision.RejectReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+        revision.UpdatedAt = now;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Purchasing,
+            ActivityActions.PlanUpdated,
+            $"Từ chối bản điều chỉnh v{revision.RevisionNumber} cho [{trimmed}]",
+            ActivityCategories.Plan,
+            EntityType: "purchase_plan",
+            EntityCode: trimmed), ct);
+
+        return ToPlanRevisionDto(revision, BuildPlanBaselineLines(plan.Lines), plan.Lines.ToDictionary(l => l.Id));
+    }
+
+    public async Task<bool> DeleteRevisionAsync(
+        string code, int revisionId, CancellationToken ct = default)
+    {
+        var trimmed = code.Trim();
+        var revision = await db.PurchasePlanRevisions
+            .FirstOrDefaultAsync(r => r.Id == revisionId && r.PlanCode == trimmed, ct);
+        if (revision is null) return false;
+
+        var canDelete = revision.Status is PurchasePlanRevisionStatuses.Draft
+            or PurchasePlanRevisionStatuses.Rejected;
+        if (!canDelete)
+            throw new PurchasingConflictException("Chỉ xóa được bản điều chỉnh ở trạng thái nháp hoặc bị từ chối.");
+
+        db.PurchasePlanRevisions.Remove(revision);
+        await db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    private string? CurrentPlanActorName() =>
+        currentUser.IsAuthenticated
+            ? (string.IsNullOrWhiteSpace(currentUser.Name) ? currentUser.Email : currentUser.Name)
+            : null;
+
+    private static void EnsurePlanAllowsInPlaceRevision(PurchasePlan plan)
+    {
+        if (string.Equals(plan.Status, PurchasePlanStatuses.Superseded, StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrWhiteSpace(plan.SupersededByPlanCode))
+            throw new PurchasingConflictException("Không thể điều chỉnh kế hoạch đã bị thay thế (superseded).");
+
+        var allowed = string.Equals(plan.Status, PurchasePlanStatuses.Approved, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(plan.Status, PurchasePlanStatuses.ActiveLegacy, StringComparison.OrdinalIgnoreCase);
+        if (!allowed)
+            throw new PurchasingConflictException("Chỉ tạo/áp dụng bản điều chỉnh cho kế hoạch đã duyệt.");
+    }
+
+    private async Task<List<PurchasePlanRevisionLineDto>> ValidateAndBuildPlanRevisionLinesAsync(
+        PurchasePlan plan,
+        IReadOnlyList<UpdatePurchasePlanRevisionLineRequest> requestLines,
+        CancellationToken ct)
+    {
+        var existingById = plan.Lines.ToDictionary(l => l.Id);
+
+        var reqIds = requestLines
+            .Where(l => l.PlanLineId.HasValue)
+            .Select(l => l.PlanLineId!.Value)
+            .ToList();
+        if (reqIds.GroupBy(id => id).Any(g => g.Count() > 1))
+            throw new PurchasingConflictException("Mỗi dòng kế hoạch chỉ được xuất hiện một lần trong bản điều chỉnh.");
+
+        foreach (var id in reqIds)
+        {
+            if (!existingById.ContainsKey(id))
+                throw new PurchasingConflictException($"Không tìm thấy dòng kế hoạch #{id} thuộc phiếu {plan.Code}.");
+        }
+
+        // Collect material/service codes that need catalog verification (added lines or changed MaterialCode/LineType).
+        var codesToVerify = new List<(string? Code, string LineType, int LineNo)>();
+        for (var i = 0; i < requestLines.Count; i++)
+        {
+            var req = requestLines[i];
+            var lineNo = i + 1;
+            var lineType = PurchasePlanLineTypes.IsValid(req.LineType)
+                ? req.LineType!
+                : PurchasePlanLineTypes.Material;
+
+            if (req.PlanLineId is int eid && existingById.TryGetValue(eid, out var live))
+            {
+                var reqMat = string.IsNullOrWhiteSpace(req.MaterialCode) ? null : req.MaterialCode.Trim();
+                var liveMat = string.IsNullOrWhiteSpace(live.MaterialCode) ? null : live.MaterialCode.Trim();
+                var matChanged = !string.Equals(reqMat, liveMat, StringComparison.OrdinalIgnoreCase);
+                var typeChanged = !string.Equals(lineType, live.LineType ?? PurchasePlanLineTypes.Material, StringComparison.OrdinalIgnoreCase);
+                if (matChanged || typeChanged)
+                    codesToVerify.Add((reqMat, lineType, lineNo));
+            }
+            else
+            {
+                codesToVerify.Add((req.MaterialCode?.Trim(), lineType, lineNo));
+            }
+        }
+
+        Dictionary<string, Material> materialsByCode = new(StringComparer.OrdinalIgnoreCase);
+        IReadOnlyDictionary<string, ServiceExpenseItem> serviceItemsByCode = new Dictionary<string, ServiceExpenseItem>(StringComparer.OrdinalIgnoreCase);
+        if (codesToVerify.Count > 0)
+        {
+            var allVerifyCodes = codesToVerify
+                .Select(x => x.Code)
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .ToList();
+            serviceItemsByCode = await LoadServiceExpenseItemsByCodesAsync(allVerifyCodes, ct);
+
+            var matVerifyCodes = codesToVerify
+                .Where(x =>
+                {
+                    if (!string.IsNullOrEmpty(x.Code) && serviceItemsByCode.ContainsKey(x.Code))
+                        return false;
+                    return x.LineType == PurchasePlanLineTypes.Material;
+                })
+                .Select(x => x.Code)
+                .ToList();
+            materialsByCode = await LoadMaterialsByCodesAsync(matVerifyCodes, ct);
+
+            ValidateMissingMaterials(
+                codesToVerify.Select(x => (x.Code, (string?)x.LineType, x.LineNo)),
+                materialsByCode,
+                serviceItemsByCode);
+        }
+
+        var keptIds = reqIds.ToHashSet();
+        var deletedLines = plan.Lines.Where(l => !keptIds.Contains(l.Id)).ToList();
+
+        if (deletedLines.Count > 0)
+        {
+            foreach (var dl in deletedLines)
+            {
+                if (dl.OrderedQty > 0 || dl.ReceivedQty > 0 || dl.DefectQty > 0 || dl.FactoryIssuedQty > 0)
+                    throw new PurchasingConflictException(
+                        $"Không thể xóa dòng '{dl.ProductName}' vì đã phát sinh đặt hàng, nhận hàng, hàng lỗi hoặc cấp vật tư.");
+            }
+
+            var deletedIds = deletedLines.Select(l => l.Id).ToList();
+            var blockingPo = await db.PurchaseOrderItems.AsNoTracking()
+                .Include(i => i.PurchaseOrder)
+                .Where(i => i.PlanLineId.HasValue && deletedIds.Contains(i.PlanLineId.Value))
+                .Where(i => i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled
+                            && i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Rejected
+                            && !(i.PurchaseOrder.ApprovalStatus == PurchaseOrderApprovalStatuses.Draft
+                                 && i.PurchaseOrder.OrderPlacementStatus == PurchaseOrderPlacementStatuses.NotPlaced))
+                .Select(i => new { i.PlanLineId, i.PoCode, i.PurchaseOrder.ApprovalStatus })
+                .FirstOrDefaultAsync(ct);
+
+            if (blockingPo is not null)
+            {
+                var lineName = blockingPo.PlanLineId is int lid && existingById.TryGetValue(lid, out var dl)
+                    ? dl.ProductName
+                    : $"#{blockingPo.PlanLineId}";
+                throw new PurchasingConflictException(
+                    $"Không thể xóa dòng '{lineName}' vì đang được tham chiếu bởi đơn mua hàng {blockingPo.PoCode} ({blockingPo.ApprovalStatus}).");
+            }
+        }
+
+        var result = new List<PurchasePlanRevisionLineDto>(requestLines.Count);
+        for (var i = 0; i < requestLines.Count; i++)
+        {
+            var req = requestLines[i];
+            var lineNo = i + 1;
+            var rawCode = string.IsNullOrWhiteSpace(req.MaterialCode) ? null : req.MaterialCode.Trim();
+            ServiceExpenseItem? serviceItem = null;
+            var isServiceItem = rawCode is not null && serviceItemsByCode.TryGetValue(rawCode, out serviceItem);
+            var lineType = isServiceItem
+                ? (serviceItem!.Type == "expense" ? PurchasePlanLineTypes.Expense : PurchasePlanLineTypes.Service)
+                : (PurchasePlanLineTypes.IsValid(req.LineType) ? req.LineType! : PurchasePlanLineTypes.Material);
+
+            var qty = req.Quantity;
+            if (qty <= 0)
+            {
+                if (lineType != PurchasePlanLineTypes.Material)
+                    qty = 1m;
+                else
+                    throw new PurchasingConflictException($"Dòng {lineNo}: Số lượng phải lớn hơn 0.");
+            }
+
+            if (req.BudgetUnitPrice is decimal bp)
+            {
+                if (bp < 0)
+                    throw new PurchasingConflictException($"Dòng {lineNo}: Đơn giá dự toán không được âm.");
+                if (bp > PurchasingMoneyLimits.MaxUnitPrice)
+                    throw new PurchasingConflictException(
+                        $"Dòng {lineNo}: Đơn giá dự toán không được vượt {PurchasingMoneyLimits.MaxUnitPrice:N0} đ.");
+            }
+
+            Material? material = null;
+            if (rawCode is not null && lineType == PurchasePlanLineTypes.Material && materialsByCode.TryGetValue(rawCode, out var mat))
+                material = mat;
+
+            decimal orderedQty = 0m, receivedQty = 0m, defectQty = 0m, factoryIssuedQty = 0m;
+            if (req.PlanLineId is int eid && existingById.TryGetValue(eid, out var live))
+            {
+                orderedQty = live.OrderedQty;
+                receivedQty = live.ReceivedQty;
+                defectQty = live.DefectQty;
+                factoryIssuedQty = live.FactoryIssuedQty;
+
+                var hasExecution = orderedQty > 0 || receivedQty > 0 || defectQty > 0 || factoryIssuedQty > 0;
+                if (hasExecution)
+                {
+                    var liveMat = string.IsNullOrWhiteSpace(live.MaterialCode) ? null : live.MaterialCode.Trim();
+                    if (!string.Equals(rawCode, liveMat, StringComparison.OrdinalIgnoreCase))
+                        throw new PurchasingConflictException(
+                            $"Không thể đổi mã vật tư của dòng '{live.ProductName}' vì đã phát sinh đặt hàng, nhận hàng, hàng lỗi hoặc cấp vật tư.");
+
+                    var liveType = live.LineType ?? PurchasePlanLineTypes.Material;
+                    if (!string.Equals(lineType, liveType, StringComparison.OrdinalIgnoreCase))
+                        throw new PurchasingConflictException(
+                            $"Không thể đổi loại dòng của '{live.ProductName}' vì đã phát sinh đặt hàng, nhận hàng, hàng lỗi hoặc cấp vật tư.");
+                }
+
+                var minByOrderAndIssue = orderedQty + factoryIssuedQty;
+                if (qty < minByOrderAndIssue)
+                    throw new PurchasingConflictException(
+                        $"Dòng '{live.ProductName}': số lượng điều chỉnh ({qty:G29}) không được nhỏ hơn SL đã đặt + đã cấp nhà máy ({minByOrderAndIssue:G29}).");
+
+                var minByReceiveAndDefect = receivedQty + defectQty;
+                if (qty < minByReceiveAndDefect)
+                    throw new PurchasingConflictException(
+                        $"Dòng '{live.ProductName}': số lượng điều chỉnh ({qty:G29}) không được nhỏ hơn SL đã nhận + hàng lỗi ({minByReceiveAndDefect:G29}).");
+            }
+
+            var productName = req.ProductName?.Trim();
+            if (string.IsNullOrWhiteSpace(productName))
+            {
+                if (material is not null) productName = material.MaterialName;
+                else if (serviceItem is not null) productName = serviceItem.Name;
+                else if (req.PlanLineId is int nameId && existingById.TryGetValue(nameId, out var nameLive))
+                    productName = nameLive.ProductName;
+            }
+            if (string.IsNullOrWhiteSpace(productName))
+                throw new PurchasingConflictException($"Dòng {lineNo}: Tên vật tư/dịch vụ là bắt buộc.");
+
+            var unit = req.Unit?.Trim();
+            if (string.IsNullOrWhiteSpace(unit))
+            {
+                if (material is not null) unit = material.Unit;
+                else if (serviceItem is not null) unit = serviceItem.Unit;
+                else if (req.PlanLineId is int unitId && existingById.TryGetValue(unitId, out var unitLive))
+                    unit = unitLive.Unit;
+            }
+            if (string.IsNullOrWhiteSpace(unit))
+                unit = lineType == PurchasePlanLineTypes.Expense ? "Gói" : "Hệ";
+
+            decimal? budgetAmount = req.BudgetAmount.HasValue
+                ? Math.Round(req.BudgetAmount.Value, 2)
+                : (req.BudgetUnitPrice.HasValue
+                    ? Math.Round(qty * (req.KgPerUnit is > 0m ? req.KgPerUnit.Value : 1m) * req.BudgetUnitPrice.Value, 2)
+                    : null);
+
+            result.Add(new PurchasePlanRevisionLineDto(
+                PlanLineId: req.PlanLineId,
+                LineNo: lineNo,
+                LineType: lineType,
+                SystemName: string.IsNullOrWhiteSpace(req.SystemName) ? null : req.SystemName.Trim(),
+                Category: string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim(),
+                MaterialCode: rawCode,
+                ProductName: productName,
+                Spec: string.IsNullOrWhiteSpace(req.Spec) ? null : req.Spec.Trim(),
+                Description: string.IsNullOrWhiteSpace(req.Description) ? null : req.Description.Trim(),
+                Unit: unit,
+                Quantity: qty,
+                KgPerUnit: req.KgPerUnit,
+                BudgetUnitPrice: req.BudgetUnitPrice,
+                BudgetAmount: budgetAmount,
+                RequiredDate: req.RequiredDate,
+                ExpectedDeliveryDate: req.ExpectedDeliveryDate,
+                LineNote: string.IsNullOrWhiteSpace(req.LineNote) ? null : req.LineNote.Trim(),
+                OrderedQty: orderedQty,
+                ReceivedQty: receivedQty,
+                DefectQty: defectQty,
+                FactoryIssuedQty: factoryIssuedQty));
+        }
+
+        return result;
+    }
+
+    private static List<PurchasePlanRevisionLineDto> BuildPlanBaselineLines(IEnumerable<PurchasePlanLine> lines) =>
+        lines.OrderBy(l => l.LineNo).Select(l => new PurchasePlanRevisionLineDto(
+            PlanLineId: l.Id,
+            LineNo: l.LineNo,
+            LineType: l.LineType ?? PurchasePlanLineTypes.Material,
+            SystemName: l.SystemName,
+            Category: l.Category,
+            MaterialCode: l.MaterialCode,
+            ProductName: l.ProductName,
+            Spec: l.Spec,
+            Description: l.Description,
+            Unit: l.Unit,
+            Quantity: l.Quantity,
+            KgPerUnit: l.KgPerUnit,
+            BudgetUnitPrice: l.BudgetUnitPrice,
+            BudgetAmount: l.BudgetAmount,
+            RequiredDate: l.RequiredDate,
+            ExpectedDeliveryDate: l.ExpectedDeliveryDate,
+            LineNote: l.LineNote,
+            OrderedQty: l.OrderedQty,
+            ReceivedQty: l.ReceivedQty,
+            DefectQty: l.DefectQty,
+            FactoryIssuedQty: l.FactoryIssuedQty)).ToList();
+
+    private static List<PurchasePlanRevisionLineDto> DeserializePlanRevisionLines(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            return JsonSerializer.Deserialize<List<PurchasePlanRevisionLineDto>>(json, PlanRevisionJsonOptions) ?? [];
+        }
+        catch (JsonException)
+        {
+            throw new PurchasingConflictException("Dữ liệu chi tiết dòng bản điều chỉnh KHMH không hợp lệ.");
+        }
+    }
+
+    private static List<PurchasePlanRevisionLineDiffDto> ComputePlanRevisionDiff(
+        IReadOnlyList<PurchasePlanRevisionLineDto> baseline,
+        IReadOnlyList<PurchasePlanRevisionLineDto> current)
+    {
+        var baseById = baseline
+            .Where(l => l.PlanLineId.HasValue)
+            .GroupBy(l => l.PlanLineId!.Value)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var currentIds = new HashSet<int>();
+        var diffs = new List<PurchasePlanRevisionLineDiffDto>();
+
+        foreach (var line in current)
+        {
+            if (line.PlanLineId is int id && baseById.TryGetValue(id, out var prev))
+            {
+                currentIds.Add(id);
+                var modified = prev.Quantity != line.Quantity
+                    || prev.BudgetUnitPrice != line.BudgetUnitPrice
+                    || prev.BudgetAmount != line.BudgetAmount
+                    || prev.KgPerUnit != line.KgPerUnit
+                    || !string.Equals(prev.MaterialCode ?? string.Empty, line.MaterialCode ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(prev.LineType ?? string.Empty, line.LineType ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(prev.ProductName ?? string.Empty, line.ProductName ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(prev.LineNote ?? string.Empty, line.LineNote ?? string.Empty, StringComparison.Ordinal);
+
+                diffs.Add(new PurchasePlanRevisionLineDiffDto(
+                    ChangeType: modified ? PurchasePlanRevisionChangeTypes.Modified : PurchasePlanRevisionChangeTypes.Unchanged,
+                    PlanLineId: id,
+                    MaterialCode: line.MaterialCode,
+                    ProductName: line.ProductName,
+                    Unit: line.Unit,
+                    BeforeQuantity: prev.Quantity,
+                    AfterQuantity: line.Quantity,
+                    BeforeBudgetUnitPrice: prev.BudgetUnitPrice,
+                    AfterBudgetUnitPrice: line.BudgetUnitPrice,
+                    BeforeBudgetAmount: prev.BudgetAmount,
+                    AfterBudgetAmount: line.BudgetAmount,
+                    BeforeLineType: prev.LineType,
+                    AfterLineType: line.LineType,
+                    BeforeLineNote: prev.LineNote,
+                    AfterLineNote: line.LineNote));
+            }
+            else
+            {
+                diffs.Add(new PurchasePlanRevisionLineDiffDto(
+                    ChangeType: PurchasePlanRevisionChangeTypes.Added,
+                    PlanLineId: line.PlanLineId,
+                    MaterialCode: line.MaterialCode,
+                    ProductName: line.ProductName,
+                    Unit: line.Unit,
+                    BeforeQuantity: null,
+                    AfterQuantity: line.Quantity,
+                    BeforeBudgetUnitPrice: null,
+                    AfterBudgetUnitPrice: line.BudgetUnitPrice,
+                    BeforeBudgetAmount: null,
+                    AfterBudgetAmount: line.BudgetAmount,
+                    BeforeLineType: null,
+                    AfterLineType: line.LineType,
+                    BeforeLineNote: null,
+                    AfterLineNote: line.LineNote));
+            }
+        }
+
+        foreach (var prev in baseline)
+        {
+            if (prev.PlanLineId is int id && !currentIds.Contains(id))
+            {
+                diffs.Add(new PurchasePlanRevisionLineDiffDto(
+                    ChangeType: PurchasePlanRevisionChangeTypes.Removed,
+                    PlanLineId: id,
+                    MaterialCode: prev.MaterialCode,
+                    ProductName: prev.ProductName,
+                    Unit: prev.Unit,
+                    BeforeQuantity: prev.Quantity,
+                    AfterQuantity: null,
+                    BeforeBudgetUnitPrice: prev.BudgetUnitPrice,
+                    AfterBudgetUnitPrice: null,
+                    BeforeBudgetAmount: prev.BudgetAmount,
+                    AfterBudgetAmount: null,
+                    BeforeLineType: prev.LineType,
+                    AfterLineType: null,
+                    BeforeLineNote: prev.LineNote,
+                    AfterLineNote: null));
+            }
+        }
+
+        return diffs;
+    }
+
+    private static PurchasePlanRevisionDto ToPlanRevisionDto(
+        PurchasePlanRevision r,
+        IReadOnlyList<PurchasePlanRevisionLineDto> baselineLines,
+        IReadOnlyDictionary<int, PurchasePlanLine> liveById)
+    {
+        var rawLines = DeserializePlanRevisionLines(r.LinesJson);
+        var enrichedLines = rawLines.Select(l =>
+        {
+            if (l.PlanLineId is int id && liveById.TryGetValue(id, out var live))
+            {
+                return l with
+                {
+                    OrderedQty = live.OrderedQty,
+                    ReceivedQty = live.ReceivedQty,
+                    DefectQty = live.DefectQty,
+                    FactoryIssuedQty = live.FactoryIssuedQty,
+                };
+            }
+            return l;
+        }).ToList();
+
+        var diffs = ComputePlanRevisionDiff(baselineLines, enrichedLines);
+
+        return new PurchasePlanRevisionDto(
+            r.Id,
+            r.PlanCode,
+            r.RevisionNumber,
+            r.Status,
+            r.Reason,
+            r.Note,
+            r.BudgetTotal,
+            r.PreviousBudgetTotal,
+            enrichedLines,
+            diffs,
+            r.CreatedById,
+            r.CreatedByName,
+            r.CreatedAt,
+            r.SubmittedById,
+            r.SubmittedByName,
+            r.SubmittedAt,
+            r.L1ApprovedById,
+            r.L1ApprovedByName,
+            r.L1ApprovedAt,
+            r.L2ApprovedById,
+            r.L2ApprovedByName,
+            r.L2ApprovedAt,
+            r.RejectedById,
+            r.RejectedByName,
+            r.RejectedAt,
+            r.RejectReason,
+            r.UpdatedAt);
+    }
+}

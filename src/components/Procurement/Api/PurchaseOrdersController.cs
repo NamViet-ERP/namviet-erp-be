@@ -143,6 +143,78 @@ public class PurchaseOrdersController(
         return item is null ? NotFound() : Ok(item);
     }
 
+    [HttpGet("{code}/revisions")]
+    [RequirePermission("purchasing.orders.view")]
+    public async Task<ActionResult<IReadOnlyList<PurchaseOrderRevisionDto>>> ListRevisions(
+        string code, CancellationToken ct)
+    {
+        var items = await orders.ListRevisionsAsync(code, ct);
+        return items is null ? NotFound() : Ok(items);
+    }
+
+    [HttpPost("{code}/revisions")]
+    [RequirePermission("purchasing.orders.update")]
+    public async Task<ActionResult<PurchaseOrderRevisionDto>> CreateRevision(
+        string code, [FromBody] CreatePurchaseOrderRevisionRequest? request, CancellationToken ct)
+    {
+        var dto = await orders.CreateRevisionAsync(code, request, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpPut("{code}/revisions/{revisionId:int}")]
+    [RequirePermission("purchasing.orders.update")]
+    public async Task<ActionResult<PurchaseOrderRevisionDto>> UpdateRevision(
+        string code, int revisionId, [FromBody] UpdatePurchaseOrderRevisionRequest request, CancellationToken ct)
+    {
+        var dto = await orders.UpdateRevisionAsync(code, revisionId, request, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpPost("{code}/revisions/{revisionId:int}/submit")]
+    [RequirePermission("purchasing.orders.submit")]
+    public async Task<ActionResult<PurchaseOrderRevisionDto>> SubmitRevision(
+        string code, int revisionId, CancellationToken ct)
+    {
+        var dto = await orders.SubmitRevisionAsync(code, revisionId, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpPost("{code}/revisions/{revisionId:int}/approve-l1")]
+    [RequirePermission("purchasing.orders.approve_l1")]
+    public async Task<ActionResult<PurchaseOrderRevisionDto>> ApproveRevisionL1(
+        string code, int revisionId, CancellationToken ct)
+    {
+        var dto = await orders.ApproveRevisionL1Async(code, revisionId, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpPost("{code}/revisions/{revisionId:int}/approve-l2")]
+    [RequirePermission("purchasing.orders.approve_l2")]
+    public async Task<ActionResult<PurchaseOrderRevisionDto>> ApproveRevisionL2(
+        string code, int revisionId, CancellationToken ct)
+    {
+        var dto = await orders.ApproveRevisionL2Async(code, revisionId, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpPost("{code}/revisions/{revisionId:int}/reject")]
+    [RequirePermission("purchasing.orders.reject")]
+    public async Task<ActionResult<PurchaseOrderRevisionDto>> RejectRevision(
+        string code, int revisionId, [FromBody] RejectPurchaseOrderRevisionRequest? request, CancellationToken ct)
+    {
+        var dto = await orders.RejectRevisionAsync(code, revisionId, request?.Reason, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpDelete("{code}/revisions/{revisionId:int}")]
+    [RequirePermission("purchasing.orders.update")]
+    public async Task<IActionResult> DeleteRevision(
+        string code, int revisionId, CancellationToken ct)
+    {
+        var ok = await orders.DeleteRevisionAsync(code, revisionId, ct);
+        return ok ? NoContent() : NotFound();
+    }
+
     [HttpGet("{code}/attachments")]
     [RequirePermission("purchasing.orders.view")]
     public async Task<ActionResult<IReadOnlyList<PurchaseOrderAttachmentDto>>> ListAttachments(

@@ -34,7 +34,8 @@ public static class PurchasingMapper
         plan.IsLatestRevision,
         TargetScope: plan.TargetScope,
         TargetWarehouseId: plan.TargetWarehouseId,
-        IsUsed: isUsed);
+        IsUsed: isUsed,
+        CurrentRevisionNumber: plan.CurrentRevisionNumber > 0 ? plan.CurrentRevisionNumber : 1);
 
     public static PurchasePlanDetailDto ToPlanDetailDto(
         PurchasePlan plan,
@@ -83,7 +84,8 @@ public static class PurchasingMapper
         plan.IsLatestRevision,
         TargetScope: plan.TargetScope,
         TargetWarehouseId: plan.TargetWarehouseId,
-        IsUsed: isUsed);
+        IsUsed: isUsed,
+        CurrentRevisionNumber: plan.CurrentRevisionNumber > 0 ? plan.CurrentRevisionNumber : 1);
 
     public static PurchasePlanLineDto ToPlanLineDto(PurchasePlanLine line) =>
         ToPlanLineDto(line, line.RemainingOrderableQty);
@@ -182,7 +184,8 @@ public static class PurchasingMapper
             order.RejectReason,
             planTotal,
             varianceAmount,
-            variancePercent);
+            variancePercent,
+            order.CurrentRevisionNumber);
     }
 
     public static PurchaseOrderDetailDto ToOrderDetailDto(PurchaseOrder order)
@@ -231,7 +234,8 @@ public static class PurchasingMapper
             order.RejectReason,
             planTotal,
             varianceAmount,
-            variancePercent);
+            variancePercent,
+            order.CurrentRevisionNumber);
     }
 
     public static PurchaseOrderInstallmentDto ToInstallmentDto(PurchaseOrderInstallment installment) => new(

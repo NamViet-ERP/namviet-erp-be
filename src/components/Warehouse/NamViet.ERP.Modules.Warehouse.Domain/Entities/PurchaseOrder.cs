@@ -21,6 +21,7 @@ public class PurchaseOrder : BaseEntity
     public bool PaymentWarning { get; set; }
     public string? Note { get; set; }
     public decimal TotalAmount { get; set; }
+    public int CurrentRevisionNumber { get; set; } = 1;
 
     public int SupplierPaymentTermsDays { get; set; }
     public string? SupplierNameSnapshot { get; set; }
@@ -61,6 +62,7 @@ public class PurchaseOrder : BaseEntity
     public ICollection<PurchaseOrderAttachment> Attachments { get; set; } = [];
     public ICollection<PurchaseOrderComment> Comments { get; set; } = [];
     public ICollection<PurchaseOrderInstallment> Installments { get; set; } = [];
+    public ICollection<PurchaseOrderRevision> Revisions { get; set; } = [];
 }
 
 /// <summary>Bình luận đa người dùng trên đơn mua hàng (lưu DB, không ghi đè Note).</summary>
@@ -213,4 +215,60 @@ public static class PurchaseOrderInstallmentStatuses
     public const string Open = "open";
     public const string Completed = "completed";
     public const string Locked = "locked";
+}
+
+/// <summary>Phiên bản sửa đổi tại chỗ (amendment) của đơn mua hàng, giữ nguyên PoCode và PoItemId.</summary>
+public class PurchaseOrderRevision
+{
+    public int Id { get; set; }
+    public string PoCode { get; set; } = string.Empty;
+    public int RevisionNumber { get; set; }
+    public string Status { get; set; } = PurchaseOrderRevisionStatuses.Draft;
+    public string? Reason { get; set; }
+    public DateOnly? OrderDate { get; set; }
+    public string? Note { get; set; }
+    public decimal TotalAmount { get; set; }
+    public decimal PreviousTotalAmount { get; set; }
+    public string LinesJson { get; set; } = "[]";
+
+    public Guid? CreatedById { get; set; }
+    public string? CreatedByName { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public DateTime? SubmittedAt { get; set; }
+
+    public Guid? L1ApprovedById { get; set; }
+    public string? L1ApprovedByName { get; set; }
+    public DateTime? L1ApprovedAt { get; set; }
+
+    public Guid? L2ApprovedById { get; set; }
+    public string? L2ApprovedByName { get; set; }
+    public DateTime? L2ApprovedAt { get; set; }
+
+    public Guid? RejectedById { get; set; }
+    public string? RejectedByName { get; set; }
+    public DateTime? RejectedAt { get; set; }
+    public string? RejectReason { get; set; }
+
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    public PurchaseOrder PurchaseOrder { get; set; } = null!;
+}
+
+public static class PurchaseOrderRevisionStatuses
+{
+    public const string Draft = "draft";
+    public const string PendingL1 = "pending_l1";
+    public const string PendingL2 = "pending_l2";
+    public const string Approved = "approved";
+    public const string Rejected = "rejected";
+    public const string Superseded = "superseded";
+}
+
+public static class PurchaseOrderRevisionChangeTypes
+{
+    public const string Unchanged = "unchanged";
+    public const string Modified = "modified";
+    public const string Added = "added";
+    public const string Removed = "removed";
 }

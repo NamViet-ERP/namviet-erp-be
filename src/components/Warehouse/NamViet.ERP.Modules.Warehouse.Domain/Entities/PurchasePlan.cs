@@ -51,6 +51,8 @@ public class PurchasePlan : BaseEntity
     /// <summary>Mã KHMH mới hơn đã thay thế phiên bản này.</summary>
     public string? SupersededByPlanCode { get; set; }
     public bool IsLatestRevision { get; set; } = true;
+    /// <summary>Số phiên bản hiện hành áp dụng tại chỗ (in-place revision), mặc định 1.</summary>
+    public int CurrentRevisionNumber { get; set; } = 1;
 
     public decimal BudgetTotal { get; set; }
     public decimal ProposalTotal { get; set; }
@@ -60,6 +62,7 @@ public class PurchasePlan : BaseEntity
     public Project? Project { get; set; }
     public ICollection<PurchasePlanLine> Lines { get; set; } = [];
     public ICollection<PurchaseOrder> PurchaseOrders { get; set; } = [];
+    public ICollection<PurchasePlanRevision> Revisions { get; set; } = [];
 }
 
 public static class PurchaseTargetScopes
@@ -123,4 +126,60 @@ public static class PurchasePlanStatuses
     public static bool CanClose(string status) =>
         string.Equals(status, Approved, StringComparison.OrdinalIgnoreCase)
         || string.Equals(status, ActiveLegacy, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>Phiên bản sửa đổi tại chỗ (in-place revision) của KHMH / MHPS, giữ nguyên PlanCode và PurchasePlanLine.Id.</summary>
+public class PurchasePlanRevision
+{
+    public int Id { get; set; }
+    public string PlanCode { get; set; } = string.Empty;
+    public int RevisionNumber { get; set; }
+    public string Status { get; set; } = PurchasePlanRevisionStatuses.Draft;
+    public string? Reason { get; set; }
+    public string? Note { get; set; }
+    public decimal BudgetTotal { get; set; }
+    public decimal PreviousBudgetTotal { get; set; }
+    public string LinesJson { get; set; } = "[]";
+
+    public Guid? CreatedById { get; set; }
+    public string? CreatedByName { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public Guid? SubmittedById { get; set; }
+    public string? SubmittedByName { get; set; }
+    public DateTime? SubmittedAt { get; set; }
+
+    public Guid? L1ApprovedById { get; set; }
+    public string? L1ApprovedByName { get; set; }
+    public DateTime? L1ApprovedAt { get; set; }
+
+    public Guid? L2ApprovedById { get; set; }
+    public string? L2ApprovedByName { get; set; }
+    public DateTime? L2ApprovedAt { get; set; }
+
+    public Guid? RejectedById { get; set; }
+    public string? RejectedByName { get; set; }
+    public DateTime? RejectedAt { get; set; }
+    public string? RejectReason { get; set; }
+
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    public PurchasePlan Plan { get; set; } = null!;
+}
+
+public static class PurchasePlanRevisionStatuses
+{
+    public const string Draft = "draft";
+    public const string PendingL1 = "pending_l1";
+    public const string PendingL2 = "pending_l2";
+    public const string Approved = "approved";
+    public const string Rejected = "rejected";
+}
+
+public static class PurchasePlanRevisionChangeTypes
+{
+    public const string Unchanged = "unchanged";
+    public const string Modified = "modified";
+    public const string Added = "added";
+    public const string Removed = "removed";
 }

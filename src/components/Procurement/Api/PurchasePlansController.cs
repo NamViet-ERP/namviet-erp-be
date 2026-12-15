@@ -276,6 +276,78 @@ public class PurchasePlansController(
         return CreatedAtAction(nameof(GetByCode), new { code = created.Code }, created);
     }
 
+    [HttpGet("{code}/revisions")]
+    [RequireAnyPermission("purchasing.plans.view", "purchasing.factory.view")]
+    public async Task<ActionResult<IReadOnlyList<PurchasePlanRevisionDto>>> ListRevisions(
+        string code, CancellationToken ct)
+    {
+        var items = await plans.ListRevisionsAsync(code, ct);
+        return items is null ? NotFound() : Ok(items);
+    }
+
+    [HttpPost("{code}/revisions")]
+    [RequireAnyPermission("purchasing.plans.update", "purchasing.factory.update")]
+    public async Task<ActionResult<PurchasePlanRevisionDto>> CreateRevision(
+        string code, [FromBody] CreatePurchasePlanRevisionRequest? request, CancellationToken ct)
+    {
+        var dto = await plans.CreateRevisionAsync(code, request, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpPut("{code}/revisions/{revisionId:int}")]
+    [RequireAnyPermission("purchasing.plans.update", "purchasing.factory.update")]
+    public async Task<ActionResult<PurchasePlanRevisionDto>> UpdateRevision(
+        string code, int revisionId, [FromBody] UpdatePurchasePlanRevisionRequest request, CancellationToken ct)
+    {
+        var dto = await plans.UpdateRevisionAsync(code, revisionId, request, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpPost("{code}/revisions/{revisionId:int}/submit")]
+    [RequireAnyPermission("purchasing.plans.submit", "purchasing.factory.update")]
+    public async Task<ActionResult<PurchasePlanRevisionDto>> SubmitRevision(
+        string code, int revisionId, CancellationToken ct)
+    {
+        var dto = await plans.SubmitRevisionAsync(code, revisionId, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpPost("{code}/revisions/{revisionId:int}/approve-l1")]
+    [RequirePermission("purchasing.plans.approve_l1")]
+    public async Task<ActionResult<PurchasePlanRevisionDto>> ApproveRevisionL1(
+        string code, int revisionId, CancellationToken ct)
+    {
+        var dto = await plans.ApproveRevisionL1Async(code, revisionId, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpPost("{code}/revisions/{revisionId:int}/approve-l2")]
+    [RequirePermission("purchasing.plans.approve_l2")]
+    public async Task<ActionResult<PurchasePlanRevisionDto>> ApproveRevisionL2(
+        string code, int revisionId, CancellationToken ct)
+    {
+        var dto = await plans.ApproveRevisionL2Async(code, revisionId, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpPost("{code}/revisions/{revisionId:int}/reject")]
+    [RequirePermission("purchasing.plans.reject")]
+    public async Task<ActionResult<PurchasePlanRevisionDto>> RejectRevision(
+        string code, int revisionId, [FromBody] RejectPurchasePlanRevisionRequest? request, CancellationToken ct)
+    {
+        var dto = await plans.RejectRevisionAsync(code, revisionId, request?.Reason, ct);
+        return dto is null ? NotFound() : Ok(dto);
+    }
+
+    [HttpDelete("{code}/revisions/{revisionId:int}")]
+    [RequireAnyPermission("purchasing.plans.update", "purchasing.factory.update")]
+    public async Task<IActionResult> DeleteRevision(
+        string code, int revisionId, CancellationToken ct)
+    {
+        var ok = await plans.DeleteRevisionAsync(code, revisionId, ct);
+        return ok ? NoContent() : NotFound();
+    }
+
     [HttpGet("import/template")]
     [RequireAnyPermission("purchasing.plans.create", "purchasing.factory.create")]
     public IActionResult DownloadImportTemplate()

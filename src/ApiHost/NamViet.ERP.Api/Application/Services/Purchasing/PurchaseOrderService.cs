@@ -65,8 +65,9 @@ public sealed partial class PurchaseOrderService(
 
         if (supplierId is not null)
             q = q.Where(o => o.SupplierId == supplierId);
-        if (!string.IsNullOrWhiteSpace(planCode))
-            q = q.Where(o => o.PlanCode == planCode.Trim());
+        var foldedPlanCode = VietnameseTextSearch.Fold(planCode);
+        if (foldedPlanCode.Length > 0)
+            q = q.Where(o => VietnameseTextSearch.Fold(o.PlanCode).Contains(foldedPlanCode));
         if (!string.IsNullOrWhiteSpace(projectCode))
             q = q.Where(o => o.ProjectCode == projectCode.Trim());
         if (!string.IsNullOrWhiteSpace(approvalStatus))

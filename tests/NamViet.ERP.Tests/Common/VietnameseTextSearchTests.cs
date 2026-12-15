@@ -193,6 +193,67 @@ public sealed class VietnameseTextSearchTests(ITestOutputHelper output) : IDispo
     }
 
     [Fact]
+    public async Task PurchaseOrder_planCode_filter_matches_partial_and_case_insensitive()
+    {
+        _db.Projects.Add(new Project { ProjectCode = "DA-BT", ProjectName = "Dự án Bến Thành" });
+        _db.PurchaseOrders.AddRange(
+            new PurchaseOrder
+            {
+                Code = "PO-010",
+                PlanCode = "KHMH-0018",
+                ProjectCode = "DA-BT",
+                SupplierNameSnapshot = "Nhà cung cấp A",
+            },
+            new PurchaseOrder
+            {
+                Code = "PO-011",
+                PlanCode = "MHPS-0002",
+                ProjectCode = "DA-BT",
+                SupplierNameSnapshot = "Nhà cung cấp B",
+            },
+            new PurchaseOrder
+            {
+                Code = "PO-012",
+                PlanCode = "DXVT-0005",
+                ProjectCode = "DA-BT",
+                SupplierNameSnapshot = "Nhà cung cấp C",
+            });
+        await _db.SaveChangesAsync();
+
+        var user = new FakeCurrentUser();
+        var activity = new FakeActivityEventWriter();
+        var planService = new PurchasePlanService(
+            _db,
+            new PurchasePlanCodeGenerator(_db),
+            user,
+            activity,
+            new CreatePurchasePlanRequestValidator(),
+            new UpdatePurchasePlanRequestValidator());
+        var orderService = new PurchaseOrderService(
+            _db,
+            new PurchaseOrderCodeGenerator(_db),
+            planService,
+            user,
+            activity,
+            new FakeFileStorage(),
+            new CreatePurchaseOrderRequestValidator(),
+            new UpdatePurchaseOrderRequestValidator());
+
+        var byMh = await orderService.ListAsync(1, 20, null, "MH", null, null, null, null, null, null);
+        Assert.Equal(2, byMh.Items.Count);
+        Assert.Contains(byMh.Items, o => o.PlanCode == "KHMH-0018");
+        Assert.Contains(byMh.Items, o => o.PlanCode == "MHPS-0002");
+
+        var byLowerPartial = await orderService.ListAsync(1, 20, null, "khmh-001", null, null, null, null, null, null);
+        Assert.Single(byLowerPartial.Items);
+        Assert.Equal("PO-010", byLowerPartial.Items[0].Code);
+
+        var byExact = await orderService.ListAsync(1, 20, null, "MHPS-0002", null, null, null, null, null, null);
+        Assert.Single(byExact.Items);
+        Assert.Equal("PO-011", byExact.Items[0].Code);
+    }
+
+    [Fact]
     public async Task SupplierGroupService_and_WmsVoucherExportFilters_match_unaccented_vietnamese()
     {
         _db.SupplierGroups.AddRange(

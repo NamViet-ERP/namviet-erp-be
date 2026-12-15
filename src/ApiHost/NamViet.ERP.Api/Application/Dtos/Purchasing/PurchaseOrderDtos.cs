@@ -38,7 +38,8 @@ public record PurchaseOrderDto(
     string? RejectReason = null,
     decimal PlanTotalAmount = 0m,
     decimal PriceVarianceAmount = 0m,
-    decimal? PriceVariancePercent = null);
+    decimal? PriceVariancePercent = null,
+    int CurrentRevisionNumber = 1);
 
 public record PurchaseOrderDetailDto(
     string Code,
@@ -80,7 +81,8 @@ public record PurchaseOrderDetailDto(
     string? RejectReason = null,
     decimal PlanTotalAmount = 0m,
     decimal PriceVarianceAmount = 0m,
-    decimal? PriceVariancePercent = null);
+    decimal? PriceVariancePercent = null,
+    int CurrentRevisionNumber = 1);
 
 public record PurchaseOrderLineDto(
     int Id,
@@ -199,3 +201,76 @@ public record PurchaseOrderCommentDto(
 public record CreatePurchaseOrderCommentRequest(string Body);
 
 public record UpdatePurchaseOrderCommentRequest(string Body);
+
+public record PurchaseOrderRevisionLineDto(
+    int? PoItemId,
+    int? PlanLineId,
+    string? MaterialCode,
+    string Sku,
+    string Name,
+    string? Spec,
+    string Unit,
+    decimal Ordered,
+    decimal Received,
+    decimal Defected,
+    decimal AcceptedServiceQty,
+    decimal PoPrice,
+    decimal EstPrice,
+    decimal? KgPerUnit,
+    DateOnly? ExpectedDeliveryDate,
+    int WarrantyMonths,
+    string WarrantyAnchorType,
+    string? Note,
+    decimal LineAmount,
+    decimal? PrevOrdered,
+    decimal? PrevPoPrice,
+    decimal? PrevLineAmount,
+    string ChangeType);
+
+public record PurchaseOrderRevisionDto(
+    int Id,
+    string PoCode,
+    int RevisionNumber,
+    string Status,
+    string? Reason,
+    DateOnly? OrderDate,
+    string? Note,
+    decimal TotalAmount,
+    decimal PreviousTotalAmount,
+    IReadOnlyList<PurchaseOrderRevisionLineDto> Lines,
+    Guid? CreatedById,
+    string? CreatedByName,
+    DateTime CreatedAt,
+    DateTime? SubmittedAt,
+    Guid? L1ApprovedById,
+    string? L1ApprovedByName,
+    DateTime? L1ApprovedAt,
+    Guid? L2ApprovedById,
+    string? L2ApprovedByName,
+    DateTime? L2ApprovedAt,
+    Guid? RejectedById,
+    string? RejectedByName,
+    DateTime? RejectedAt,
+    string? RejectReason,
+    DateTime UpdatedAt);
+
+public record CreatePurchaseOrderRevisionRequest(string? Reason = null);
+
+public record UpdatePurchaseOrderRevisionLineRequest(
+    int? PoItemId,
+    int? PlanLineId,
+    decimal Qty,
+    decimal UnitPrice,
+    DateOnly? ExpectedDeliveryDate,
+    string? Note,
+    int WarrantyMonths = 0,
+    string WarrantyAnchorType = "delivery",
+    decimal? KgPerUnit = null);
+
+public record UpdatePurchaseOrderRevisionRequest(
+    string? Reason,
+    DateOnly? OrderDate,
+    string? Note,
+    List<UpdatePurchaseOrderRevisionLineRequest> Lines);
+
+public record RejectPurchaseOrderRevisionRequest(string? Reason = null);

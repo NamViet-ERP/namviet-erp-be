@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.SupplierEvaluation;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
@@ -56,6 +57,7 @@ public sealed partial class PurchasePlanService
             OrderedQty = preserveExecution ? src.OrderedQty : 0,
             ReceivedQty = preserveExecution ? src.ReceivedQty : 0,
             DefectQty = preserveExecution ? src.DefectQty : 0,
+            FactoryIssuedQty = preserveExecution ? src.FactoryIssuedQty : 0,
         };
         foreach (var q in src.Quotes.OrderBy(x => x.SortOrder))
         {
@@ -71,6 +73,66 @@ public sealed partial class PurchasePlanService
             });
         }
         return line;
+    }
+
+    internal static bool IsOpenRevision(PurchasePlan plan) =>
+        !string.IsNullOrWhiteSpace(plan.SupersedesPlanCode)
+        && (string.Equals(plan.Status, PurchasePlanStatuses.Draft, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(plan.Status, PurchasePlanStatuses.PendingL1, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(plan.Status, PurchasePlanStatuses.PendingL2, StringComparison.OrdinalIgnoreCase));
+
+    internal static void ApplyLiveExecution(PurchasePlanLine target, PurchasePlanLine source)
+    {
+        target.OrderedQty = source.OrderedQty;
+        target.ReceivedQty = source.ReceivedQty;
+        target.DefectQty = source.DefectQty;
+        target.FactoryIssuedQty = source.FactoryIssuedQty;
+        target.OrderedDate = source.OrderedDate;
+        target.ActualReceiptDate = source.ActualReceiptDate;
+        target.PurchaseStatus = source.PurchaseStatus;
+    }
+
+    private async Task<Dictionary<int, PurchasePlanLine>> LoadSourceLinesByIdAsync(
+        IEnumerable<int> sourceLineIds,
+        CancellationToken ct)
+    {
+        var ids = sourceLineIds.Distinct().ToList();
+        if (ids.Count == 0)
+            return [];
+
+        return await db.PurchasePlanLines.AsNoTracking()
+            .Where(l => ids.Contains(l.Id))
+            .ToDictionaryAsync(l => l.Id, ct);
+    }
+
+    internal static async Task SyncOpenRevisionLinesAsync(
+        WarehouseDbContext db,
+        IReadOnlyCollection<PurchasePlanLine> sourceLines,
+        CancellationToken ct)
+    {
+        if (sourceLines.Count == 0) return;
+
+        var sourceById = sourceLines
+            .GroupBy(l => l.Id)
+            .ToDictionary(g => g.Key, g => g.First());
+        var sourceIds = sourceById.Keys.ToList();
+
+        var openRevisionLines = await db.PurchasePlanLines
+            .Where(l => l.SourcePlanLineId.HasValue
+                        && sourceIds.Contains(l.SourcePlanLineId.Value)
+                        && l.Plan.SupersedesPlanCode != null
+                        && (l.Plan.Status == PurchasePlanStatuses.Draft
+                            || l.Plan.Status == PurchasePlanStatuses.PendingL1
+                            || l.Plan.Status == PurchasePlanStatuses.PendingL2))
+            .ToListAsync(ct);
+
+        foreach (var revLine in openRevisionLines)
+        {
+            if (revLine.SourcePlanLineId is int sid && sourceById.TryGetValue(sid, out var srcLine))
+            {
+                ApplyLiveExecution(revLine, srcLine);
+            }
+        }
     }
 
     private static PurchasePlanVarianceLineDto ToVarianceLine(

@@ -87,6 +87,8 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
     public DbSet<PurchaseOrderComment> PurchaseOrderComments => Set<PurchaseOrderComment>();
     public DbSet<PurchaseOrderInstallment> PurchaseOrderInstallments => Set<PurchaseOrderInstallment>();
     public DbSet<PurchaseOrderInstallmentDocument> PurchaseOrderInstallmentDocuments => Set<PurchaseOrderInstallmentDocument>();
+    public DbSet<PurchaseOrderRevision> PurchaseOrderRevisions => Set<PurchaseOrderRevision>();
+    public DbSet<PurchasePlanRevision> PurchasePlanRevisions => Set<PurchasePlanRevision>();
     public DbSet<PurchasePaymentDocType> PurchasePaymentDocTypes => Set<PurchasePaymentDocType>();
     public DbSet<PurchaseDefect> PurchaseDefects => Set<PurchaseDefect>();
     public DbSet<PurchaseDefectItem> PurchaseDefectItems => Set<PurchaseDefectItem>();
@@ -650,6 +652,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(p => p.SupersedesPlanCode).HasMaxLength(50);
             e.Property(p => p.SupersededByPlanCode).HasMaxLength(50);
             e.Property(p => p.IsLatestRevision).HasDefaultValue(true);
+            e.Property(p => p.CurrentRevisionNumber).HasDefaultValue(1);
             e.HasOne(p => p.Project).WithMany()
              .HasForeignKey(p => p.ProjectCode).OnDelete(DeleteBehavior.Restrict).IsRequired(false);
             e.HasIndex(p => p.ProjectCode);
@@ -738,6 +741,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(p => p.PaymentStatus).HasMaxLength(30).IsRequired();
             e.Property(p => p.Note).HasMaxLength(2000);
             e.Property(p => p.TotalAmount).HasColumnType("numeric(18,2)");
+            e.Property(p => p.CurrentRevisionNumber).HasDefaultValue(1);
             e.Property(p => p.SupplierNameSnapshot).HasMaxLength(300);
             e.Property(p => p.SubmittedByName).HasMaxLength(200);
             e.Property(p => p.L1ApprovedByName).HasMaxLength(200);
@@ -1070,6 +1074,53 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.HasIndex(d => new { d.InstallmentId, d.DocType });
             e.HasOne(d => d.Installment).WithMany(i => i.Documents)
              .HasForeignKey(d => d.InstallmentId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        model.Entity<PurchaseOrderRevision>(e =>
+        {
+            e.ToTable("purchase_order_revisions");
+            e.HasKey(r => r.Id);
+            e.Property(r => r.PoCode).HasMaxLength(50).IsRequired();
+            e.Property(r => r.Status).HasMaxLength(30).IsRequired().HasDefaultValue(PurchaseOrderRevisionStatuses.Draft);
+            e.Property(r => r.Reason).HasMaxLength(2000);
+            e.Property(r => r.Note).HasMaxLength(2000);
+            e.Property(r => r.TotalAmount).HasColumnType("numeric(18,2)");
+            e.Property(r => r.PreviousTotalAmount).HasColumnType("numeric(18,2)");
+            e.Property(r => r.LinesJson).HasColumnType("jsonb").IsRequired().HasDefaultValue("[]");
+            e.Property(r => r.CreatedByName).HasMaxLength(200);
+            e.Property(r => r.L1ApprovedByName).HasMaxLength(200);
+            e.Property(r => r.L2ApprovedByName).HasMaxLength(200);
+            e.Property(r => r.RejectedByName).HasMaxLength(200);
+            e.Property(r => r.RejectReason).HasMaxLength(1000);
+            e.HasIndex(r => r.PoCode);
+            e.HasIndex(r => r.Status);
+            e.HasIndex(r => new { r.PoCode, r.RevisionNumber }).IsUnique();
+            e.HasOne(r => r.PurchaseOrder).WithMany(p => p.Revisions)
+             .HasForeignKey(r => r.PoCode).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        model.Entity<PurchasePlanRevision>(e =>
+        {
+            e.ToTable("purchase_plan_revisions");
+            e.HasKey(r => r.Id);
+            e.Property(r => r.PlanCode).HasMaxLength(50).IsRequired();
+            e.Property(r => r.Status).HasMaxLength(30).IsRequired().HasDefaultValue(PurchasePlanRevisionStatuses.Draft);
+            e.Property(r => r.Reason).HasMaxLength(2000);
+            e.Property(r => r.Note).HasMaxLength(2000);
+            e.Property(r => r.BudgetTotal).HasColumnType("numeric(18,2)");
+            e.Property(r => r.PreviousBudgetTotal).HasColumnType("numeric(18,2)");
+            e.Property(r => r.LinesJson).HasColumnType("jsonb").IsRequired().HasDefaultValue("[]");
+            e.Property(r => r.CreatedByName).HasMaxLength(200);
+            e.Property(r => r.SubmittedByName).HasMaxLength(200);
+            e.Property(r => r.L1ApprovedByName).HasMaxLength(200);
+            e.Property(r => r.L2ApprovedByName).HasMaxLength(200);
+            e.Property(r => r.RejectedByName).HasMaxLength(200);
+            e.Property(r => r.RejectReason).HasMaxLength(1000);
+            e.HasIndex(r => r.PlanCode);
+            e.HasIndex(r => r.Status);
+            e.HasIndex(r => new { r.PlanCode, r.RevisionNumber }).IsUnique();
+            e.HasOne(r => r.Plan).WithMany(p => p.Revisions)
+             .HasForeignKey(r => r.PlanCode).OnDelete(DeleteBehavior.Cascade);
         });
 
         model.Entity<PurchaseDefect>(e =>
