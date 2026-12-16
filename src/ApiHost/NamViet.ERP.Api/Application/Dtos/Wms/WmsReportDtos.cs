@@ -28,3 +28,64 @@ public record WmsPendingReportDto(
     int TransferCount,
     int StocktakeCount,
     IReadOnlyList<WmsPendingVoucherRowDto> Items);
+
+public record WmsAccountingStockRowDto(
+    string WarehouseId,
+    string WarehouseName,
+    string MaterialCode,
+    string MaterialName,
+    string Unit,
+    decimal OpeningQty,
+    decimal OpeningValue,
+    decimal ImportQty,
+    decimal ImportValue,
+    decimal ExportQty,
+    decimal ExportValue,
+    decimal ClosingQty,
+    decimal ClosingValue);
+
+public record WmsAccountingSummaryReportDto(
+    DateOnly? DateFrom,
+    DateOnly? DateTo,
+    IReadOnlyList<WmsAccountingStockRowDto> Rows);
+
+public record WmsProjectXntSummaryRowDto(
+    string ProjectCode,
+    string ProjectName,
+    string MaterialCode,
+    string MaterialName,
+    string Unit,
+    string SourceType,
+    string ImportWarehouseName,
+    string ExportWarehouseName,
+    decimal OpeningQty,
+    decimal OpeningValue,
+    decimal ImportQty,
+    decimal ImportValue,
+    decimal ExportQty,
+    decimal ExportValue,
+    decimal ClosingQty,
+    decimal ClosingValue);
+
+public record WmsProjectXntDetailRowDto(
+    string ProjectCode,
+    string ProjectName,
+    string ApprovedDate,
+    string TicketCode,
+    string MaterialCode,
+    string MaterialName,
+    string Unit,
+    string WarehouseName,
+    string SourceType,
+    decimal ImportQty,
+    decimal ImportUnitPrice,
+    decimal ImportAmount,
+    decimal ExportQty,
+    decimal ExportUnitPrice,
+    decimal ExportAmount);
+
+public record WarehouseStockItemDto(
+    string MaterialCode,
+    string MaterialName,
+    string Unit,
+    decimal Qty);

@@ -616,6 +616,15 @@ public class OpeningStockAndSupplierImportTests : IDisposable
             CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyDictionary<string, decimal>>(
                 new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase));
+        public Task<decimal> ComputeProjectFifoUnitPriceAsync(
+            string projectCode, string materialCode, decimal quantity, CancellationToken ct = default) =>
+            Task.FromResult(0m);
+        public Task AdjustWarehouseQtyAsync(
+            string warehouseId, string materialCode, decimal delta, CancellationToken ct = default) =>
+            Task.CompletedTask;
+        public Task<bool> IsCompanyWarehouseIdAsync(
+            string? warehouseId, CancellationToken ct = default) =>
+            Task.FromResult(false);
     }
 
     private class FakeSupplierGroupService : ISupplierGroupService

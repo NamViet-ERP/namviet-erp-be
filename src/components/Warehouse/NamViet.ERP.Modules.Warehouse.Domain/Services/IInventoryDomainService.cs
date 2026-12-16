@@ -96,4 +96,23 @@ public interface IInventoryDomainService
     Task<IReadOnlyDictionary<string, decimal>> GetFactoryWac3LotsBatchAsync(
         IEnumerable<string> materialCodes,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Tính đơn giá xuất kho dự án theo FIFO từ các lô nhập/chuyển đến/hoàn trả đã duyệt của dự án.
+    /// Trả về 0 nếu không có lô nhập nào có đơn giá > 0 phủ được số lượng xuất.
+    /// </summary>
+    Task<decimal> ComputeProjectFifoUnitPriceAsync(
+        string projectCode,
+        string materialCode,
+        decimal quantity,
+        CancellationToken ct = default);
+
+    /// <summary>Điều chỉnh số lượng tồn kho công ty (wh-general / wh-factory) theo delta (+ / -).</summary>
+    Task AdjustWarehouseQtyAsync(
+        string warehouseId,
+        string materialCode,
+        decimal delta,
+        CancellationToken ct = default);
+
+    Task<bool> IsCompanyWarehouseIdAsync(string? warehouseId, CancellationToken ct = default);
 }

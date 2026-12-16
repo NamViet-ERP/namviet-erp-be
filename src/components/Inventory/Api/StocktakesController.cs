@@ -6,9 +6,12 @@ using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Application.DTOs;
+using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
+using NamViet.ERP.Modules.Warehouse.Domain.Services;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
 using NamViet.ERP.SharedKernel.Authorization;
 using NamViet.ERP.SharedKernel.Interfaces;
 using NamViet.ERP.SharedKernel.Common;
@@ -22,8 +25,10 @@ public class StocktakesController(
     WarehouseDbContext db,
     ICurrentUser currentUser,
     ProjectWarehouseAccessService projectAccess,
-    IStocktakeApplicationService stocktakes) : ControllerBase
+    IStocktakeApplicationService stocktakes,
+    IInventoryDomainService? inventory = null) : ControllerBase
 {
+    private IInventoryDomainService Inventory => inventory ?? new InventoryDomainService(db);
     /// <summary>Duyệt / hủy / đóng-mở băng là hành động vòng đời - cần quyền duyệt (Admin bypass như PermissionAuthorizationHandler).</summary>
     private bool CanApproveStocktakes =>
         currentUser.IsInRole(RolePermissionTemplates.AdminRole)
@@ -62,20 +67,33 @@ public class StocktakesController(
         if (requestedStatus != "pending")
             return BadRequest("Phiếu kiểm kê mới phải ở trạng thái chờ duyệt. Vui lòng dùng chức năng duyệt phiếu.");
 
-        try
+        var isCompanyWarehouse = await Inventory.IsCompanyWarehouseIdAsync(projectCode, ct);
+        string warehouseId;
+        string defaultWarehouseName;
+        if (isCompanyWarehouse)
         {
-            await projectAccess.EnsureCanOperateOnProjectAsync(projectCode, ct);
+            (warehouseId, defaultWarehouseName) = await EnsureCompanyWarehouseAsync(projectCode, ct);
         }
-        catch (UnauthorizedAccessException ex)
+        else
         {
-            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
-        }
+            try
+            {
+                await projectAccess.EnsureCanOperateOnProjectAsync(projectCode, ct);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
 
-        var project = await db.Projects
-            .AsNoTracking()
-            .FirstOrDefaultAsync(p => p.ProjectCode == projectCode && p.DeletedAt == null, ct);
-        if (project is null)
-            return BadRequest($"Không tìm thấy kho dự án '{projectCode}'.");
+            var project = await db.Projects
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.ProjectCode == projectCode && p.DeletedAt == null, ct);
+            if (project is null)
+                return BadRequest($"Không tìm thấy kho dự án '{projectCode}'.");
+
+            warehouseId = await EnsureProjectWarehouseAsync(projectCode, project.ProjectName, ct);
+            defaultWarehouseName = project.ProjectName;
+        }
 
         if (dto.Items == null || dto.Items.Count == 0)
             return BadRequest("Phiếu kiểm kê phải có ít nhất 1 vật tư.");
@@ -105,9 +123,8 @@ public class StocktakesController(
         if (items.Select(i => i.MaterialCode).Distinct(StringComparer.OrdinalIgnoreCase).Count() != items.Count)
             return BadRequest("Mỗi vật tư chỉ được xuất hiện một lần trong phiếu kiểm kê.");
 
-        var warehouseId = await EnsureProjectWarehouseAsync(projectCode, project.ProjectName, ct);
         await EnsureMaterialsExistAsync(items, ct);
-        await CaptureInventorySnapshotAsync(projectCode, items, ct);
+        await CaptureInventorySnapshotAsync(warehouseId, items, ct);
 
         var s = await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
         {
@@ -135,7 +152,7 @@ public class StocktakesController(
                 CreatedByName = string.IsNullOrEmpty(dto.CreatedBy) ? currentUser.Name : dto.CreatedBy,
                 Status = requestedStatus,
                 WarehouseId = warehouseId,
-                WarehouseName = string.IsNullOrWhiteSpace(dto.WarehouseName) ? project.ProjectName : dto.WarehouseName,
+                WarehouseName = string.IsNullOrWhiteSpace(dto.WarehouseName) ? defaultWarehouseName : dto.WarehouseName,
                 Condition = string.IsNullOrWhiteSpace(dto.Condition) ? "counting" : dto.Condition,
                 IsFrozen = dto.IsFrozen,
                 Note = dto.Note ?? "",
@@ -196,25 +213,38 @@ public class StocktakesController(
         if (!string.IsNullOrWhiteSpace(dto.WarehouseId) && dto.WarehouseId != s.WarehouseId)
             return BadRequest("Không thể đổi kho của phiếu đã kiểm đếm. Vui lòng hủy phiếu này và tạo phiếu kiểm kê mới cho kho cần kiểm đếm.");
 
-        try
+        var isCompanyWarehouse = await Inventory.IsCompanyWarehouseIdAsync(s.WarehouseId, ct);
+        if (!isCompanyWarehouse)
         {
-            await projectAccess.EnsureCanOperateOnProjectAsync(s.WarehouseId, ct);
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            try
+            {
+                await projectAccess.EnsureCanOperateOnProjectAsync(s.WarehouseId, ct);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(dto.WarehouseId))
         {
-            var project = await db.Projects
-                .AsNoTracking()
-                .FirstOrDefaultAsync(p => p.ProjectCode == dto.WarehouseId && p.DeletedAt == null, ct);
-            if (project is null)
-                return BadRequest($"Không tìm thấy kho dự án '{dto.WarehouseId}'.");
-            var whId = await EnsureProjectWarehouseAsync(dto.WarehouseId, project.ProjectName, ct);
-            s.WarehouseId = whId;
-            s.WarehouseName = string.IsNullOrWhiteSpace(dto.WarehouseName) ? project.ProjectName : dto.WarehouseName;
+            if (isCompanyWarehouse)
+            {
+                var (whId, defaultName) = await EnsureCompanyWarehouseAsync(dto.WarehouseId, ct);
+                s.WarehouseId = whId;
+                s.WarehouseName = string.IsNullOrWhiteSpace(dto.WarehouseName) ? defaultName : dto.WarehouseName;
+            }
+            else
+            {
+                var project = await db.Projects
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.ProjectCode == dto.WarehouseId && p.DeletedAt == null, ct);
+                if (project is null)
+                    return BadRequest($"Không tìm thấy kho dự án '{dto.WarehouseId}'.");
+                var whId = await EnsureProjectWarehouseAsync(dto.WarehouseId, project.ProjectName, ct);
+                s.WarehouseId = whId;
+                s.WarehouseName = string.IsNullOrWhiteSpace(dto.WarehouseName) ? project.ProjectName : dto.WarehouseName;
+            }
         }
 
         if (!string.IsNullOrEmpty(dto.VoucherCode))
@@ -295,13 +325,16 @@ public class StocktakesController(
         var s = await db.Stocktakes.AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == id && s.DeletedAt == null, ct);
         if (s is null) return NotFound();
-        try
+        if (!await Inventory.IsCompanyWarehouseIdAsync(s.WarehouseId, ct))
         {
-            await projectAccess.EnsureCanOperateOnProjectAsync(s.WarehouseId, ct);
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            try
+            {
+                await projectAccess.EnsureCanOperateOnProjectAsync(s.WarehouseId, ct);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
         }
         return await WmsVoucherControllerResponses.ExecuteAsync(() => stocktakes.ApproveAsync(id, ct), ct);
     }
@@ -377,13 +410,16 @@ public class StocktakesController(
         if (s is null) return NotFound();
         if (s.Status == "approved")
             throw new DomainRuleException("Phiếu kiểm kê đã duyệt, không thể xóa.");
-        try
+        if (!await Inventory.IsCompanyWarehouseIdAsync(s.WarehouseId, ct))
         {
-            await projectAccess.EnsureCanOperateOnProjectAsync(s.WarehouseId, ct);
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            try
+            {
+                await projectAccess.EnsureCanOperateOnProjectAsync(s.WarehouseId, ct);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
         }
         s.DeletedAt = DateTime.UtcNow;
         s.IsFrozen = false;
@@ -392,17 +428,46 @@ public class StocktakesController(
         return NoContent();
     }
 
-    private async Task CaptureInventorySnapshotAsync(string projectCode, List<StocktakeItem> items, CancellationToken ct)
+    private async Task CaptureInventorySnapshotAsync(string warehouseOrProjectId, List<StocktakeItem> items, CancellationToken ct)
     {
         var codes = items.Select(i => i.MaterialCode).ToList();
-        var quantities = await db.ProjectInventories.AsNoTracking()
-            .Where(i => i.ProjectCode == projectCode && codes.Contains(i.MaterialCode))
-            .ToDictionaryAsync(i => i.MaterialCode, i => i.ActualImportQty - i.ActualExportQty, ct);
+        Dictionary<string, decimal> quantities;
+        if (await Inventory.IsCompanyWarehouseIdAsync(warehouseOrProjectId, ct))
+        {
+            quantities = await db.WarehouseInventories.AsNoTracking()
+                .Where(i => i.WarehouseId == warehouseOrProjectId && codes.Contains(i.MaterialCode))
+                .ToDictionaryAsync(i => i.MaterialCode, i => i.Qty, ct);
+        }
+        else
+        {
+            quantities = await db.ProjectInventories.AsNoTracking()
+                .Where(i => i.ProjectCode == warehouseOrProjectId && codes.Contains(i.MaterialCode))
+                .ToDictionaryAsync(i => i.MaterialCode, i => i.ActualImportQty - i.ActualExportQty, ct);
+        }
         foreach (var item in items)
         {
             item.SystemQty = quantities.GetValueOrDefault(item.MaterialCode);
             item.Diff = item.ActualQty - item.SystemQty;
         }
+    }
+
+    private async Task<(string Id, string Name)> EnsureCompanyWarehouseAsync(string warehouseId, CancellationToken ct)
+    {
+        var generalId = await Inventory.GetGeneralWarehouseIdAsync(ct);
+        var isGeneral = string.Equals(warehouseId.Trim(), generalId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(warehouseId.Trim(), WmsWarehouseIds.General, StringComparison.OrdinalIgnoreCase);
+
+        if (isGeneral)
+        {
+            await Inventory.EnsureGeneralWarehouseAsync(generalId, ct);
+            var wh = await db.WmsWarehouses.AsNoTracking().FirstOrDefaultAsync(w => w.Id == generalId, ct);
+            return (generalId, wh?.Name ?? "Kho vật tư chính (Kho trung tâm)");
+        }
+
+        var factoryId = await Inventory.GetFactoryWarehouseIdAsync(ct);
+        await Inventory.EnsureFactoryWarehouseAsync(factoryId, ct);
+        var factoryWh = await db.WmsWarehouses.AsNoTracking().FirstOrDefaultAsync(w => w.Id == factoryId, ct);
+        return (factoryId, factoryWh?.Name ?? "Kho vật tư phụ (Kho Nhà máy)");
     }
 
     private async Task<Stocktake?> FindAsync(string id, CancellationToken ct) =>

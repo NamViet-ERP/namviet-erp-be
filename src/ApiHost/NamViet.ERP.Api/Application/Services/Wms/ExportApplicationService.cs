@@ -79,7 +79,10 @@ public sealed class ExportApplicationService(
                 : dto.VoucherCode;
 
             var transaction = BuildTransaction(dto, ticketCode, approvalStatus);
-            await ValidateAndSnapshotItemsAsync(transaction.Items, ct);
+            var fifoProjectCode = !transaction.IsDirectProcurement && !transaction.IsFactoryDirectIssue
+                ? transaction.ProjectCode ?? transaction.BeneficiaryProjectCode
+                : null;
+            await ValidateAndSnapshotItemsAsync(transaction.Items, fifoProjectCode, ct);
 
             db.WarehouseTransactions.Add(transaction);
 
@@ -136,7 +139,10 @@ public sealed class ExportApplicationService(
             MaterialCode = string.IsNullOrEmpty(i.Sku) ? i.ProductId : i.Sku,
             Quantity = i.Qty,
         }).ToList();
-        await ValidateAndSnapshotItemsAsync(t.Items, ct);
+        var fifoProjectCode = !t.IsDirectProcurement && !t.IsFactoryDirectIssue
+            ? t.ProjectCode ?? t.BeneficiaryProjectCode
+            : null;
+        await ValidateAndSnapshotItemsAsync(t.Items, fifoProjectCode, ct);
 
         if (HasPlannedInventory(t.ApprovalStatus))
             await CreateDraftPlannedAsync(t, ct);
@@ -347,7 +353,7 @@ public sealed class ExportApplicationService(
     }
 
     private async Task ValidateAndSnapshotItemsAsync(
-        IEnumerable<WarehouseTransactionItem> items, CancellationToken ct)
+        IEnumerable<WarehouseTransactionItem> items, string? projectCode, CancellationToken ct)
     {
         var list = items.ToList();
         var materials = await TransactionItemHelper.LoadMaterialsAsync(
@@ -355,10 +361,20 @@ public sealed class ExportApplicationService(
         TransactionItemHelper.EnsureActiveMaterials(list.Select(i => i.MaterialCode), materials);
         await TransactionItemHelper.ApplySnapshotsAsync(db, list, ct);
 
-        // Giá xuất = WAC nhập đã duyệt trong 12 tháng gần nhất (cùng công thức tồn kho).
+        // Giá xuất kho dự án = FIFO theo lịch sử nhập đã duyệt của dự án; fallback về WAC công ty.
         foreach (var item in list)
         {
             if (item.UnitPrice > 0) continue;
+            if (!string.IsNullOrWhiteSpace(projectCode))
+            {
+                var fifoPrice = await inventory.ComputeProjectFifoUnitPriceAsync(
+                    projectCode, item.MaterialCode, item.Quantity, ct);
+                if (fifoPrice > 0m)
+                {
+                    item.UnitPrice = fifoPrice;
+                    continue;
+                }
+            }
             item.UnitPrice = await catalog.GetLatestPriceAsync(item.MaterialCode, ct);
         }
     }

@@ -2,6 +2,8 @@ using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application;
+using NamViet.ERP.Modules.Warehouse.Domain;
+using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 
@@ -17,9 +19,23 @@ public interface IWmsReportService
 
     Task<WmsPendingReportDto> GetPendingReportAsync(CancellationToken ct = default);
 
+    Task<WmsAccountingSummaryReportDto> GetAccountingSummaryAsync(
+        DateOnly? dateFrom, DateOnly? dateTo, CancellationToken ct = default);
+
+    Task<IReadOnlyList<WmsProjectXntSummaryRowDto>> GetProjectXntSummaryAsync(
+        DateOnly? dateFrom, DateOnly? dateTo, string? projectCode, string? sourceType, CancellationToken ct = default);
+
+    Task<IReadOnlyList<WmsProjectXntDetailRowDto>> GetProjectXntDetailAsync(
+        DateOnly? dateFrom, DateOnly? dateTo, string? projectCode, string? sourceType, CancellationToken ct = default);
+
     byte[] BuildMovementSummaryWorkbook(WmsMovementSummaryDto summary, bool includeValues = true);
     byte[] BuildStockReportWorkbook(IReadOnlyList<WmsStockReportRowDto> rows);
     byte[] BuildPendingReportWorkbook(WmsPendingReportDto report);
+    byte[] BuildAccountingWorkbook(
+        WmsAccountingSummaryReportDto summary,
+        IReadOnlyList<WmsProjectXntSummaryRowDto> projectSummary,
+        IReadOnlyList<WmsProjectXntDetailRowDto> projectDetail,
+        bool includeValues = true);
 }
 
 public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
@@ -36,28 +52,31 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
     {
         var importQuery = db.WarehouseTransactions
             .AsNoTracking()
-            .Where(t => t.TransactionType == TransactionType.Import);
+            .Where(t => t.TransactionType == TransactionType.Import
+                        && t.ApprovalStatus == ApprovalStatus.Approved);
         var exportQuery = db.WarehouseTransactions
             .AsNoTracking()
-            .Where(t => t.TransactionType == TransactionType.Export);
+            .Where(t => t.TransactionType == TransactionType.Export
+                        && t.ApprovalStatus == ApprovalStatus.Approved);
         var transferQuery = db.WarehouseTransactions
             .AsNoTracking()
-            .Where(t => t.TransactionType == TransactionType.Transfer);
+            .Where(t => t.TransactionType == TransactionType.Transfer
+                        && t.ApprovalStatus == ApprovalStatus.Approved);
 
         var fromUtc = UtcDateRange.Start(dateFrom);
         if (fromUtc.HasValue)
         {
-            importQuery = importQuery.Where(t => t.CreatedAt >= fromUtc.Value);
-            exportQuery = exportQuery.Where(t => t.CreatedAt >= fromUtc.Value);
-            transferQuery = transferQuery.Where(t => t.CreatedAt >= fromUtc.Value);
+            importQuery = importQuery.Where(t => (t.ApprovedAt ?? t.CreatedAt) >= fromUtc.Value);
+            exportQuery = exportQuery.Where(t => (t.ApprovedAt ?? t.CreatedAt) >= fromUtc.Value);
+            transferQuery = transferQuery.Where(t => (t.ApprovedAt ?? t.CreatedAt) >= fromUtc.Value);
         }
 
         var toUtc = UtcDateRange.ExclusiveEnd(dateTo);
         if (toUtc.HasValue)
         {
-            importQuery = importQuery.Where(t => t.CreatedAt < toUtc.Value);
-            exportQuery = exportQuery.Where(t => t.CreatedAt < toUtc.Value);
-            transferQuery = transferQuery.Where(t => t.CreatedAt < toUtc.Value);
+            importQuery = importQuery.Where(t => (t.ApprovedAt ?? t.CreatedAt) < toUtc.Value);
+            exportQuery = exportQuery.Where(t => (t.ApprovedAt ?? t.CreatedAt) < toUtc.Value);
+            transferQuery = transferQuery.Where(t => (t.ApprovedAt ?? t.CreatedAt) < toUtc.Value);
         }
 
         var importCount = await importQuery.CountAsync(ct);
@@ -66,16 +85,18 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
 
         var importValue = await db.WarehouseTransactionItems
             .AsNoTracking()
-            .Where(i => i.Transaction!.TransactionType == TransactionType.Import)
-            .Where(i => !fromUtc.HasValue || i.Transaction.CreatedAt >= fromUtc.Value)
-            .Where(i => !toUtc.HasValue || i.Transaction.CreatedAt < toUtc.Value)
+            .Where(i => i.Transaction!.TransactionType == TransactionType.Import
+                        && i.Transaction.ApprovalStatus == ApprovalStatus.Approved)
+            .Where(i => !fromUtc.HasValue || (i.Transaction!.ApprovedAt ?? i.Transaction.CreatedAt) >= fromUtc.Value)
+            .Where(i => !toUtc.HasValue || (i.Transaction!.ApprovedAt ?? i.Transaction.CreatedAt) < toUtc.Value)
             .SumAsync(i => (decimal?)(i.Quantity * (i.KgPerUnit != null && i.KgPerUnit > 0 ? i.KgPerUnit.Value : 1m) * i.UnitPrice), ct) ?? 0m;
 
         var exportValue = await db.WarehouseTransactionItems
             .AsNoTracking()
-            .Where(i => i.Transaction!.TransactionType == TransactionType.Export)
-            .Where(i => !fromUtc.HasValue || i.Transaction.CreatedAt >= fromUtc.Value)
-            .Where(i => !toUtc.HasValue || i.Transaction.CreatedAt < toUtc.Value)
+            .Where(i => i.Transaction!.TransactionType == TransactionType.Export
+                        && i.Transaction.ApprovalStatus == ApprovalStatus.Approved)
+            .Where(i => !fromUtc.HasValue || (i.Transaction!.ApprovedAt ?? i.Transaction.CreatedAt) >= fromUtc.Value)
+            .Where(i => !toUtc.HasValue || (i.Transaction!.ApprovedAt ?? i.Transaction.CreatedAt) < toUtc.Value)
             .SumAsync(i => (decimal?)(i.Quantity * (i.KgPerUnit != null && i.KgPerUnit > 0 ? i.KgPerUnit.Value : 1m) * i.UnitPrice), ct) ?? 0m;
 
         return new WmsMovementSummaryDto(importCount, importValue, exportCount, exportValue, transferCount);
@@ -249,6 +270,701 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
         return stream.ToArray();
+    }
+
+    public async Task<WmsAccountingSummaryReportDto> GetAccountingSummaryAsync(
+        DateOnly? dateFrom, DateOnly? dateTo, CancellationToken ct = default)
+    {
+        var (generalId, factoryId) = await ResolveCompanyWarehouseIdsAsync(ct);
+        var companyIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { generalId, factoryId };
+        var fromUtc = UtcDateRange.Start(dateFrom);
+        var toUtc = UtcDateRange.ExclusiveEnd(dateTo);
+
+        var txs = await db.WarehouseTransactions
+            .AsNoTracking()
+            .Include(t => t.Items)
+            .ThenInclude(i => i.Material)
+            .Where(t => t.ApprovalStatus == ApprovalStatus.Approved
+                        && !t.IsDirectProcurement
+                        && (t.TransactionType == TransactionType.Import
+                            || t.TransactionType == TransactionType.Export
+                            || t.TransactionType == TransactionType.Transfer
+                            || t.TransactionType == TransactionType.LoanExport
+                            || t.TransactionType == TransactionType.LoanImport))
+            .Where(t => !toUtc.HasValue || (t.ApprovedAt ?? t.CreatedAt) < toUtc.Value)
+            .ToListAsync(ct);
+
+        var materials = await db.Materials
+            .AsNoTracking()
+            .ToDictionaryAsync(m => m.MaterialCode, StringComparer.OrdinalIgnoreCase, ct);
+
+        var buckets = new Dictionary<(string WarehouseId, string MaterialCode), CompanyStockAccumulator>();
+
+        CompanyStockAccumulator GetBucket(string warehouseId, string materialCode, WarehouseTransactionItem item)
+        {
+            var canonicalWh = string.Equals(warehouseId, generalId, StringComparison.OrdinalIgnoreCase)
+                ? generalId
+                : factoryId;
+            var key = (canonicalWh, materialCode.ToUpperInvariant());
+            if (!buckets.TryGetValue(key, out var acc))
+            {
+                materials.TryGetValue(materialCode, out var mat);
+                acc = new CompanyStockAccumulator(
+                    canonicalWh,
+                    canonicalWh == generalId ? "Vật tư chính" : "Kho vật tư phụ",
+                    mat?.MaterialCode ?? materialCode,
+                    item.MaterialNameSnapshot ?? mat?.MaterialName ?? materialCode,
+                    item.UnitSnapshot ?? mat?.Unit ?? "");
+                buckets[key] = acc;
+            }
+            return acc;
+        }
+
+        foreach (var t in txs)
+        {
+            var effectiveAt = t.ApprovedAt ?? t.CreatedAt;
+            var isOpening = fromUtc.HasValue && effectiveAt < fromUtc.Value;
+
+            foreach (var item in t.Items)
+            {
+                if (item.Quantity <= 0m || string.IsNullOrWhiteSpace(item.MaterialCode)) continue;
+                var amount = item.TotalAmount;
+
+                if (t.TransactionType == TransactionType.Import)
+                {
+                    if (!string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim())
+                        && string.IsNullOrWhiteSpace(t.ProjectCode) && string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode))
+                    {
+                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item);
+                        acc.AddImport(isOpening, item.Quantity, amount);
+                    }
+                }
+                else if (t.TransactionType == TransactionType.Export && !t.IsFactoryDirectIssue)
+                {
+                    if (!string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim())
+                        && string.IsNullOrWhiteSpace(t.ProjectCode))
+                    {
+                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item);
+                        acc.AddExport(isOpening, item.Quantity, amount);
+                    }
+                }
+                else if (t.TransactionType == TransactionType.LoanExport)
+                {
+                    if (!string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim()))
+                    {
+                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item);
+                        acc.AddExport(isOpening, item.Quantity, amount);
+                    }
+                }
+                else if (t.TransactionType == TransactionType.LoanImport)
+                {
+                    if (!string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim()))
+                    {
+                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item);
+                        acc.AddImport(isOpening, item.Quantity, amount);
+                    }
+                }
+                else if (t.TransactionType == TransactionType.Transfer)
+                {
+                    if (!string.IsNullOrWhiteSpace(t.FromWarehouseId) && companyIds.Contains(t.FromWarehouseId.Trim()))
+                    {
+                        var acc = GetBucket(t.FromWarehouseId.Trim(), item.MaterialCode, item);
+                        acc.AddExport(isOpening, item.Quantity, amount);
+                    }
+                    if (!string.IsNullOrWhiteSpace(t.ToWarehouseId) && companyIds.Contains(t.ToWarehouseId.Trim()))
+                    {
+                        var acc = GetBucket(t.ToWarehouseId.Trim(), item.MaterialCode, item);
+                        acc.AddImport(isOpening, item.Quantity, amount);
+                    }
+                }
+            }
+        }
+
+        var rows = buckets.Values
+            .Select(acc => acc.ToRow())
+            .Where(r => r.OpeningQty != 0m || r.ImportQty != 0m || r.ExportQty != 0m || r.ClosingQty != 0m)
+            .OrderBy(r => string.Equals(r.WarehouseId, generalId, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(r => r.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return new WmsAccountingSummaryReportDto(dateFrom, dateTo, rows);
+    }
+
+    public async Task<IReadOnlyList<WmsProjectXntSummaryRowDto>> GetProjectXntSummaryAsync(
+        DateOnly? dateFrom, DateOnly? dateTo, string? projectCode, string? sourceType, CancellationToken ct = default)
+    {
+        var movements = await LoadProjectMovementsAsync(dateFrom, dateTo, projectCode, sourceType, ct);
+
+        var groups = new Dictionary<(string Project, string Material, string Source), ProjectSummaryAccumulator>();
+        foreach (var m in movements)
+        {
+            var key = (m.ProjectCode.ToUpperInvariant(), m.MaterialCode.ToUpperInvariant(), m.SourceType);
+            if (!groups.TryGetValue(key, out var acc))
+            {
+                acc = new ProjectSummaryAccumulator(
+                    m.ProjectCode, m.ProjectName, m.MaterialCode, m.MaterialName, m.Unit, m.SourceType);
+                groups[key] = acc;
+            }
+            acc.Add(m);
+        }
+
+        return groups.Values
+            .Select(g => g.ToRow())
+            .Where(r => r.OpeningQty != 0m || r.ImportQty != 0m || r.ExportQty != 0m || r.ClosingQty != 0m)
+            .OrderBy(r => r.ProjectCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.SourceType, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<WmsProjectXntDetailRowDto>> GetProjectXntDetailAsync(
+        DateOnly? dateFrom, DateOnly? dateTo, string? projectCode, string? sourceType, CancellationToken ct = default)
+    {
+        var movements = await LoadProjectMovementsAsync(dateFrom, dateTo, projectCode, sourceType, ct);
+        return movements
+            .Where(m => !m.IsOpening)
+            .OrderBy(m => m.ProjectCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(m => m.EffectiveAt)
+            .ThenBy(m => m.TicketCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(m => m.ItemId)
+            .Select(m =>
+            {
+                var unitPrice = m.Qty > 0m ? Math.Round(m.Amount / m.Qty, 2, MidpointRounding.AwayFromZero) : 0m;
+                return new WmsProjectXntDetailRowDto(
+                    m.ProjectCode,
+                    m.ProjectName,
+                    m.EffectiveAt.ToString("dd/MM/yyyy"),
+                    m.TicketCode,
+                    m.MaterialCode,
+                    m.MaterialName,
+                    m.Unit,
+                    m.WarehouseName,
+                    m.SourceType,
+                    m.IsImport ? m.Qty : 0m,
+                    m.IsImport ? unitPrice : 0m,
+                    m.IsImport ? m.Amount : 0m,
+                    m.IsExport ? m.Qty : 0m,
+                    m.IsExport ? unitPrice : 0m,
+                    m.IsExport ? m.Amount : 0m);
+            })
+            .ToList();
+    }
+
+    public byte[] BuildAccountingWorkbook(
+        WmsAccountingSummaryReportDto summary,
+        IReadOnlyList<WmsProjectXntSummaryRowDto> projectSummary,
+        IReadOnlyList<WmsProjectXntDetailRowDto> projectDetail,
+        bool includeValues = true)
+    {
+        using var workbook = new XLWorkbook();
+
+        // Sheet 1: TỔNG HỢP TỒN KHO
+        var s1 = workbook.Worksheets.Add("TỔNG HỢP TỒN KHO");
+        var s1Headers = includeValues
+            ? new[]
+            {
+                "Mã kho", "Tên kho", "Mã vật tư", "Tên vật tư", "ĐVT",
+                "SL đầu kỳ", "Giá trị đầu kỳ", "SL nhập", "Giá trị nhập",
+                "SL xuất", "Giá trị xuất", "SL cuối kỳ", "Giá trị cuối kỳ"
+            }
+            : new[]
+            {
+                "Mã kho", "Tên kho", "Mã vật tư", "Tên vật tư", "ĐVT",
+                "SL đầu kỳ", "SL nhập", "SL xuất", "SL cuối kỳ"
+            };
+        WriteStyledHeaders(s1, s1Headers);
+        var r1 = 2;
+        foreach (var row in summary.Rows)
+        {
+            if (includeValues)
+            {
+                WriteTypedRow(s1, r1++,
+                    row.WarehouseId, row.WarehouseName, row.MaterialCode, row.MaterialName, row.Unit,
+                    row.OpeningQty, row.OpeningValue, row.ImportQty, row.ImportValue,
+                    row.ExportQty, row.ExportValue, row.ClosingQty, row.ClosingValue);
+            }
+            else
+            {
+                WriteTypedRow(s1, r1++,
+                    row.WarehouseId, row.WarehouseName, row.MaterialCode, row.MaterialName, row.Unit,
+                    row.OpeningQty, row.ImportQty, row.ExportQty, row.ClosingQty);
+            }
+        }
+        s1.Columns().AdjustToContents();
+
+        // Sheet 2: TỔNG XUẤT NHẬP TỒN DỰ ÁN
+        var s2 = workbook.Worksheets.Add("TỔNG XUẤT NHẬP TỒN DỰ ÁN");
+        var s2Headers = includeValues
+            ? new[]
+            {
+                "Mã dự án", "Tên dự án", "Mã vật tư", "Tên vật tư", "ĐVT", "Nguồn",
+                "Kho nhập", "Kho xuất",
+                "SL đầu kỳ", "Giá trị đầu kỳ", "SL nhập", "Giá trị nhập",
+                "SL xuất", "Giá trị xuất", "SL cuối kỳ", "Giá trị cuối kỳ"
+            }
+            : new[]
+            {
+                "Mã dự án", "Tên dự án", "Mã vật tư", "Tên vật tư", "ĐVT", "Nguồn",
+                "Kho nhập", "Kho xuất",
+                "SL đầu kỳ", "SL nhập", "SL xuất", "SL cuối kỳ"
+            };
+        WriteStyledHeaders(s2, s2Headers);
+        var r2 = 2;
+        foreach (var row in projectSummary)
+        {
+            var sourceLabel = row.SourceType == "direct" ? "Đưa thẳng công trình" : "Qua kho";
+            if (includeValues)
+            {
+                WriteTypedRow(s2, r2++,
+                    row.ProjectCode, row.ProjectName, row.MaterialCode, row.MaterialName, row.Unit, sourceLabel,
+                    row.ImportWarehouseName, row.ExportWarehouseName,
+                    row.OpeningQty, row.OpeningValue, row.ImportQty, row.ImportValue,
+                    row.ExportQty, row.ExportValue, row.ClosingQty, row.ClosingValue);
+            }
+            else
+            {
+                WriteTypedRow(s2, r2++,
+                    row.ProjectCode, row.ProjectName, row.MaterialCode, row.MaterialName, row.Unit, sourceLabel,
+                    row.ImportWarehouseName, row.ExportWarehouseName,
+                    row.OpeningQty, row.ImportQty, row.ExportQty, row.ClosingQty);
+            }
+        }
+        s2.Columns().AdjustToContents();
+
+        // Sheet 3: CHI TIẾT XUẤT NHẬP TỒN DỰ ÁN
+        var s3 = workbook.Worksheets.Add("CHI TIẾT XUẤT NHẬP TỒN DỰ ÁN");
+        var s3Headers = includeValues
+            ? new[]
+            {
+                "Mã dự án", "Tên dự án", "Ngày duyệt", "Số chứng từ", "Mã vật tư", "Tên vật tư", "ĐVT",
+                "Kho", "Nguồn",
+                "SL nhập", "Đơn giá nhập", "Thành tiền nhập",
+                "SL xuất", "Đơn giá xuất", "Thành tiền xuất"
+            }
+            : new[]
+            {
+                "Mã dự án", "Tên dự án", "Ngày duyệt", "Số chứng từ", "Mã vật tư", "Tên vật tư", "ĐVT",
+                "Kho", "Nguồn", "SL nhập", "SL xuất"
+            };
+        WriteStyledHeaders(s3, s3Headers);
+        var r3 = 2;
+        foreach (var row in projectDetail)
+        {
+            var sourceLabel = row.SourceType == "direct" ? "Đưa thẳng công trình" : "Qua kho";
+            if (includeValues)
+            {
+                WriteTypedRow(s3, r3++,
+                    row.ProjectCode, row.ProjectName, row.ApprovedDate, row.TicketCode,
+                    row.MaterialCode, row.MaterialName, row.Unit, row.WarehouseName, sourceLabel,
+                    row.ImportQty, row.ImportUnitPrice, row.ImportAmount,
+                    row.ExportQty, row.ExportUnitPrice, row.ExportAmount);
+            }
+            else
+            {
+                WriteTypedRow(s3, r3++,
+                    row.ProjectCode, row.ProjectName, row.ApprovedDate, row.TicketCode,
+                    row.MaterialCode, row.MaterialName, row.Unit, row.WarehouseName, sourceLabel,
+                    row.ImportQty, row.ExportQty);
+            }
+        }
+        s3.Columns().AdjustToContents();
+
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        return stream.ToArray();
+    }
+
+    private async Task<(string GeneralId, string FactoryId)> ResolveCompanyWarehouseIdsAsync(CancellationToken ct)
+    {
+        var settings = await db.WmsSettings
+            .AsNoTracking()
+            .Where(s => s.Key == WmsSettingsKeys.GeneralWarehouseId || s.Key == WmsSettingsKeys.FactoryWarehouseId)
+            .ToListAsync(ct);
+
+        var generalId = settings.FirstOrDefault(s => s.Key == WmsSettingsKeys.GeneralWarehouseId)?.Value?.Trim().Trim('"');
+        var factoryId = settings.FirstOrDefault(s => s.Key == WmsSettingsKeys.FactoryWarehouseId)?.Value?.Trim().Trim('"');
+
+        return (
+            string.IsNullOrWhiteSpace(generalId) ? WmsWarehouseIds.General : generalId,
+            string.IsNullOrWhiteSpace(factoryId) ? WmsWarehouseIds.Factory : factoryId);
+    }
+
+    private async Task<List<ProjectMovementLine>> LoadProjectMovementsAsync(
+        DateOnly? dateFrom,
+        DateOnly? dateTo,
+        string? projectCode,
+        string? sourceType,
+        CancellationToken ct)
+    {
+        var (generalId, factoryId) = await ResolveCompanyWarehouseIdsAsync(ct);
+        var companyIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { generalId, factoryId };
+        var fromUtc = UtcDateRange.Start(dateFrom);
+        var toUtc = UtcDateRange.ExclusiveEnd(dateTo);
+
+        var txs = await db.WarehouseTransactions
+            .AsNoTracking()
+            .Include(t => t.Items)
+            .ThenInclude(i => i.Material)
+            .Where(t => t.ApprovalStatus == ApprovalStatus.Approved
+                        && (t.TransactionType == TransactionType.Import
+                            || t.TransactionType == TransactionType.Export
+                            || t.TransactionType == TransactionType.Transfer
+                            || t.TransactionType == TransactionType.ExportReturn))
+            .Where(t => !toUtc.HasValue || (t.ApprovedAt ?? t.CreatedAt) < toUtc.Value)
+            .ToListAsync(ct);
+
+        var projects = await db.Projects
+            .AsNoTracking()
+            .ToDictionaryAsync(p => p.ProjectCode, p => p.ProjectName, StringComparer.OrdinalIgnoreCase, ct);
+
+        var materials = await db.Materials
+            .AsNoTracking()
+            .ToDictionaryAsync(m => m.MaterialCode, StringComparer.OrdinalIgnoreCase, ct);
+
+        var linkedDirectImports = txs
+            .Where(t => t.TransactionType == TransactionType.Export
+                        && t.IsDirectProcurement
+                        && !string.IsNullOrWhiteSpace(t.LinkedTicketCode))
+            .Select(t => t.LinkedTicketCode!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        string ResolveWhName(string? id)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return "";
+            var trimmed = id.Trim();
+            if (string.Equals(trimmed, generalId, StringComparison.OrdinalIgnoreCase)) return "Vật tư chính";
+            if (string.Equals(trimmed, factoryId, StringComparison.OrdinalIgnoreCase)) return "Kho vật tư phụ";
+            return projects.TryGetValue(trimmed, out var pName) ? pName : trimmed;
+        }
+
+        var result = new List<ProjectMovementLine>();
+
+        void AddLine(
+            string projCode,
+            WarehouseTransaction t,
+            WarehouseTransactionItem item,
+            string srcType,
+            string whName,
+            bool isImport,
+            bool isExport,
+            bool isOpening,
+            DateTime effectiveAt)
+        {
+            if (string.IsNullOrWhiteSpace(projCode) || companyIds.Contains(projCode.Trim()))
+                return;
+
+            var trimmedProj = projCode.Trim();
+            if (!string.IsNullOrWhiteSpace(projectCode)
+                && !string.Equals(trimmedProj, projectCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (!string.IsNullOrWhiteSpace(sourceType)
+                && !string.Equals(srcType, sourceType.Trim(), StringComparison.OrdinalIgnoreCase))
+                return;
+
+            projects.TryGetValue(trimmedProj, out var projName);
+            materials.TryGetValue(item.MaterialCode, out var mat);
+
+            result.Add(new ProjectMovementLine(
+                trimmedProj,
+                projName ?? trimmedProj,
+                mat?.MaterialCode ?? item.MaterialCode,
+                item.MaterialNameSnapshot ?? mat?.MaterialName ?? item.MaterialCode,
+                item.UnitSnapshot ?? mat?.Unit ?? "",
+                srcType,
+                whName,
+                t.TicketCode,
+                item.Id,
+                effectiveAt,
+                isOpening,
+                isImport,
+                isExport,
+                item.Quantity,
+                item.TotalAmount));
+        }
+
+        foreach (var t in txs)
+        {
+            var effectiveAt = t.ApprovedAt ?? t.CreatedAt;
+            var isOpening = fromUtc.HasValue && effectiveAt < fromUtc.Value;
+            var srcType = (t.IsDirectProcurement || t.IsFactoryDirectIssue) ? "direct" : "warehouse";
+
+            foreach (var item in t.Items)
+            {
+                if (item.Quantity <= 0m || string.IsNullOrWhiteSpace(item.MaterialCode)) continue;
+
+                if (t.TransactionType == TransactionType.Import)
+                {
+                    var targetProj = t.ProjectCode ?? t.BeneficiaryProjectCode;
+                    if (string.IsNullOrWhiteSpace(targetProj)) continue;
+
+                    var whName = t.IsDirectProcurement
+                        ? "Đưa thẳng công trình"
+                        : (!string.IsNullOrWhiteSpace(t.WarehouseId) ? ResolveWhName(t.WarehouseId) : "Nhập kho dự án");
+
+                    var emitBoth = t.IsDirectProcurement && !linkedDirectImports.Contains(t.TicketCode);
+                    AddLine(targetProj, t, item, srcType, whName, isImport: true, isExport: emitBoth, isOpening, effectiveAt);
+                }
+                else if (t.TransactionType == TransactionType.Export)
+                {
+                    var targetProj = t.ProjectCode ?? t.BeneficiaryProjectCode;
+                    if (string.IsNullOrWhiteSpace(targetProj)) continue;
+
+                    var whName = (t.IsDirectProcurement || t.IsFactoryDirectIssue)
+                        ? "Xuất thẳng công trình"
+                        : "Xuất kho dự án";
+                    AddLine(targetProj, t, item, srcType, whName, isImport: false, isExport: true, isOpening, effectiveAt);
+                }
+                else if (t.TransactionType == TransactionType.Transfer)
+                {
+                    var toProj = !string.IsNullOrWhiteSpace(t.ToWarehouseId) && !companyIds.Contains(t.ToWarehouseId.Trim())
+                        ? t.ToWarehouseId.Trim()
+                        : (!string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode) && !companyIds.Contains(t.BeneficiaryProjectCode.Trim())
+                            ? t.BeneficiaryProjectCode.Trim()
+                            : null);
+
+                    if (!string.IsNullOrWhiteSpace(toProj))
+                    {
+                        var fromName = !string.IsNullOrWhiteSpace(t.FromWarehouseId)
+                            ? ResolveWhName(t.FromWarehouseId)
+                            : "Chuyển kho";
+                        AddLine(toProj, t, item, srcType, fromName, isImport: true, isExport: t.IsFactoryDirectIssue, isOpening, effectiveAt);
+                    }
+
+                    var fromProj = !string.IsNullOrWhiteSpace(t.FromWarehouseId) && !companyIds.Contains(t.FromWarehouseId.Trim())
+                        ? t.FromWarehouseId.Trim()
+                        : null;
+
+                    if (!string.IsNullOrWhiteSpace(fromProj))
+                    {
+                        var toName = !string.IsNullOrWhiteSpace(t.ToWarehouseId)
+                            ? ResolveWhName(t.ToWarehouseId)
+                            : "Chuyển kho";
+                        AddLine(fromProj, t, item, srcType, toName, isImport: false, isExport: true, isOpening, effectiveAt);
+                    }
+                }
+                else if (t.TransactionType == TransactionType.ExportReturn)
+                {
+                    var targetProj = t.ProjectCode ?? t.BeneficiaryProjectCode;
+                    if (string.IsNullOrWhiteSpace(targetProj)) continue;
+                    AddLine(targetProj, t, item, srcType, "Hoàn trả kho dự án", isImport: true, isExport: false, isOpening, effectiveAt);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private sealed class CompanyStockAccumulator(
+        string warehouseId,
+        string warehouseName,
+        string materialCode,
+        string materialName,
+        string unit)
+    {
+        private decimal _openImportQty;
+        private decimal _openImportVal;
+        private decimal _openExportQty;
+        private decimal _openExportVal;
+        private decimal _importQty;
+        private decimal _importVal;
+        private decimal _exportQty;
+
+        public void AddImport(bool isOpening, decimal qty, decimal val)
+        {
+            if (isOpening)
+            {
+                _openImportQty += qty;
+                _openImportVal += val;
+            }
+            else
+            {
+                _importQty += qty;
+                _importVal += val;
+            }
+        }
+
+        public void AddExport(bool isOpening, decimal qty, decimal val)
+        {
+            if (isOpening)
+            {
+                _openExportQty += qty;
+                _openExportVal += val;
+            }
+            else
+            {
+                _exportQty += qty;
+            }
+        }
+
+        public WmsAccountingStockRowDto ToRow()
+        {
+            var openQty = _openImportQty - _openExportQty;
+            decimal openVal;
+            if (openQty <= 0m)
+            {
+                openVal = 0m;
+            }
+            else if (_openExportQty > 0m && _openExportVal == 0m && _openImportQty > 0m)
+            {
+                openVal = Math.Round((_openImportVal / _openImportQty) * openQty, 2, MidpointRounding.AwayFromZero);
+            }
+            else
+            {
+                openVal = Math.Max(0m, Math.Round(_openImportVal - _openExportVal, 2, MidpointRounding.AwayFromZero));
+            }
+
+            var totalAvailQty = openQty + _importQty;
+            var totalAvailVal = openVal + _importVal;
+            var weightedAvg = totalAvailQty > 0m ? totalAvailVal / totalAvailQty : 0m;
+            var exportVal = Math.Round(weightedAvg * _exportQty, 2, MidpointRounding.AwayFromZero);
+            var closingQty = openQty + _importQty - _exportQty;
+            var closingVal = closingQty == 0m
+                ? 0m
+                : Math.Round(openVal + _importVal - exportVal, 2, MidpointRounding.AwayFromZero);
+
+            return new WmsAccountingStockRowDto(
+                warehouseId,
+                warehouseName,
+                materialCode,
+                materialName,
+                unit,
+                openQty,
+                openVal,
+                _importQty,
+                _importVal,
+                _exportQty,
+                exportVal,
+                closingQty,
+                closingVal);
+        }
+    }
+
+    private sealed record ProjectMovementLine(
+        string ProjectCode,
+        string ProjectName,
+        string MaterialCode,
+        string MaterialName,
+        string Unit,
+        string SourceType,
+        string WarehouseName,
+        string TicketCode,
+        int ItemId,
+        DateTime EffectiveAt,
+        bool IsOpening,
+        bool IsImport,
+        bool IsExport,
+        decimal Qty,
+        decimal Amount);
+
+    private sealed class ProjectSummaryAccumulator(
+        string projectCode,
+        string projectName,
+        string materialCode,
+        string materialName,
+        string unit,
+        string sourceType)
+    {
+        private readonly HashSet<string> _importWarehouses = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _exportWarehouses = new(StringComparer.OrdinalIgnoreCase);
+        private decimal _openQty;
+        private decimal _openVal;
+        private decimal _importQty;
+        private decimal _importVal;
+        private decimal _exportQty;
+        private decimal _exportVal;
+
+        public void Add(ProjectMovementLine m)
+        {
+            if (m.IsOpening)
+            {
+                if (m.IsImport)
+                {
+                    _openQty += m.Qty;
+                    _openVal += m.Amount;
+                }
+                if (m.IsExport)
+                {
+                    _openQty -= m.Qty;
+                    _openVal -= m.Amount;
+                }
+            }
+            else
+            {
+                if (m.IsImport)
+                {
+                    _importQty += m.Qty;
+                    _importVal += m.Amount;
+                    if (!string.IsNullOrWhiteSpace(m.WarehouseName))
+                        _importWarehouses.Add(m.WarehouseName);
+                }
+                if (m.IsExport)
+                {
+                    _exportQty += m.Qty;
+                    _exportVal += m.Amount;
+                    if (!string.IsNullOrWhiteSpace(m.WarehouseName))
+                        _exportWarehouses.Add(m.WarehouseName);
+                }
+            }
+        }
+
+        public WmsProjectXntSummaryRowDto ToRow()
+        {
+            var closingQty = _openQty + _importQty - _exportQty;
+            var closingVal = _openVal + _importVal - _exportVal;
+
+            return new WmsProjectXntSummaryRowDto(
+                projectCode,
+                projectName,
+                materialCode,
+                materialName,
+                unit,
+                sourceType,
+                string.Join(", ", _importWarehouses.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)),
+                string.Join(", ", _exportWarehouses.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)),
+                _openQty,
+                _openVal,
+                _importQty,
+                _importVal,
+                _exportQty,
+                _exportVal,
+                closingQty,
+                closingVal);
+        }
+    }
+
+    private static void WriteStyledHeaders(IXLWorksheet sheet, string[] headers)
+    {
+        for (var col = 0; col < headers.Length; col++)
+        {
+            var cell = sheet.Cell(1, col + 1);
+            cell.Value = headers[col];
+            cell.Style.Font.Bold = true;
+            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#EEF2FF");
+            cell.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
+        }
+    }
+
+    private static void WriteTypedRow(IXLWorksheet sheet, int rowIndex, params object?[] values)
+    {
+        for (var col = 0; col < values.Length; col++)
+        {
+            var cell = sheet.Cell(rowIndex, col + 1);
+            if (values[col] is decimal d)
+            {
+                cell.Value = d;
+                cell.Style.NumberFormat.Format = "#,##0.##";
+            }
+            else if (values[col] is int i)
+            {
+                cell.Value = i;
+                cell.Style.NumberFormat.Format = "#,##0";
+            }
+            else
+            {
+                cell.Value = values[col]?.ToString() ?? "";
+            }
+        }
     }
 
     private static byte[] BuildWorkbook(string sheetName, string[] headers, IEnumerable<object?[]> dataRows)

@@ -64,4 +64,85 @@ public class WmsReportsController(IWmsReportService reports) : ControllerBase
         return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "bao-cao-cho-duyet.xlsx");
     }
+
+    [HttpGet("accounting-summary")]
+    [RequirePermission("wms.reports.view:all")]
+    public async Task<ActionResult<WmsAccountingSummaryReportDto>> AccountingSummary(
+        [FromQuery] DateOnly? dateFrom, [FromQuery] DateOnly? dateTo, CancellationToken ct)
+    {
+        var report = await reports.GetAccountingSummaryAsync(dateFrom, dateTo, ct);
+        if (PriceVisibility.CanViewPrices(User))
+            return Ok(report);
+
+        var masked = report.Rows.Select(r => r with
+        {
+            OpeningValue = 0m,
+            ImportValue = 0m,
+            ExportValue = 0m,
+            ClosingValue = 0m,
+        }).ToList();
+        return Ok(report with { Rows = masked });
+    }
+
+    [HttpGet("project-summary")]
+    [RequirePermission("wms.reports.view:all")]
+    public async Task<ActionResult<IReadOnlyList<WmsProjectXntSummaryRowDto>>> ProjectSummary(
+        [FromQuery] DateOnly? dateFrom,
+        [FromQuery] DateOnly? dateTo,
+        [FromQuery] string? projectCode,
+        [FromQuery] string? sourceType,
+        CancellationToken ct)
+    {
+        var rows = await reports.GetProjectXntSummaryAsync(dateFrom, dateTo, projectCode, sourceType, ct);
+        if (PriceVisibility.CanViewPrices(User))
+            return Ok(rows);
+
+        return Ok(rows.Select(r => r with
+        {
+            OpeningValue = 0m,
+            ImportValue = 0m,
+            ExportValue = 0m,
+            ClosingValue = 0m,
+        }).ToList());
+    }
+
+    [HttpGet("project-detail")]
+    [RequirePermission("wms.reports.view:all")]
+    public async Task<ActionResult<IReadOnlyList<WmsProjectXntDetailRowDto>>> ProjectDetail(
+        [FromQuery] DateOnly? dateFrom,
+        [FromQuery] DateOnly? dateTo,
+        [FromQuery] string? projectCode,
+        [FromQuery] string? sourceType,
+        CancellationToken ct)
+    {
+        var rows = await reports.GetProjectXntDetailAsync(dateFrom, dateTo, projectCode, sourceType, ct);
+        if (PriceVisibility.CanViewPrices(User))
+            return Ok(rows);
+
+        return Ok(rows.Select(r => r with
+        {
+            ImportUnitPrice = 0m,
+            ImportAmount = 0m,
+            ExportUnitPrice = 0m,
+            ExportAmount = 0m,
+        }).ToList());
+    }
+
+    [HttpGet("export/accounting-workbook")]
+    [RequirePermission("wms.reports.export")]
+    public async Task<IActionResult> ExportAccountingWorkbook(
+        [FromQuery] DateOnly? dateFrom,
+        [FromQuery] DateOnly? dateTo,
+        [FromQuery] string? projectCode,
+        [FromQuery] string? sourceType,
+        CancellationToken ct)
+    {
+        var summary = await reports.GetAccountingSummaryAsync(dateFrom, dateTo, ct);
+        var projectSummary = await reports.GetProjectXntSummaryAsync(dateFrom, dateTo, projectCode, sourceType, ct);
+        var projectDetail = await reports.GetProjectXntDetailAsync(dateFrom, dateTo, projectCode, sourceType, ct);
+        var canViewPrices = PriceVisibility.CanViewPrices(User);
+        var bytes = reports.BuildAccountingWorkbook(summary, projectSummary, projectDetail, canViewPrices);
+        return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "bao-cao-xuat-nhap-ton-ke-toan.xlsx");
+    }
 }

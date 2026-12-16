@@ -38,6 +38,24 @@ public class WmsReportsPriceVisibilityTests
 
         public byte[] BuildStockReportWorkbook(IReadOnlyList<WmsStockReportRowDto> rows) => [];
         public byte[] BuildPendingReportWorkbook(WmsPendingReportDto report) => [];
+
+        public Task<WmsAccountingSummaryReportDto> GetAccountingSummaryAsync(
+            DateOnly? dateFrom, DateOnly? dateTo, CancellationToken ct = default)
+            => Task.FromResult(new WmsAccountingSummaryReportDto(dateFrom, dateTo, []));
+
+        public Task<IReadOnlyList<WmsProjectXntSummaryRowDto>> GetProjectXntSummaryAsync(
+            DateOnly? dateFrom, DateOnly? dateTo, string? projectCode, string? sourceType, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<WmsProjectXntSummaryRowDto>>([]);
+
+        public Task<IReadOnlyList<WmsProjectXntDetailRowDto>> GetProjectXntDetailAsync(
+            DateOnly? dateFrom, DateOnly? dateTo, string? projectCode, string? sourceType, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<WmsProjectXntDetailRowDto>>([]);
+
+        public byte[] BuildAccountingWorkbook(
+            WmsAccountingSummaryReportDto summary,
+            IReadOnlyList<WmsProjectXntSummaryRowDto> projectSummary,
+            IReadOnlyList<WmsProjectXntDetailRowDto> projectDetail,
+            bool includeValues = true) => [];
     }
 
     private static ClaimsPrincipal BuildPrincipal(bool canViewPrices)

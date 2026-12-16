@@ -183,6 +183,25 @@ public class StockController(
         return Ok(rows);
     }
 
+    [HttpGet("warehouse/{warehouseId}")]
+    [RequirePermission("wms.stock.view:all")]
+    public async Task<ActionResult<List<WarehouseStockItemDto>>> GetWarehouseStock(
+        string warehouseId, CancellationToken ct)
+    {
+        if (!await inventory.IsCompanyWarehouseIdAsync(warehouseId, ct))
+            return BadRequest("Chỉ hỗ trợ xem tồn kho công ty (wh-general, wh-factory).");
+
+        var items = await (
+            from wi in db.WarehouseInventories.AsNoTracking()
+            join m in db.Materials.AsNoTracking() on wi.MaterialCode equals m.MaterialCode
+            where wi.WarehouseId == warehouseId && m.DeletedAt == null
+            orderby wi.MaterialCode
+            select new WarehouseStockItemDto(wi.MaterialCode, m.MaterialName, m.Unit, wi.Qty)
+        ).ToListAsync(ct);
+
+        return Ok(items);
+    }
+
     [HttpGet("admin/opening-balance/template")]
     [RequirePermission("wms.stock.view:all")]
     public IActionResult DownloadOpeningBalanceTemplate() =>

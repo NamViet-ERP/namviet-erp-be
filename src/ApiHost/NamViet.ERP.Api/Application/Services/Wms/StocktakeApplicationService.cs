@@ -40,40 +40,76 @@ public sealed class StocktakeApplicationService(
             throw new DomainRuleException("Mỗi vật tư chỉ được xuất hiện một lần trong phiếu kiểm kê.");
 
         if (string.IsNullOrWhiteSpace(stocktake.WarehouseId))
-            throw new DomainRuleException("Phiếu kiểm kê chưa chọn kho dự án.");
+            throw new DomainRuleException("Phiếu kiểm kê chưa chọn kho kiểm kê.");
 
-        var projectExists = await db.Projects
-            .AnyAsync(p => p.ProjectCode == stocktake.WarehouseId && p.DeletedAt == null, ct);
-        if (!projectExists)
-            throw new DomainRuleException($"Không tìm thấy kho dự án '{stocktake.WarehouseId}'.");
-
-        // Prevent another approval/movement from changing rows between snapshot validation
-        // and adjustment. A stable order prevents stocktakes locking each other in reverse.
+        var isCompanyWarehouse = await inventory.IsCompanyWarehouseIdAsync(stocktake.WarehouseId, ct);
         var materialCodes = stocktake.Items.Select(i => i.MaterialCode).Order(StringComparer.Ordinal).ToList();
-        if (db.Database.IsNpgsql())
-        {
-            foreach (var materialCode in materialCodes)
-                await db.Database.ExecuteSqlInterpolatedAsync(
-                    $"SELECT 1 FROM warehouse.project_inventory WHERE \"ProjectCode\" = {stocktake.WarehouseId} AND \"MaterialCode\" = {materialCode} FOR UPDATE", ct);
-        }
 
-        var quantities = await db.ProjectInventories.AsNoTracking()
-            .Where(i => i.ProjectCode == stocktake.WarehouseId && materialCodes.Contains(i.MaterialCode))
-            .ToDictionaryAsync(i => i.MaterialCode, i => i.ActualImportQty - i.ActualExportQty, ct);
-        foreach (var item in stocktake.Items)
+        if (isCompanyWarehouse)
         {
-            if (quantities.GetValueOrDefault(item.MaterialCode) != item.SystemQty)
-                throw new DomainRuleException($"Tồn kho vật tư '{item.MaterialCode}' đã thay đổi sau khi lập phiếu. Vui lòng hủy phiếu này, kiểm đếm lại và tạo phiếu kiểm kê mới trước khi duyệt.");
-        }
+            if (db.Database.IsNpgsql())
+            {
+                foreach (var materialCode in materialCodes)
+                    await db.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT 1 FROM warehouse.warehouse_inventory WHERE \"WarehouseId\" = {stocktake.WarehouseId} AND \"MaterialCode\" = {materialCode} FOR UPDATE", ct);
+            }
 
-        foreach (var item in stocktake.Items)
+            var quantities = await db.WarehouseInventories.AsNoTracking()
+                .Where(i => i.WarehouseId == stocktake.WarehouseId && materialCodes.Contains(i.MaterialCode))
+                .ToDictionaryAsync(i => i.MaterialCode, i => i.Qty, ct);
+            foreach (var item in stocktake.Items)
+            {
+                if (quantities.GetValueOrDefault(item.MaterialCode) != item.SystemQty)
+                    throw new DomainRuleException($"Tồn kho vật tư '{item.MaterialCode}' đã thay đổi sau khi lập phiếu. Vui lòng hủy phiếu này, kiểm đếm lại và tạo phiếu kiểm kê mới trước khi duyệt.");
+            }
+
+            foreach (var item in stocktake.Items)
+            {
+                item.Diff = item.ActualQty - item.SystemQty;
+                if (item.Diff != 0m)
+                {
+                    await inventory.AdjustWarehouseQtyAsync(
+                        stocktake.WarehouseId,
+                        item.MaterialCode,
+                        item.Diff,
+                        ct);
+                }
+            }
+        }
+        else
         {
-            item.Diff = item.ActualQty - item.SystemQty;
-            await inventory.ApplyStocktakeAdjustmentAsync(
-                stocktake.WarehouseId,
-                item.MaterialCode,
-                item.Diff,
-                ct);
+            var projectExists = await db.Projects
+                .AnyAsync(p => p.ProjectCode == stocktake.WarehouseId && p.DeletedAt == null, ct);
+            if (!projectExists)
+                throw new DomainRuleException($"Không tìm thấy kho dự án '{stocktake.WarehouseId}'.");
+
+            // Prevent another approval/movement from changing rows between snapshot validation
+            // and adjustment. A stable order prevents stocktakes locking each other in reverse.
+            if (db.Database.IsNpgsql())
+            {
+                foreach (var materialCode in materialCodes)
+                    await db.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT 1 FROM warehouse.project_inventory WHERE \"ProjectCode\" = {stocktake.WarehouseId} AND \"MaterialCode\" = {materialCode} FOR UPDATE", ct);
+            }
+
+            var quantities = await db.ProjectInventories.AsNoTracking()
+                .Where(i => i.ProjectCode == stocktake.WarehouseId && materialCodes.Contains(i.MaterialCode))
+                .ToDictionaryAsync(i => i.MaterialCode, i => i.ActualImportQty - i.ActualExportQty, ct);
+            foreach (var item in stocktake.Items)
+            {
+                if (quantities.GetValueOrDefault(item.MaterialCode) != item.SystemQty)
+                    throw new DomainRuleException($"Tồn kho vật tư '{item.MaterialCode}' đã thay đổi sau khi lập phiếu. Vui lòng hủy phiếu này, kiểm đếm lại và tạo phiếu kiểm kê mới trước khi duyệt.");
+            }
+
+            foreach (var item in stocktake.Items)
+            {
+                item.Diff = item.ActualQty - item.SystemQty;
+                await inventory.ApplyStocktakeAdjustmentAsync(
+                    stocktake.WarehouseId,
+                    item.MaterialCode,
+                    item.Diff,
+                    ct);
+            }
         }
 
         stocktake.Status = "approved";
@@ -100,14 +136,26 @@ public sealed class StocktakeApplicationService(
         if (!string.Equals(stocktake.Status, "approved", StringComparison.OrdinalIgnoreCase))
             throw new DomainRuleException("Chỉ hủy duyệt được phiếu kiểm kê đã duyệt.");
 
+        var isCompanyWarehouse = await inventory.IsCompanyWarehouseIdAsync(stocktake.WarehouseId, ct);
         foreach (var item in stocktake.Items)
         {
             if (item.Diff == 0) continue;
-            await inventory.ApplyStocktakeAdjustmentAsync(
-                stocktake.WarehouseId,
-                item.MaterialCode,
-                -item.Diff,
-                ct);
+            if (isCompanyWarehouse)
+            {
+                await inventory.AdjustWarehouseQtyAsync(
+                    stocktake.WarehouseId,
+                    item.MaterialCode,
+                    -item.Diff,
+                    ct);
+            }
+            else
+            {
+                await inventory.ApplyStocktakeAdjustmentAsync(
+                    stocktake.WarehouseId,
+                    item.MaterialCode,
+                    -item.Diff,
+                    ct);
+            }
         }
 
         stocktake.Status = "pending";

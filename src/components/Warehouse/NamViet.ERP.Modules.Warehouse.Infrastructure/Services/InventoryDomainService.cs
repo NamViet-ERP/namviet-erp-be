@@ -1395,8 +1395,119 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         }
     }
 
-    private async Task AdjustWarehouseQtyAsync(
-        string warehouseId, string materialCode, decimal delta, CancellationToken ct)
+    public async Task<bool> IsCompanyWarehouseIdAsync(string? warehouseId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(warehouseId))
+            return false;
+
+        var trimmed = warehouseId.Trim();
+        if (string.Equals(trimmed, WmsWarehouseIds.General, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, WmsWarehouseIds.Factory, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var generalId = await GetGeneralWarehouseIdAsync(ct);
+        var factoryId = await GetFactoryWarehouseIdAsync(ct);
+        return string.Equals(trimmed, generalId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, factoryId, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task<decimal> ComputeProjectFifoUnitPriceAsync(
+        string projectCode,
+        string materialCode,
+        decimal quantity,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(projectCode)
+            || string.IsNullOrWhiteSpace(materialCode)
+            || quantity <= 0m)
+            return 0m;
+
+        var trimmedProject = projectCode.Trim();
+        var trimmedMaterial = materialCode.Trim();
+
+        var incomingLots = await db.WarehouseTransactionItems
+            .AsNoTracking()
+            .Where(i =>
+                i.MaterialCode == trimmedMaterial
+                && i.Quantity > 0
+                && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
+                && (
+                    (i.Transaction.TransactionType == TransactionType.Import
+                     && !i.Transaction.IsDirectProcurement
+                     && (i.Transaction.ProjectCode == trimmedProject || i.Transaction.BeneficiaryProjectCode == trimmedProject))
+                    || (i.Transaction.TransactionType == TransactionType.Transfer
+                        && !i.Transaction.IsFactoryDirectIssue
+                        && (i.Transaction.ToWarehouseId == trimmedProject || i.Transaction.BeneficiaryProjectCode == trimmedProject))
+                    || (i.Transaction.TransactionType == TransactionType.ExportReturn
+                        && i.Transaction.ProjectCode == trimmedProject)
+                ))
+            .Select(i => new
+            {
+                EffectiveAt = i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt,
+                TxId = i.Transaction.Id,
+                ItemId = i.Id,
+                i.Quantity,
+                i.UnitPrice,
+                i.KgPerUnit,
+            })
+            .OrderBy(x => x.EffectiveAt)
+            .ThenBy(x => x.TxId)
+            .ThenBy(x => x.ItemId)
+            .ToListAsync(ct);
+
+        if (incomingLots.Count == 0)
+            return 0m;
+
+        var alreadyConsumedQty = await db.WarehouseTransactionItems
+            .AsNoTracking()
+            .Where(i =>
+                i.MaterialCode == trimmedMaterial
+                && i.Quantity > 0
+                && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
+                && (
+                    (i.Transaction.TransactionType == TransactionType.Export
+                     && !i.Transaction.IsDirectProcurement
+                     && !i.Transaction.IsFactoryDirectIssue
+                     && i.Transaction.ProjectCode == trimmedProject)
+                    || (i.Transaction.TransactionType == TransactionType.Transfer
+                        && i.Transaction.FromWarehouseId == trimmedProject)
+                ))
+            .SumAsync(i => (decimal?)i.Quantity, ct) ?? 0m;
+
+        var skipRemaining = alreadyConsumedQty;
+        var need = quantity;
+        var consumedQty = 0m;
+        var consumedCost = 0m;
+
+        foreach (var lot in incomingLots)
+        {
+            if (skipRemaining >= lot.Quantity)
+            {
+                skipRemaining -= lot.Quantity;
+                continue;
+            }
+
+            var availableInLot = lot.Quantity - skipRemaining;
+            skipRemaining = 0m;
+
+            var take = Math.Min(availableInLot, need);
+            var effectiveUnitPrice = (lot.KgPerUnit is > 0m ? lot.KgPerUnit.Value : 1m) * lot.UnitPrice;
+            consumedQty += take;
+            consumedCost += take * effectiveUnitPrice;
+            need -= take;
+
+            if (need <= 0m)
+                break;
+        }
+
+        if (consumedQty <= 0m || consumedCost <= 0m)
+            return 0m;
+
+        return Math.Round(consumedCost / consumedQty, 2, MidpointRounding.AwayFromZero);
+    }
+
+    public async Task AdjustWarehouseQtyAsync(
+        string warehouseId, string materialCode, decimal delta, CancellationToken ct = default)
     {
         var inventory = db.WarehouseInventories.Local.FirstOrDefault(i =>
                 !i.IsDeleted
