@@ -851,6 +851,65 @@ public sealed partial class PurchaseOrderService
         if (hasActivePayment)
             throw new PurchasingConflictException("Không thể hủy PO đang có đề nghị thanh toán chưa hủy.");
 
+        var warehouseTxs = await db.WarehouseTransactions
+            .Include(t => t.Items)
+            .Where(t => t.ReferenceCode == order.Code)
+            .ToListAsync(ct);
+
+        var linkedTicketCodes = warehouseTxs
+            .Where(t => t.TransactionType == TransactionType.Import && !string.IsNullOrWhiteSpace(t.LinkedTicketCode))
+            .Select(t => t.LinkedTicketCode!.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (linkedTicketCodes.Count > 0)
+        {
+            var existingCodes = warehouseTxs
+                .Select(t => t.TicketCode)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var extraLinkedTxs = await db.WarehouseTransactions
+                .Include(t => t.Items)
+                .Where(t => linkedTicketCodes.Contains(t.TicketCode))
+                .ToListAsync(ct);
+
+            foreach (var extra in extraLinkedTxs)
+            {
+                if (existingCodes.Add(extra.TicketCode))
+                    warehouseTxs.Add(extra);
+            }
+        }
+
+        if (warehouseTxs.Any(t =>
+                t.ApprovalStatus == ApprovalStatus.Approved
+                || t.WarehouseApprovalStatus == WarehouseKeeperApprovalStatus.Approved))
+        {
+            throw new PurchasingConflictException("Không thể hủy PO đã có phiếu kho được duyệt.");
+        }
+
+        var hasActiveDefect = await db.PurchaseDefects.AsNoTracking()
+            .AnyAsync(d => d.PoCode == order.Code && d.Status != PurchaseDefectStatuses.Rejected, ct);
+        if (hasActiveDefect)
+            throw new PurchasingConflictException("Không thể hủy PO đã phát sinh phiếu hàng lỗi chưa từ chối.");
+
+        foreach (var wtx in warehouseTxs)
+        {
+            if (wtx.ApprovalStatus is not (ApprovalStatus.Draft or ApprovalStatus.Pending))
+                continue;
+
+            if (wtx.TransactionType == TransactionType.Import)
+            {
+                await Inventory.CancelReservationsAsync(wtx.TicketCode, ct);
+                await Inventory.CancelProjectImportPlannedAsync(wtx, ct);
+            }
+            else if (wtx.TransactionType == TransactionType.Export)
+            {
+                await Inventory.CancelProjectExportPlannedAsync(wtx, ct);
+            }
+
+            db.WarehouseTransactions.Remove(wtx);
+        }
+
         if (string.Equals(order.OrderPlacementStatus, PurchaseOrderPlacementStatuses.Placed, StringComparison.OrdinalIgnoreCase))
         {
             var planLineIds = order.Items

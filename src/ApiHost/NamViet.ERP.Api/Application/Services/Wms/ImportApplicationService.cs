@@ -267,7 +267,21 @@ public sealed class ImportApplicationService(
 
         ApplyReceiveSettlement(t, request);
         if (PurchaseOrderReceiptService.SettlesPurchaseOrder(t))
+        {
+            if (!string.IsNullOrWhiteSpace(t.ReferenceCode))
+            {
+                var poCode = t.ReferenceCode.Trim();
+                var linkedPo = await db.PurchaseOrders.AsNoTracking()
+                    .FirstOrDefaultAsync(o => o.Code == poCode, ct);
+                if (linkedPo is not null
+                    && string.Equals(linkedPo.ApprovalStatus, PurchaseOrderApprovalStatuses.Cancelled, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new DomainRuleException($"PO '{t.ReferenceCode}' đã hủy, không thể duyệt nhập thực tế phiếu '{t.TicketCode}'.");
+                }
+            }
+
             await poReceipt.EnsureImportLinesWithinPoAvailabilityAsync(t, ct, forApproveSettlement: true);
+        }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 

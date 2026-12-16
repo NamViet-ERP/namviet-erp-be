@@ -2,11 +2,14 @@ using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Application.Validators;
+using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Common;
 using NamViet.ERP.SharedKernel.Interfaces;
 using NamViet.ERP.Tests.Wms;
 
@@ -224,6 +227,170 @@ public class PurchaseOrderCancelAndSupplierTests : IDisposable
 
         var placed = await _orders.PlaceAsync(order.Code);
         Assert.Equal("approver@namviet.vn", placed!.PlacedByName);
+    }
+
+    [Fact]
+    public async Task CancelAsync_WithPendingImportAndLinkedExport_RemovesDraftsAndReleasesPlanned()
+    {
+        var plan = await SeedApprovedPlanAsync("NCC-BAO-BAOSON", 10m);
+        var order = await _orders.CreateAsync(new CreatePurchaseOrderRequest(
+            plan.Code, 1, null, null,
+            [new CreatePurchaseOrderLineRequest(plan.Lines[0].Id, 6m, 1000m, null, null)],
+            Installments: OneInstallment()));
+        await _orders.ApproveAsync(order.Code);
+        await _orders.PlaceAsync(order.Code);
+
+        var projectInventory = new ProjectInventory
+        {
+            ProjectCode = "DA-01",
+            MaterialCode = "VT-001",
+        };
+        projectInventory.AddPlannedImport(6m);
+        projectInventory.AddReserved(2m);
+        projectInventory.AddPlannedExport(6m);
+        _db.ProjectInventories.Add(projectInventory);
+
+        _db.InventoryReservations.Add(new InventoryReservation
+        {
+            WarehouseId = WmsWarehouseIds.General,
+            ProjectCode = "DA-01",
+            MaterialCode = "VT-001",
+            SourceTicketCode = "NK-0054",
+            ReservedQty = 2m,
+            ExternalQty = 4m,
+            Status = ReservationStatus.Holding,
+        });
+
+        _db.WarehouseTransactions.AddRange(
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = "NK-0054",
+                TransactionType = TransactionType.Import,
+                WarehouseId = WmsWarehouseIds.General,
+                ReferenceCode = order.Code,
+                BeneficiaryProjectCode = "DA-01",
+                LinkedTicketCode = "XK-0054",
+                ApprovalStatus = ApprovalStatus.Pending,
+                WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Pending,
+                Items =
+                [
+                    new WarehouseTransactionItem
+                    {
+                        TicketCode = "NK-0054",
+                        MaterialCode = "VT-001",
+                        Quantity = 6m,
+                        PlannedQuantity = 6m,
+                        UnitPrice = 1000m,
+                    }
+                ],
+            },
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = "XK-0054",
+                TransactionType = TransactionType.Export,
+                WarehouseId = WmsWarehouseIds.General,
+                ReferenceCode = order.Code,
+                ProjectCode = "DA-01",
+                BeneficiaryProjectCode = "DA-01",
+                LinkedTicketCode = "NK-0054",
+                ApprovalStatus = ApprovalStatus.Pending,
+                WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Pending,
+                Items =
+                [
+                    new WarehouseTransactionItem
+                    {
+                        TicketCode = "XK-0054",
+                        MaterialCode = "VT-001",
+                        Quantity = 6m,
+                        PlannedQuantity = 6m,
+                        UnitPrice = 1000m,
+                    }
+                ],
+            });
+        await _db.SaveChangesAsync();
+
+        var cancelled = await _orders.CancelAsync(order.Code, "Hủy PO");
+        Assert.NotNull(cancelled);
+        Assert.Equal(PurchaseOrderApprovalStatuses.Cancelled, cancelled.ApprovalStatus);
+        Assert.Equal(PurchaseOrderPlacementStatuses.NotPlaced, cancelled.OrderPlacementStatus);
+
+        var freedLine = await _db.PurchasePlanLines.AsNoTracking().FirstAsync(l => l.Id == plan.Lines[0].Id);
+        Assert.Equal(0m, freedLine.OrderedQty);
+
+        Assert.False(await _db.WarehouseTransactions.AnyAsync(t => t.TicketCode == "NK-0054" || t.TicketCode == "XK-0054"));
+        Assert.False(await _db.InventoryReservations.AnyAsync(r => r.SourceTicketCode == "NK-0054"));
+
+        var updatedInventory = await _db.ProjectInventories.AsNoTracking()
+            .FirstAsync(pi => pi.ProjectCode == "DA-01" && pi.MaterialCode == "VT-001");
+        Assert.Equal(0m, updatedInventory.PlannedImportQty);
+        Assert.Equal(0m, updatedInventory.ReservedQty);
+        Assert.Equal(0m, updatedInventory.PlannedExportQty);
+    }
+
+    [Fact]
+    public async Task CancelAsync_WithApprovedImport_ThrowsConflict()
+    {
+        var plan = await SeedApprovedPlanAsync("NCC-BAO-BAOSON", 10m);
+        var order = await _orders.CreateAsync(new CreatePurchaseOrderRequest(
+            plan.Code, 1, null, null,
+            [new CreatePurchaseOrderLineRequest(plan.Lines[0].Id, 5m, 1000m, null, null)],
+            Installments: OneInstallment()));
+        await _orders.ApproveAsync(order.Code);
+        await _orders.PlaceAsync(order.Code);
+
+        _db.WarehouseTransactions.Add(new WarehouseTransaction
+        {
+            Id = Guid.NewGuid(),
+            TicketCode = "NK-0099",
+            TransactionType = TransactionType.Import,
+            WarehouseId = WmsWarehouseIds.General,
+            ReferenceCode = order.Code,
+            BeneficiaryProjectCode = "DA-01",
+            ApprovalStatus = ApprovalStatus.Approved,
+            WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Approved,
+            Items =
+            [
+                new WarehouseTransactionItem
+                {
+                    TicketCode = "NK-0099",
+                    MaterialCode = "VT-001",
+                    Quantity = 5m,
+                    PlannedQuantity = 5m,
+                    UnitPrice = 1000m,
+                }
+            ],
+        });
+        await _db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<PurchasingConflictException>(() =>
+            _orders.CancelAsync(order.Code, "Thử hủy khi đã duyệt phiếu kho"));
+    }
+
+    [Fact]
+    public async Task ImportApproveAsync_WhenLinkedPoIsCancelled_ThrowsDomainRuleException()
+    {
+        using var ctx = new WmsVoucherTestContext();
+        ctx.Db.PurchaseOrders.Add(new PurchaseOrder
+        {
+            Code = "PO-CANCELLED",
+            PlanCode = "KH-TEST",
+            ProjectCode = "DA-TEST",
+            SupplierId = 1,
+            SupplierNameSnapshot = "NCC Test",
+            ApprovalStatus = PurchaseOrderApprovalStatuses.Cancelled,
+            OrderPlacementStatus = PurchaseOrderPlacementStatuses.NotPlaced,
+        });
+        await ctx.Db.SaveChangesAsync();
+
+        var created = await ctx.Imports.CreateAsync(new CreateImportDto(
+            "", "27/10/2026", "NCC Test", "PO-CANCELLED", 5000m, "pending", "pending", "", "Keeper",
+            [WmsVoucherTestContext.ImportLine(5)], "Test", "", WmsWarehouseIds.General, false, "DA-TEST"));
+        await ctx.SeedImportApprovalEvidenceAsync(created.Id);
+
+        var ex = await Assert.ThrowsAsync<DomainRuleException>(() => ctx.Imports.ApproveAsync(created.Id));
+        Assert.Contains("đã hủy", ex.Message);
     }
 
     public void Dispose()
