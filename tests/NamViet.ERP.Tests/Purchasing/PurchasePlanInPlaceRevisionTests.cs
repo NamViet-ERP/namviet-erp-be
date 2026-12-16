@@ -523,5 +523,279 @@ public class PurchasePlanInPlaceRevisionTests : IDisposable
         Assert.Equal(105000m, v2Line.EstimateUnitPrice);
     }
 
+    [Fact]
+    public async Task ApproveRevisionL2_PersistsProposalAndSelectedStages_AndUpdatesTotals()
+    {
+        var plan = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+        [
+            new CreatePurchasePlanLineRequest(
+                "MAT-A", "Thép H200", "cây", 10m,
+                BudgetUnitPrice: 100000m, BudgetAmount: 1000000m,
+                SelectedSupplierName: "NCC Thép Miền Nam"),
+        ]);
+        var lineA = plan.Lines[0];
+
+        var rev = (await _planService.CreateRevisionAsync(plan.Code, new CreatePurchasePlanRevisionRequest("Bổ sung giá đề xuất & chọn NCC")))!;
+        await _planService.UpdateRevisionAsync(plan.Code, rev.Id, new UpdatePurchasePlanRevisionRequest(
+            Reason: "Thêm dòng mới đầy đủ 3 giai đoạn giá",
+            Note: null,
+            Lines:
+            [
+                new UpdatePurchasePlanRevisionLineRequest(
+                    PlanLineId: lineA.Id,
+                    MaterialCode: "MAT-A",
+                    ProductName: "Thép H200",
+                    Unit: "cây",
+                    Quantity: 10m,
+                    BudgetUnitPrice: 100000m,
+                    ProposalUnitPrice: 98000m,
+                    ProposalSupplierName: "NCC Đề Xuất A",
+                    ProposalNote: "Báo giá A",
+                    ProposalStatus: "approved",
+                    SelectedUnitPrice: 97000m,
+                    SelectedSupplierName: "NCC Thép Miền Nam",
+                    SelectionReason: "Giá tốt nhất"),
+                new UpdatePurchasePlanRevisionLineRequest(
+                    PlanLineId: null,
+                    MaterialCode: "MAT-C",
+                    ProductName: "Bản mã thép 10mm",
+                    Unit: "tấm",
+                    Quantity: 5m,
+                    KgPerUnit: 2m,
+                    BudgetUnitPrice: 50000m,
+                    ProposalKgPerUnit: 2m,
+                    ProposalUnitPrice: 48000m,
+                    ProposalSupplierName: "NCC Đề Xuất C",
+                    ProposalNote: "Giao nhanh",
+                    ProposalStatus: "approved",
+                    PurchaseKgPerUnit: 2m,
+                    PurchaseUnitPrice: 47500m,
+                    PurchaseSupplierName: "NCC Mua C",
+                    PurchaseNote: "Chốt đơn",
+                    SelectedUnitPrice: 47000m,
+                    SelectedKgPerUnit: 2m,
+                    SelectedSupplierName: "NCC Chọn C",
+                    SelectionReason: "Đạt chuẩn CO/CQ"),
+            ]));
+
+        await _planService.SubmitRevisionAsync(plan.Code, rev.Id);
+        await _planService.ApproveRevisionL1Async(plan.Code, rev.Id);
+        await _planService.ApproveRevisionL2Async(plan.Code, rev.Id);
+
+        var reloaded = (await _planService.GetByCodeAsync(plan.Code))!;
+        Assert.Equal(2, reloaded.Lines.Count);
+
+        var newLine = reloaded.Lines.Single(l => l.MaterialCode == "MAT-C");
+        Assert.Equal(2m, newLine.ProposalKgPerUnit);
+        Assert.Equal(48000m, newLine.ProposalUnitPrice);
+        Assert.Equal(5m * 2m * 48000m, newLine.ProposalAmount);
+        Assert.Equal("NCC Đề Xuất C", newLine.ProposalSupplierName);
+        Assert.Equal("Giao nhanh", newLine.ProposalNote);
+        Assert.Equal("approved", newLine.ProposalStatus);
+
+        Assert.Equal(2m, newLine.PurchaseKgPerUnit);
+        Assert.Equal(47500m, newLine.PurchaseUnitPrice);
+        Assert.Equal(5m * 2m * 47500m, newLine.PurchaseAmount);
+        Assert.Equal("NCC Mua C", newLine.PurchaseSupplierName);
+        Assert.Equal("Chốt đơn", newLine.PurchaseNote);
+
+        Assert.Equal(47000m, newLine.SelectedUnitPrice);
+        Assert.Equal(2m, newLine.SelectedKgPerUnit);
+        Assert.Equal(5m * 2m * 47000m, newLine.SelectedAmount);
+        Assert.Equal("NCC Chọn C", newLine.SelectedSupplierName);
+        Assert.Equal("Đạt chuẩn CO/CQ", newLine.SelectionReason);
+
+        // Totals: ProposalTotal = (10*98000) + (5*2*48000) = 980000 + 480000 = 1460000
+        // PurchaseTotal = (10*97000) + (5*2*47000) = 970000 + 470000 = 1440000
+        Assert.Equal(1460000m, reloaded.ProposalTotal);
+        Assert.Equal(1440000m, reloaded.PurchaseTotal);
+    }
+
+    [Fact]
+    public async Task ApproveRevisionL2_PreservesLivePurchaseStage_WhenOrderedQtyGreaterThanZero()
+    {
+        var plan = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+        [
+            new CreatePurchasePlanLineRequest(
+                "MAT-A", "Thép H200", "cây", 10m,
+                BudgetUnitPrice: 100000m, BudgetAmount: 1000000m,
+                SelectedSupplierName: "NCC Thép Miền Nam"),
+        ]);
+        var lineA = plan.Lines[0];
+
+        // Place PO for 4 qty at 95000 -> sets OrderedQty = 4 and live Purchase* on lineA.
+        await CreateApproveAndPlacePoAsync(plan.Code, lineA.Id, 4m, 95000m);
+
+        var liveBefore = await _db.PurchasePlanLines.AsNoTracking().SingleAsync(l => l.Id == lineA.Id);
+        Assert.Equal(4m, liveBefore.OrderedQty);
+
+        var rev = (await _planService.CreateRevisionAsync(plan.Code, new CreatePurchasePlanRevisionRequest("Tăng SL khi đã đặt PO")))!;
+        await _planService.UpdateRevisionAsync(plan.Code, rev.Id, new UpdatePurchasePlanRevisionRequest(
+            Reason: "Tăng SL từ 10 lên 12, thử gửi Purchase* khác",
+            Note: null,
+            Lines:
+            [
+                new UpdatePurchasePlanRevisionLineRequest(
+                    PlanLineId: lineA.Id,
+                    MaterialCode: "MAT-A",
+                    ProductName: "Thép H200",
+                    Unit: "cây",
+                    Quantity: 12m,
+                    BudgetUnitPrice: 100000m,
+                    ProposalUnitPrice: 99000m,
+                    ProposalSupplierName: "NCC Đề Xuất Mới",
+                    PurchaseKgPerUnit: 99m,
+                    PurchaseUnitPrice: 123456m,
+                    PurchaseSupplierName: "NCC Giả Mạo",
+                    PurchaseNote: "Ghi đè sai",
+                    SelectedUnitPrice: 96000m,
+                    SelectedSupplierName: "NCC Thép Miền Nam",
+                    SelectionReason: "Cập nhật chọn NCC"),
+            ]));
+
+        await _planService.SubmitRevisionAsync(plan.Code, rev.Id);
+        await _planService.ApproveRevisionL1Async(plan.Code, rev.Id);
+        await _planService.ApproveRevisionL2Async(plan.Code, rev.Id);
+
+        var liveAfter = await _db.PurchasePlanLines.AsNoTracking().SingleAsync(l => l.Id == lineA.Id);
+        Assert.Equal(12m, liveAfter.Quantity);
+        // Proposal* and Selected* updated:
+        Assert.Equal(99000m, liveAfter.ProposalUnitPrice);
+        Assert.Equal("NCC Đề Xuất Mới", liveAfter.ProposalSupplierName);
+        Assert.Equal(96000m, liveAfter.SelectedUnitPrice);
+        Assert.Equal("Cập nhật chọn NCC", liveAfter.SelectionReason);
+        // Live Purchase* preserved intact (not overwritten by 123456 / "NCC Giả Mạo"):
+        Assert.Equal(liveBefore.PurchaseKgPerUnit, liveAfter.PurchaseKgPerUnit);
+        Assert.Equal(liveBefore.PurchaseUnitPrice, liveAfter.PurchaseUnitPrice);
+        Assert.Equal(liveBefore.PurchaseAmount, liveAfter.PurchaseAmount);
+        Assert.Equal(liveBefore.PurchaseSupplierName, liveAfter.PurchaseSupplierName);
+        Assert.Equal(liveBefore.PurchaseNote, liveAfter.PurchaseNote);
+    }
+
+    [Fact]
+    public async Task UpdateRevision_PreservesLumpSumStageAmounts_WhenStageUnitPricesAreNull()
+    {
+        var plan = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+        [
+            new CreatePurchasePlanLineRequest(
+                MaterialCode: null,
+                ProductName: "Chi phí vận chuyển cẩu hàng",
+                Unit: "Gói",
+                Quantity: 1m,
+                LineType: PurchasePlanLineTypes.Expense,
+                BudgetAmount: 5_000_000m),
+        ]);
+        var line = plan.Lines[0];
+
+        var rev = (await _planService.CreateRevisionAsync(plan.Code, new CreatePurchasePlanRevisionRequest("Bổ sung thành tiền trọn gói")))!;
+        var updated = (await _planService.UpdateRevisionAsync(plan.Code, rev.Id, new UpdatePurchasePlanRevisionRequest(
+            Reason: "Cập nhật thành tiền giai đoạn không nhập đơn giá",
+            Note: null,
+            Lines:
+            [
+                new UpdatePurchasePlanRevisionLineRequest(
+                    PlanLineId: line.Id,
+                    LineType: PurchasePlanLineTypes.Expense,
+                    ProductName: "Chi phí vận chuyển cẩu hàng",
+                    Unit: "Gói",
+                    Quantity: 1m,
+                    BudgetAmount: 5_000_000m,
+                    ProposalAmount: 4_800_000.126m,
+                    ProposalSupplierName: "Vận tải Phương Nam",
+                    SelectedAmount: 4_600_000m,
+                    SelectedSupplierName: "Vận tải Phương Nam",
+                    PurchaseAmount: 4_550_000m,
+                    PurchaseSupplierName: "Vận tải Phương Nam"),
+                new UpdatePurchasePlanRevisionLineRequest(
+                    PlanLineId: null,
+                    LineType: PurchasePlanLineTypes.Service,
+                    ProductName: "Dịch vụ kiểm định mối hàn",
+                    Unit: "Hệ",
+                    Quantity: 1m,
+                    BudgetAmount: 3_000_000m,
+                    ProposalAmount: -100m,
+                    SelectedAmount: 2_900_000m,
+                    PurchaseAmount: 0m),
+            ])))!;
+
+        var existingLine = Assert.Single(updated.Lines, l => l.PlanLineId == line.Id);
+        Assert.Equal(4_800_000.13m, existingLine.ProposalAmount);
+        Assert.Equal(4_600_000m, existingLine.SelectedAmount);
+        Assert.Equal(4_550_000m, existingLine.PurchaseAmount);
+
+        var addedLine = Assert.Single(updated.Lines, l => l.PlanLineId is null);
+        Assert.Null(addedLine.ProposalAmount);
+        Assert.Equal(2_900_000m, addedLine.SelectedAmount);
+        Assert.Equal(0m, addedLine.PurchaseAmount);
+
+        var diff = Assert.Single(updated.DiffLines, d => d.PlanLineId == line.Id);
+        Assert.Equal(PurchasePlanRevisionChangeTypes.Modified, diff.ChangeType);
+    }
+
+    [Fact]
+    public async Task ComputePlanRevisionDiff_MarksModified_WhenOnlyStagePriceOrSupplierChanges()
+    {
+        var plan = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+        [
+            new CreatePurchasePlanLineRequest(
+                "MAT-A", "Thép H200", "cây", 10m,
+                BudgetUnitPrice: 100000m, BudgetAmount: 1000000m,
+                ProposalUnitPrice: 98000m, ProposalAmount: 980000m, ProposalSupplierName: "NCC Đề Xuất",
+                SelectedUnitPrice: 97000m, SelectedAmount: 970000m, SelectedSupplierName: "NCC Thép Miền Nam",
+                PurchaseUnitPrice: 96000m, PurchaseAmount: 960000m, PurchaseSupplierName: "NCC Mua"),
+        ]);
+        var lineA = plan.Lines[0];
+
+        // 1) No changes at all -> Unchanged
+        var rev = (await _planService.CreateRevisionAsync(plan.Code, new CreatePurchasePlanRevisionRequest("Kiểm tra diff")))!;
+        var unchanged = (await _planService.UpdateRevisionAsync(plan.Code, rev.Id, new UpdatePurchasePlanRevisionRequest(
+            Reason: "Giữ nguyên toàn bộ",
+            Note: null,
+            Lines:
+            [
+                new UpdatePurchasePlanRevisionLineRequest(
+                    PlanLineId: lineA.Id,
+                    MaterialCode: "MAT-A",
+                    ProductName: "Thép H200",
+                    Unit: "cây",
+                    Quantity: 10m,
+                    BudgetUnitPrice: 100000m,
+                    BudgetAmount: 1000000m,
+                    ProposalUnitPrice: 98000m,
+                    ProposalSupplierName: "NCC Đề Xuất",
+                    SelectedUnitPrice: 97000m,
+                    SelectedSupplierName: "NCC Thép Miền Nam",
+                    PurchaseUnitPrice: 96000m,
+                    PurchaseSupplierName: "NCC Mua"),
+            ])))!;
+        Assert.Equal(PurchasePlanRevisionChangeTypes.Unchanged, Assert.Single(unchanged.DiffLines).ChangeType);
+
+        // 2) Only stage price/supplier changes -> Modified
+        var stageCases = new[]
+        {
+            new UpdatePurchasePlanRevisionLineRequest(lineA.Id, MaterialCode: "MAT-A", ProductName: "Thép H200", Unit: "cây", Quantity: 10m, BudgetUnitPrice: 100000m, BudgetAmount: 1000000m,
+                ProposalUnitPrice: 99000m, ProposalSupplierName: "NCC Đề Xuất", SelectedUnitPrice: 97000m, SelectedSupplierName: "NCC Thép Miền Nam", PurchaseUnitPrice: 96000m, PurchaseSupplierName: "NCC Mua"),
+            new UpdatePurchasePlanRevisionLineRequest(lineA.Id, MaterialCode: "MAT-A", ProductName: "Thép H200", Unit: "cây", Quantity: 10m, BudgetUnitPrice: 100000m, BudgetAmount: 1000000m,
+                ProposalUnitPrice: 98000m, ProposalSupplierName: "NCC Đề Xuất Mới", SelectedUnitPrice: 97000m, SelectedSupplierName: "NCC Thép Miền Nam", PurchaseUnitPrice: 96000m, PurchaseSupplierName: "NCC Mua"),
+            new UpdatePurchasePlanRevisionLineRequest(lineA.Id, MaterialCode: "MAT-A", ProductName: "Thép H200", Unit: "cây", Quantity: 10m, BudgetUnitPrice: 100000m, BudgetAmount: 1000000m,
+                ProposalUnitPrice: 98000m, ProposalSupplierName: "NCC Đề Xuất", SelectedUnitPrice: 95500m, SelectedSupplierName: "NCC Thép Miền Nam", PurchaseUnitPrice: 96000m, PurchaseSupplierName: "NCC Mua"),
+            new UpdatePurchasePlanRevisionLineRequest(lineA.Id, MaterialCode: "MAT-A", ProductName: "Thép H200", Unit: "cây", Quantity: 10m, BudgetUnitPrice: 100000m, BudgetAmount: 1000000m,
+                ProposalUnitPrice: 98000m, ProposalSupplierName: "NCC Đề Xuất", SelectedUnitPrice: 97000m, SelectedSupplierName: "NCC Chọn Mới", PurchaseUnitPrice: 96000m, PurchaseSupplierName: "NCC Mua"),
+            new UpdatePurchasePlanRevisionLineRequest(lineA.Id, MaterialCode: "MAT-A", ProductName: "Thép H200", Unit: "cây", Quantity: 10m, BudgetUnitPrice: 100000m, BudgetAmount: 1000000m,
+                ProposalUnitPrice: 98000m, ProposalSupplierName: "NCC Đề Xuất", SelectedUnitPrice: 97000m, SelectedSupplierName: "NCC Thép Miền Nam", PurchaseUnitPrice: 94000m, PurchaseSupplierName: "NCC Mua"),
+            new UpdatePurchasePlanRevisionLineRequest(lineA.Id, MaterialCode: "MAT-A", ProductName: "Thép H200", Unit: "cây", Quantity: 10m, BudgetUnitPrice: 100000m, BudgetAmount: 1000000m,
+                ProposalUnitPrice: 98000m, ProposalSupplierName: "NCC Đề Xuất", SelectedUnitPrice: 97000m, SelectedSupplierName: "NCC Thép Miền Nam", PurchaseUnitPrice: 96000m, PurchaseSupplierName: "NCC Mua Mới"),
+        };
+
+        foreach (var stageLine in stageCases)
+        {
+            var modified = (await _planService.UpdateRevisionAsync(plan.Code, rev.Id, new UpdatePurchasePlanRevisionRequest(
+                Reason: "Chỉ sửa giai đoạn",
+                Note: null,
+                Lines: [stageLine])))!;
+            Assert.Equal(PurchasePlanRevisionChangeTypes.Modified, Assert.Single(modified.DiffLines).ChangeType);
+        }
+    }
+
     public void Dispose() => _db.Dispose();
 }

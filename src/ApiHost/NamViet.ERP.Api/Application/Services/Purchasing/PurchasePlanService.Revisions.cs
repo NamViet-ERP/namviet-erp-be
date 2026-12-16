@@ -340,7 +340,23 @@ public sealed partial class PurchasePlanService
             BudgetAmount: l.BudgetAmount,
             RequiredDate: l.RequiredDate,
             ExpectedDeliveryDate: l.ExpectedDeliveryDate,
-            LineNote: l.LineNote)).ToList();
+            LineNote: l.LineNote,
+            ProposalKgPerUnit: l.ProposalKgPerUnit,
+            ProposalUnitPrice: l.ProposalUnitPrice,
+            ProposalAmount: l.ProposalAmount,
+            ProposalSupplierName: l.ProposalSupplierName,
+            ProposalNote: l.ProposalNote,
+            ProposalStatus: l.ProposalStatus,
+            PurchaseKgPerUnit: l.PurchaseKgPerUnit,
+            PurchaseUnitPrice: l.PurchaseUnitPrice,
+            PurchaseAmount: l.PurchaseAmount,
+            PurchaseSupplierName: l.PurchaseSupplierName,
+            PurchaseNote: l.PurchaseNote,
+            SelectedUnitPrice: l.SelectedUnitPrice,
+            SelectedKgPerUnit: l.SelectedKgPerUnit,
+            SelectedAmount: l.SelectedAmount,
+            SelectedSupplierName: l.SelectedSupplierName,
+            SelectionReason: l.SelectionReason)).ToList();
 
         var validatedLines = await ValidateAndBuildPlanRevisionLinesAsync(plan, reqLines, ct);
 
@@ -443,6 +459,26 @@ public sealed partial class PurchasePlanService
                 existing.RequiredDate = revLine.RequiredDate;
                 existing.ExpectedDeliveryDate = revLine.ExpectedDeliveryDate;
                 existing.LineNote = revLine.LineNote;
+                existing.ProposalKgPerUnit = revLine.ProposalKgPerUnit;
+                existing.ProposalUnitPrice = revLine.ProposalUnitPrice;
+                existing.ProposalAmount = revLine.ProposalAmount;
+                existing.ProposalSupplierName = revLine.ProposalSupplierName;
+                existing.ProposalNote = revLine.ProposalNote;
+                existing.ProposalStatus = revLine.ProposalStatus;
+                existing.SelectedUnitPrice = revLine.SelectedUnitPrice;
+                existing.SelectedKgPerUnit = revLine.SelectedKgPerUnit;
+                existing.SelectedAmount = revLine.SelectedAmount;
+                existing.SelectedSupplierName = revLine.SelectedSupplierName;
+                existing.SelectionReason = revLine.SelectionReason;
+
+                if (existing.OrderedQty == 0m)
+                {
+                    existing.PurchaseKgPerUnit = revLine.PurchaseKgPerUnit;
+                    existing.PurchaseUnitPrice = revLine.PurchaseUnitPrice;
+                    existing.PurchaseAmount = revLine.PurchaseAmount;
+                    existing.PurchaseSupplierName = revLine.PurchaseSupplierName;
+                    existing.PurchaseNote = revLine.PurchaseNote;
+                }
             }
             else
             {
@@ -462,9 +498,25 @@ public sealed partial class PurchasePlanService
                     KgPerUnit = revLine.KgPerUnit,
                     BudgetUnitPrice = revLine.BudgetUnitPrice,
                     BudgetAmount = revLine.BudgetAmount,
+                    ProposalKgPerUnit = revLine.ProposalKgPerUnit,
+                    ProposalUnitPrice = revLine.ProposalUnitPrice,
+                    ProposalAmount = revLine.ProposalAmount,
+                    ProposalSupplierName = revLine.ProposalSupplierName,
+                    ProposalNote = revLine.ProposalNote,
+                    ProposalStatus = revLine.ProposalStatus,
                     RequiredDate = revLine.RequiredDate,
                     ExpectedDeliveryDate = revLine.ExpectedDeliveryDate,
                     LineNote = revLine.LineNote,
+                    PurchaseKgPerUnit = revLine.PurchaseKgPerUnit,
+                    PurchaseUnitPrice = revLine.PurchaseUnitPrice,
+                    PurchaseAmount = revLine.PurchaseAmount,
+                    PurchaseSupplierName = revLine.PurchaseSupplierName,
+                    PurchaseNote = revLine.PurchaseNote,
+                    SelectedUnitPrice = revLine.SelectedUnitPrice,
+                    SelectedKgPerUnit = revLine.SelectedKgPerUnit,
+                    SelectedAmount = revLine.SelectedAmount,
+                    SelectedSupplierName = revLine.SelectedSupplierName,
+                    SelectionReason = revLine.SelectionReason,
                     PurchaseStatus = PurchaseLineStatuses.NotPurchased,
                     OrderedQty = 0m,
                     ReceivedQty = 0m,
@@ -726,22 +778,20 @@ public sealed partial class PurchasePlanService
                     throw new PurchasingConflictException($"Dòng {lineNo}: Số lượng phải lớn hơn 0.");
             }
 
-            if (req.BudgetUnitPrice is decimal bp)
-            {
-                if (bp < 0)
-                    throw new PurchasingConflictException($"Dòng {lineNo}: Đơn giá dự toán không được âm.");
-                if (bp > PurchasingMoneyLimits.MaxUnitPrice)
-                    throw new PurchasingConflictException(
-                        $"Dòng {lineNo}: Đơn giá dự toán không được vượt {PurchasingMoneyLimits.MaxUnitPrice:N0} đ.");
-            }
+            ValidateStageUnitPrice(req.BudgetUnitPrice, lineNo, "dự toán");
+            ValidateStageUnitPrice(req.ProposalUnitPrice, lineNo, "đề xuất");
+            ValidateStageUnitPrice(req.PurchaseUnitPrice, lineNo, "mua hàng");
+            ValidateStageUnitPrice(req.SelectedUnitPrice, lineNo, "chọn NCC");
 
             Material? material = null;
             if (rawCode is not null && lineType == PurchasePlanLineTypes.Material && materialsByCode.TryGetValue(rawCode, out var mat))
                 material = mat;
 
             decimal orderedQty = 0m, receivedQty = 0m, defectQty = 0m, factoryIssuedQty = 0m;
+            PurchasePlanLine? liveLine = null;
             if (req.PlanLineId is int eid && existingById.TryGetValue(eid, out var live))
             {
+                liveLine = live;
                 orderedQty = live.OrderedQty;
                 receivedQty = live.ReceivedQty;
                 defectQty = live.DefectQty;
@@ -796,20 +846,44 @@ public sealed partial class PurchasePlanService
 
             decimal? budgetAmount = req.BudgetAmount.HasValue
                 ? Math.Round(req.BudgetAmount.Value, 2)
-                : (req.BudgetUnitPrice.HasValue
-                    ? Math.Round(qty * (req.KgPerUnit is > 0m ? req.KgPerUnit.Value : 1m) * req.BudgetUnitPrice.Value, 2)
-                    : null);
+                : ComputeStageAmount(qty, req.BudgetUnitPrice, req.KgPerUnit);
+
+            var proposalAmount = ComputeStageAmount(qty, req.ProposalUnitPrice, req.ProposalKgPerUnit ?? req.KgPerUnit, req.ProposalAmount);
+            var selectedAmount = ComputeStageAmount(qty, req.SelectedUnitPrice, req.SelectedKgPerUnit ?? req.KgPerUnit, req.SelectedAmount);
+
+            decimal? purchaseKgPerUnit;
+            decimal? purchaseUnitPrice;
+            decimal? purchaseAmount;
+            string? purchaseSupplierName;
+            string? purchaseNote;
+            if (liveLine is not null && liveLine.OrderedQty > 0m)
+            {
+                // Preserve actual PO-derived purchase pricing/supplier when line already has placed orders.
+                purchaseKgPerUnit = liveLine.PurchaseKgPerUnit;
+                purchaseUnitPrice = liveLine.PurchaseUnitPrice;
+                purchaseAmount = liveLine.PurchaseAmount;
+                purchaseSupplierName = liveLine.PurchaseSupplierName;
+                purchaseNote = liveLine.PurchaseNote;
+            }
+            else
+            {
+                purchaseKgPerUnit = req.PurchaseKgPerUnit;
+                purchaseUnitPrice = req.PurchaseUnitPrice;
+                purchaseAmount = ComputeStageAmount(qty, req.PurchaseUnitPrice, req.PurchaseKgPerUnit ?? req.KgPerUnit, req.PurchaseAmount);
+                purchaseSupplierName = TrimOrNull(req.PurchaseSupplierName);
+                purchaseNote = TrimOrNull(req.PurchaseNote);
+            }
 
             result.Add(new PurchasePlanRevisionLineDto(
                 PlanLineId: req.PlanLineId,
                 LineNo: lineNo,
                 LineType: lineType,
-                SystemName: string.IsNullOrWhiteSpace(req.SystemName) ? null : req.SystemName.Trim(),
-                Category: string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim(),
+                SystemName: TrimOrNull(req.SystemName),
+                Category: TrimOrNull(req.Category),
                 MaterialCode: rawCode,
                 ProductName: productName,
-                Spec: string.IsNullOrWhiteSpace(req.Spec) ? null : req.Spec.Trim(),
-                Description: string.IsNullOrWhiteSpace(req.Description) ? null : req.Description.Trim(),
+                Spec: TrimOrNull(req.Spec),
+                Description: TrimOrNull(req.Description),
                 Unit: unit,
                 Quantity: qty,
                 KgPerUnit: req.KgPerUnit,
@@ -817,15 +891,55 @@ public sealed partial class PurchasePlanService
                 BudgetAmount: budgetAmount,
                 RequiredDate: req.RequiredDate,
                 ExpectedDeliveryDate: req.ExpectedDeliveryDate,
-                LineNote: string.IsNullOrWhiteSpace(req.LineNote) ? null : req.LineNote.Trim(),
+                LineNote: TrimOrNull(req.LineNote),
                 OrderedQty: orderedQty,
                 ReceivedQty: receivedQty,
                 DefectQty: defectQty,
-                FactoryIssuedQty: factoryIssuedQty));
+                FactoryIssuedQty: factoryIssuedQty,
+                ProposalKgPerUnit: req.ProposalKgPerUnit,
+                ProposalUnitPrice: req.ProposalUnitPrice,
+                ProposalAmount: proposalAmount,
+                ProposalSupplierName: TrimOrNull(req.ProposalSupplierName),
+                ProposalNote: TrimOrNull(req.ProposalNote),
+                ProposalStatus: TrimOrNull(req.ProposalStatus),
+                PurchaseKgPerUnit: purchaseKgPerUnit,
+                PurchaseUnitPrice: purchaseUnitPrice,
+                PurchaseAmount: purchaseAmount,
+                PurchaseSupplierName: purchaseSupplierName,
+                PurchaseNote: purchaseNote,
+                SelectedUnitPrice: req.SelectedUnitPrice,
+                SelectedKgPerUnit: req.SelectedKgPerUnit,
+                SelectedAmount: selectedAmount,
+                SelectedSupplierName: TrimOrNull(req.SelectedSupplierName),
+                SelectionReason: TrimOrNull(req.SelectionReason)));
         }
 
         return result;
     }
+
+    private static string? TrimOrNull(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static void ValidateStageUnitPrice(decimal? unitPrice, int lineNo, string stageLabel)
+    {
+        if (unitPrice is not decimal price) return;
+        if (price < 0m)
+            throw new PurchasingConflictException($"Dòng {lineNo}: Đơn giá {stageLabel} không được âm.");
+        if (price > PurchasingMoneyLimits.MaxUnitPrice)
+            throw new PurchasingConflictException(
+                $"Dòng {lineNo}: Đơn giá {stageLabel} không được vượt {PurchasingMoneyLimits.MaxUnitPrice:N0} đ.");
+    }
+
+    private static decimal? ComputeStageAmount(
+        decimal qty,
+        decimal? unitPrice,
+        decimal? kgPerUnit,
+        decimal? fallbackAmount = null) =>
+        unitPrice.HasValue
+            ? Math.Round(qty * (kgPerUnit is > 0m ? kgPerUnit.Value : 1m) * unitPrice.Value, 2)
+            : fallbackAmount is >= 0m
+                ? Math.Round(fallbackAmount.Value, 2)
+                : null;
 
     private static List<PurchasePlanRevisionLineDto> BuildPlanBaselineLines(IEnumerable<PurchasePlanLine> lines) =>
         lines.OrderBy(l => l.LineNo).Select(l => new PurchasePlanRevisionLineDto(
@@ -849,7 +963,23 @@ public sealed partial class PurchasePlanService
             OrderedQty: l.OrderedQty,
             ReceivedQty: l.ReceivedQty,
             DefectQty: l.DefectQty,
-            FactoryIssuedQty: l.FactoryIssuedQty)).ToList();
+            FactoryIssuedQty: l.FactoryIssuedQty,
+            ProposalKgPerUnit: l.ProposalKgPerUnit,
+            ProposalUnitPrice: l.ProposalUnitPrice,
+            ProposalAmount: l.ProposalAmount,
+            ProposalSupplierName: l.ProposalSupplierName,
+            ProposalNote: l.ProposalNote,
+            ProposalStatus: l.ProposalStatus,
+            PurchaseKgPerUnit: l.PurchaseKgPerUnit,
+            PurchaseUnitPrice: l.PurchaseUnitPrice,
+            PurchaseAmount: l.PurchaseAmount,
+            PurchaseSupplierName: l.PurchaseSupplierName,
+            PurchaseNote: l.PurchaseNote,
+            SelectedUnitPrice: l.SelectedUnitPrice,
+            SelectedKgPerUnit: l.SelectedKgPerUnit,
+            SelectedAmount: l.SelectedAmount,
+            SelectedSupplierName: l.SelectedSupplierName,
+            SelectionReason: l.SelectionReason)).ToList();
 
     private static List<PurchasePlanRevisionLineDto> DeserializePlanRevisionLines(string json)
     {
@@ -885,10 +1015,19 @@ public sealed partial class PurchasePlanService
                     || prev.BudgetUnitPrice != line.BudgetUnitPrice
                     || prev.BudgetAmount != line.BudgetAmount
                     || prev.KgPerUnit != line.KgPerUnit
+                    || prev.ProposalUnitPrice != line.ProposalUnitPrice
+                    || prev.ProposalAmount != line.ProposalAmount
+                    || prev.SelectedUnitPrice != line.SelectedUnitPrice
+                    || prev.SelectedAmount != line.SelectedAmount
+                    || prev.PurchaseUnitPrice != line.PurchaseUnitPrice
+                    || prev.PurchaseAmount != line.PurchaseAmount
                     || !string.Equals(prev.MaterialCode ?? string.Empty, line.MaterialCode ?? string.Empty, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(prev.LineType ?? string.Empty, line.LineType ?? string.Empty, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(prev.ProductName ?? string.Empty, line.ProductName ?? string.Empty, StringComparison.Ordinal)
-                    || !string.Equals(prev.LineNote ?? string.Empty, line.LineNote ?? string.Empty, StringComparison.Ordinal);
+                    || !string.Equals(prev.LineNote ?? string.Empty, line.LineNote ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(prev.ProposalSupplierName ?? string.Empty, line.ProposalSupplierName ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(prev.SelectedSupplierName ?? string.Empty, line.SelectedSupplierName ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(prev.PurchaseSupplierName ?? string.Empty, line.PurchaseSupplierName ?? string.Empty, StringComparison.Ordinal);
 
                 diffs.Add(new PurchasePlanRevisionLineDiffDto(
                     ChangeType: modified ? PurchasePlanRevisionChangeTypes.Modified : PurchasePlanRevisionChangeTypes.Unchanged,

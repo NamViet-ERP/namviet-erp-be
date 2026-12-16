@@ -107,7 +107,23 @@ public record PurchasePlanRevisionLineDto(
     decimal OrderedQty = 0m,
     decimal ReceivedQty = 0m,
     decimal DefectQty = 0m,
-    decimal FactoryIssuedQty = 0m);
+    decimal FactoryIssuedQty = 0m,
+    decimal? ProposalKgPerUnit = null,
+    decimal? ProposalUnitPrice = null,
+    decimal? ProposalAmount = null,
+    string? ProposalSupplierName = null,
+    string? ProposalNote = null,
+    string? ProposalStatus = null,
+    decimal? PurchaseKgPerUnit = null,
+    decimal? PurchaseUnitPrice = null,
+    decimal? PurchaseAmount = null,
+    string? PurchaseSupplierName = null,
+    string? PurchaseNote = null,
+    decimal? SelectedUnitPrice = null,
+    decimal? SelectedKgPerUnit = null,
+    decimal? SelectedAmount = null,
+    string? SelectedSupplierName = null,
+    string? SelectionReason = null);
 
 public record PurchasePlanRevisionLineDiffDto(
     string ChangeType,
@@ -173,7 +189,23 @@ public record UpdatePurchasePlanRevisionLineRequest(
     decimal? BudgetAmount = null,
     DateOnly? RequiredDate = null,
     DateOnly? ExpectedDeliveryDate = null,
-    string? LineNote = null);
+    string? LineNote = null,
+    decimal? ProposalKgPerUnit = null,
+    decimal? ProposalUnitPrice = null,
+    decimal? ProposalAmount = null,
+    string? ProposalSupplierName = null,
+    string? ProposalNote = null,
+    string? ProposalStatus = null,
+    decimal? PurchaseKgPerUnit = null,
+    decimal? PurchaseUnitPrice = null,
+    decimal? PurchaseAmount = null,
+    string? PurchaseSupplierName = null,
+    string? PurchaseNote = null,
+    decimal? SelectedUnitPrice = null,
+    decimal? SelectedKgPerUnit = null,
+    decimal? SelectedAmount = null,
+    string? SelectedSupplierName = null,
+    string? SelectionReason = null);
 
 public record UpdatePurchasePlanRevisionRequest(
     string? Reason,
