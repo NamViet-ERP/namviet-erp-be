@@ -9,6 +9,7 @@ using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
 using NamViet.ERP.SharedKernel.Common;
 using NamViet.ERP.SharedKernel.Interfaces;
 using NamViet.ERP.Tests.Wms;
@@ -391,6 +392,90 @@ public class PurchaseOrderCancelAndSupplierTests : IDisposable
 
         var ex = await Assert.ThrowsAsync<DomainRuleException>(() => ctx.Imports.ApproveAsync(created.Id));
         Assert.Contains("đã hủy", ex.Message);
+    }
+
+    [Fact]
+    public async Task CleanupOrphanedDraftsForCancelledPosAsync_RemovesHistoricalDraftsAndIsIdempotent()
+    {
+        var cancelledPo = new PurchaseOrder
+        {
+            Code = "PO-HIST-CANCELLED",
+            PlanCode = "KH-HIST-01",
+            ProjectCode = "DA-01",
+            SupplierId = 1,
+            SupplierNameSnapshot = "CÔNG TY TNHH CÔNG NGHIỆP BẢO SƠN",
+            ApprovalStatus = PurchaseOrderApprovalStatuses.Cancelled,
+            OrderPlacementStatus = PurchaseOrderPlacementStatuses.NotPlaced,
+        };
+        var approvedPo = new PurchaseOrder
+        {
+            Code = "PO-ACTIVE-APPROVED",
+            PlanCode = "KH-HIST-02",
+            ProjectCode = "DA-01",
+            SupplierId = 1,
+            SupplierNameSnapshot = "CÔNG TY TNHH CÔNG NGHIỆP BẢO SƠN",
+            ApprovalStatus = PurchaseOrderApprovalStatuses.Approved,
+            OrderPlacementStatus = PurchaseOrderPlacementStatuses.Placed,
+        };
+        _db.PurchaseOrders.AddRange(cancelledPo, approvedPo);
+
+        _db.WarehouseTransactions.AddRange(
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = "NK-0054",
+                TransactionType = TransactionType.Import,
+                WarehouseId = WmsWarehouseIds.General,
+                ReferenceCode = cancelledPo.Code,
+                BeneficiaryProjectCode = "DA-01",
+                ApprovalStatus = ApprovalStatus.Pending,
+                WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Pending,
+                Items =
+                [
+                    new WarehouseTransactionItem
+                    {
+                        TicketCode = "NK-0054",
+                        MaterialCode = "VT-001",
+                        Quantity = 4m,
+                        PlannedQuantity = 4m,
+                        UnitPrice = 1000m,
+                    }
+                ],
+            },
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = "NK-0055",
+                TransactionType = TransactionType.Import,
+                WarehouseId = WmsWarehouseIds.General,
+                ReferenceCode = approvedPo.Code,
+                BeneficiaryProjectCode = "DA-01",
+                ApprovalStatus = ApprovalStatus.Pending,
+                WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Pending,
+                Items =
+                [
+                    new WarehouseTransactionItem
+                    {
+                        TicketCode = "NK-0055",
+                        MaterialCode = "VT-001",
+                        Quantity = 3m,
+                        PlannedQuantity = 3m,
+                        UnitPrice = 1000m,
+                    }
+                ],
+            });
+        await _db.SaveChangesAsync();
+
+        var cleanedCount = await PurchaseOrderService.CleanupOrphanedDraftsForCancelledPosAsync(
+            _db, new InventoryDomainService(_db));
+
+        Assert.Equal(1, cleanedCount);
+        Assert.False(await _db.WarehouseTransactions.AnyAsync(t => t.TicketCode == "NK-0054"));
+        Assert.True(await _db.WarehouseTransactions.AnyAsync(t => t.TicketCode == "NK-0055"));
+
+        var secondRunCount = await PurchaseOrderService.CleanupOrphanedDraftsForCancelledPosAsync(
+            _db, new InventoryDomainService(_db));
+        Assert.Equal(0, secondRunCount);
     }
 
     public void Dispose()

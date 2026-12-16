@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
+using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Identity.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
 using Npgsql;
 
 namespace NamViet.ERP.Api.Infrastructure;
@@ -64,6 +66,9 @@ public static class DatabaseMigrationExtensions
                 var warehouseDb = scope.ServiceProvider.GetRequiredService<WarehouseDbContext>();
                 await warehouseDb.Database.MigrateAsync(ct);
                 app.Logger.LogInformation("WarehouseDbContext migrations applied successfully.");
+
+                await PurchaseOrderService.CleanupOrphanedDraftsForCancelledPosAsync(
+                    warehouseDb, new InventoryDomainService(warehouseDb), app.Logger, ct);
             }
             catch (Exception ex)
             {

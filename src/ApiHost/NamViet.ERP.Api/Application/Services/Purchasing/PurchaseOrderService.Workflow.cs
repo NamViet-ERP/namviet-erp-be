@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
@@ -6,6 +7,7 @@ using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Api.Services.Storage;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
+using NamViet.ERP.Modules.Warehouse.Domain.Services;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Interfaces;
@@ -892,23 +894,7 @@ public sealed partial class PurchaseOrderService
         if (hasActiveDefect)
             throw new PurchasingConflictException("Không thể hủy PO đã phát sinh phiếu hàng lỗi chưa từ chối.");
 
-        foreach (var wtx in warehouseTxs)
-        {
-            if (wtx.ApprovalStatus is not (ApprovalStatus.Draft or ApprovalStatus.Pending))
-                continue;
-
-            if (wtx.TransactionType == TransactionType.Import)
-            {
-                await Inventory.CancelReservationsAsync(wtx.TicketCode, ct);
-                await Inventory.CancelProjectImportPlannedAsync(wtx, ct);
-            }
-            else if (wtx.TransactionType == TransactionType.Export)
-            {
-                await Inventory.CancelProjectExportPlannedAsync(wtx, ct);
-            }
-
-            db.WarehouseTransactions.Remove(wtx);
-        }
+        await CancelOrderDraftWarehouseTransactionsAsync(db, Inventory, [order.Code], ct);
 
         if (string.Equals(order.OrderPlacementStatus, PurchaseOrderPlacementStatuses.Placed, StringComparison.OrdinalIgnoreCase))
         {
@@ -1139,5 +1125,108 @@ public sealed partial class PurchaseOrderService
         if (planCode is null) return false;
         await TicketCodeAllocator.AcquireNamedLockAsync(db, $"pur_plan_{planCode}", ct);
         return true;
+    }
+
+    internal static async Task<List<string>> CancelOrderDraftWarehouseTransactionsAsync(
+        WarehouseDbContext db,
+        IInventoryDomainService inventory,
+        IReadOnlyCollection<string> poCodes,
+        CancellationToken ct = default)
+    {
+        if (poCodes.Count == 0)
+            return [];
+
+        var draftTxs = await db.WarehouseTransactions
+            .Include(t => t.Items)
+            .Where(t => t.ReferenceCode != null
+                && poCodes.Contains(t.ReferenceCode)
+                && (t.ApprovalStatus == ApprovalStatus.Draft || t.ApprovalStatus == ApprovalStatus.Pending))
+            .ToListAsync(ct);
+
+        var linkedTicketCodes = draftTxs
+            .Where(t => t.TransactionType == TransactionType.Import && !string.IsNullOrWhiteSpace(t.LinkedTicketCode))
+            .Select(t => t.LinkedTicketCode!.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (linkedTicketCodes.Count > 0)
+        {
+            var existingCodes = draftTxs
+                .Select(t => t.TicketCode)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var extraLinkedTxs = await db.WarehouseTransactions
+                .Include(t => t.Items)
+                .Where(t => linkedTicketCodes.Contains(t.TicketCode)
+                    && (t.ApprovalStatus == ApprovalStatus.Draft || t.ApprovalStatus == ApprovalStatus.Pending))
+                .ToListAsync(ct);
+
+            foreach (var extra in extraLinkedTxs)
+            {
+                if (existingCodes.Add(extra.TicketCode))
+                    draftTxs.Add(extra);
+            }
+        }
+
+        var removedTickets = new List<string>(draftTxs.Count);
+        foreach (var wtx in draftTxs)
+        {
+            if (wtx.TransactionType == TransactionType.Import)
+            {
+                await inventory.CancelReservationsAsync(wtx.TicketCode, ct);
+                await inventory.CancelProjectImportPlannedAsync(wtx, ct);
+            }
+            else if (wtx.TransactionType == TransactionType.Export)
+            {
+                await inventory.CancelProjectExportPlannedAsync(wtx, ct);
+            }
+
+            db.WarehouseTransactions.Remove(wtx);
+            removedTickets.Add(wtx.TicketCode);
+        }
+
+        return removedTickets;
+    }
+
+    public static async Task<int> CleanupOrphanedDraftsForCancelledPosAsync(
+        WarehouseDbContext db,
+        IInventoryDomainService inventory,
+        ILogger? logger = null,
+        CancellationToken ct = default)
+    {
+        var cancelledPoCodesWithOrphans = await db.WarehouseTransactions
+            .AsNoTracking()
+            .Where(t => t.ReferenceCode != null
+                && (t.ApprovalStatus == ApprovalStatus.Draft || t.ApprovalStatus == ApprovalStatus.Pending)
+                && db.PurchaseOrders.Any(o =>
+                    o.Code == t.ReferenceCode
+                    && o.ApprovalStatus == PurchaseOrderApprovalStatuses.Cancelled))
+            .Select(t => t.ReferenceCode!)
+            .Distinct()
+            .ToListAsync(ct);
+
+        if (cancelledPoCodesWithOrphans.Count == 0)
+            return 0;
+
+        await using var tx = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(ct)
+            : null;
+
+        var removed = await CancelOrderDraftWarehouseTransactionsAsync(
+            db, inventory, cancelledPoCodesWithOrphans, ct);
+
+        if (removed.Count == 0)
+            return 0;
+
+        await db.SaveChangesAsync(ct);
+        if (tx is not null)
+            await tx.CommitAsync(ct);
+
+        logger?.LogInformation(
+            "Cleaned up {Count} orphaned draft warehouse vouchers for cancelled POs: {Tickets}",
+            removed.Count,
+            string.Join(", ", removed));
+
+        return removed.Count;
     }
 }
