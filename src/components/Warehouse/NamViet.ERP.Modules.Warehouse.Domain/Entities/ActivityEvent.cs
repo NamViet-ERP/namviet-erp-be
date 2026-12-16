@@ -52,6 +52,8 @@ public static class ActivityActions
     public const string ImportCreated = "import.created";
     public const string ImportSubmitted = "import.submitted";
     public const string ImportApproved = "import.approved";
+    public const string ImportUnapproved = "import.unapproved";
+    public const string ImportCancelledToDraft = "import.cancelled_to_draft";
     public const string PaymentCreated = "payment.created";
     public const string PaymentSubmitted = "payment.submitted";
     public const string PaymentPaid = "payment.paid";

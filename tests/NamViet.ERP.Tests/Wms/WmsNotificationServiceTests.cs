@@ -469,4 +469,82 @@ public class WmsNotificationServiceTests
                 && i.Route == "/warehouse/arrival-plans");
         }
     }
+
+    [Fact]
+    public async Task History_maps_import_actions_and_legacy_unapprove_messages_to_accurate_titles()
+    {
+        await using var db = CreateDb();
+        db.ActivityEvents.AddRange(
+            new ActivityEvent
+            {
+                Id = 401,
+                OccurredAt = new DateTime(2026, 12, 10, 1, 0, 0, DateTimeKind.Utc),
+                ActorName = "Thủ kho",
+                Module = ActivityModules.Wms,
+                Action = ActivityActions.ImportSubmitted,
+                EntityType = "warehouse_import",
+                EntityCode = "NK-0001",
+                Message = "Chốt dự kiến phiếu nhập [NK-0001]",
+                CategoryLabel = ActivityCategories.Import,
+            },
+            new ActivityEvent
+            {
+                Id = 402,
+                OccurredAt = new DateTime(2026, 12, 10, 2, 0, 0, DateTimeKind.Utc),
+                ActorName = "Thủ kho",
+                Module = ActivityModules.Wms,
+                Action = ActivityActions.ImportUnapproved,
+                EntityType = "warehouse_import",
+                EntityCode = "NK-0002",
+                Message = "Hủy duyệt kho phiếu nhập hàng [NK-0002]",
+                CategoryLabel = ActivityCategories.Import,
+            },
+            new ActivityEvent
+            {
+                Id = 403,
+                OccurredAt = new DateTime(2026, 12, 10, 3, 0, 0, DateTimeKind.Utc),
+                ActorName = "Thủ kho",
+                Module = ActivityModules.Wms,
+                Action = ActivityActions.ImportCancelledToDraft,
+                EntityType = "warehouse_import",
+                EntityCode = "NK-0003",
+                Message = "Hủy chờ duyệt phiếu nhập hàng [NK-0003] về Nháp",
+                CategoryLabel = ActivityCategories.Import,
+            },
+            new ActivityEvent
+            {
+                Id = 404,
+                OccurredAt = new DateTime(2026, 12, 10, 4, 0, 0, DateTimeKind.Utc),
+                ActorName = "Thủ kho",
+                Module = ActivityModules.Wms,
+                Action = ActivityActions.ImportApproved,
+                EntityType = "warehouse_import",
+                EntityCode = "NK-0004",
+                Message = "Hủy duyệt kho phiếu nhập hàng [NK-0004]",
+                CategoryLabel = ActivityCategories.Import,
+            },
+            new ActivityEvent
+            {
+                Id = 405,
+                OccurredAt = new DateTime(2026, 12, 10, 5, 0, 0, DateTimeKind.Utc),
+                ActorName = "Thủ kho",
+                Module = ActivityModules.Wms,
+                Action = ActivityActions.ImportApproved,
+                EntityType = "warehouse_import",
+                EntityCode = "NK-0005",
+                Message = "Hủy chờ duyệt phiếu nhập hàng [NK-0005] về Nháp",
+                CategoryLabel = ActivityCategories.Import,
+            });
+        await db.SaveChangesAsync();
+
+        var svc = new WmsNotificationService(db);
+        var result = await svc.GetHistoryAsync(["wms.imports.view:all"]);
+
+        Assert.Equal(5, result.Items.Count);
+        Assert.Equal("Hủy chờ duyệt phiếu nhập kho", result.Items.Single(i => i.VoucherCode == "NK-0005").Title);
+        Assert.Equal("Hủy duyệt phiếu nhập kho", result.Items.Single(i => i.VoucherCode == "NK-0004").Title);
+        Assert.Equal("Hủy chờ duyệt phiếu nhập kho", result.Items.Single(i => i.VoucherCode == "NK-0003").Title);
+        Assert.Equal("Hủy duyệt phiếu nhập kho", result.Items.Single(i => i.VoucherCode == "NK-0002").Title);
+        Assert.Equal("Chốt dự kiến phiếu nhập kho", result.Items.Single(i => i.VoucherCode == "NK-0001").Title);
+    }
 }

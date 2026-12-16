@@ -540,7 +540,7 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             $"hist:{ev.Id}",
             ResolveHistoryKind(ev.EntityType, ev.Action),
             code,
-            ResolveHistoryTitle(ev.Action, context),
+            ResolveHistoryTitle(ev.Action, context, ev.Message),
             ev.Message,
             ResolveHistoryRoute(ev.EntityType, code, ev.Module, ev.Action),
             vnTime.ToString("dd/MM/yyyy HH:mm"),
@@ -583,8 +583,18 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         return "activity";
     }
 
-    private static string ResolveHistoryTitle(string action, string? fallbackCategory) =>
-        action switch
+    private static string ResolveHistoryTitle(string action, string? fallbackCategory, string? message = null)
+    {
+        if (action == ActivityActions.ImportApproved && !string.IsNullOrWhiteSpace(message))
+        {
+            var trimmed = message.TrimStart();
+            if (trimmed.StartsWith("Hủy duyệt", StringComparison.OrdinalIgnoreCase))
+                return "Hủy duyệt phiếu nhập kho";
+            if (trimmed.StartsWith("Hủy chờ duyệt", StringComparison.OrdinalIgnoreCase))
+                return "Hủy chờ duyệt phiếu nhập kho";
+        }
+
+        return action switch
         {
             ActivityActions.PoCreated => "Tạo đơn hàng (PO)",
             ActivityActions.PoUpdated => "Cập nhật đơn hàng (PO)",
@@ -605,10 +615,13 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             ActivityActions.PaymentPaid => "Thanh toán ĐNTT",
             ActivityActions.PaymentCancelled => "Hủy đề nghị thanh toán",
             ActivityActions.ImportCreated => "Tạo phiếu nhập kho",
-            ActivityActions.ImportSubmitted => "Gửi duyệt phiếu nhập kho",
+            ActivityActions.ImportSubmitted => "Chốt dự kiến phiếu nhập kho",
             ActivityActions.ImportApproved => "Duyệt phiếu nhập kho",
+            ActivityActions.ImportUnapproved => "Hủy duyệt phiếu nhập kho",
+            ActivityActions.ImportCancelledToDraft => "Hủy chờ duyệt phiếu nhập kho",
             _ => !string.IsNullOrWhiteSpace(fallbackCategory) ? fallbackCategory : "Hoạt động hệ thống",
         };
+    }
 
     private static string ResolveHistoryRoute(string? entityType, string code, string module, string action)
     {

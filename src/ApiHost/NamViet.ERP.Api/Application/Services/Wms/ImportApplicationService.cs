@@ -383,7 +383,7 @@ public sealed class ImportApplicationService(
 
         await WritePurchasingImportActivityAsync(
             t,
-            ActivityActions.ImportApproved,
+            ActivityActions.ImportUnapproved,
             $"Hủy duyệt kho phiếu nhập hàng [{t.TicketCode}]",
             ct);
 
@@ -697,7 +697,7 @@ public sealed class ImportApplicationService(
 
         await WritePurchasingImportActivityAsync(
             t,
-            ActivityActions.ImportApproved,
+            ActivityActions.ImportCancelledToDraft,
             $"Hủy chờ duyệt phiếu nhập hàng [{t.TicketCode}] về Nháp",
             ct);
 
