@@ -101,14 +101,6 @@ public class PurchaseOrdersController(
         return item is null ? NotFound() : Ok(item);
     }
 
-    [HttpPost("{code}/approve")]
-    [RequirePermission("purchasing.orders.approve")]
-    public async Task<ActionResult<PurchaseOrderDetailDto>> Approve(string code, CancellationToken ct)
-    {
-        var item = await orders.ApproveAsync(code, ct);
-        return item is null ? NotFound() : Ok(item);
-    }
-
     [HttpPost("{code}/unapprove")]
     [RequirePermission("purchasing.orders.unapprove")]
     public async Task<ActionResult<PurchaseOrderDetailDto>> Unapprove(string code, CancellationToken ct)

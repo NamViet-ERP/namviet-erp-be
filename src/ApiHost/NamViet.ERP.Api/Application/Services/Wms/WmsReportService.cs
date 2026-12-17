@@ -285,7 +285,6 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
             .Include(t => t.Items)
             .ThenInclude(i => i.Material)
             .Where(t => t.ApprovalStatus == ApprovalStatus.Approved
-                        && !t.IsDirectProcurement
                         && (t.TransactionType == TransactionType.Import
                             || t.TransactionType == TransactionType.Export
                             || t.TransactionType == TransactionType.Transfer
@@ -300,7 +299,8 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
 
         var buckets = new Dictionary<(string WarehouseId, string MaterialCode), CompanyStockAccumulator>();
 
-        CompanyStockAccumulator GetBucket(string warehouseId, string materialCode, WarehouseTransactionItem item)
+        CompanyStockAccumulator GetBucket(
+            string warehouseId, string materialCode, string? preferredName = null, string? preferredUnit = null)
         {
             var canonicalWh = string.Equals(warehouseId, generalId, StringComparison.OrdinalIgnoreCase)
                 ? generalId
@@ -313,8 +313,8 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                     canonicalWh,
                     canonicalWh == generalId ? "Vật tư chính" : "Kho vật tư phụ",
                     mat?.MaterialCode ?? materialCode,
-                    item.MaterialNameSnapshot ?? mat?.MaterialName ?? materialCode,
-                    item.UnitSnapshot ?? mat?.Unit ?? "");
+                    !string.IsNullOrWhiteSpace(preferredName) ? preferredName : mat?.MaterialName ?? materialCode,
+                    !string.IsNullOrWhiteSpace(preferredUnit) ? preferredUnit : mat?.Unit ?? "");
                 buckets[key] = acc;
             }
             return acc;
@@ -332,11 +332,18 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
 
                 if (t.TransactionType == TransactionType.Import)
                 {
-                    if (!string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim())
+                    if (!t.IsDirectProcurement
+                        && !string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim())
                         && string.IsNullOrWhiteSpace(t.ProjectCode) && string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode))
                     {
-                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item);
+                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item.MaterialNameSnapshot, item.UnitSnapshot);
                         acc.AddImport(isOpening, item.Quantity, amount);
+                    }
+                    else if (t.IsDirectProcurement
+                             && !string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim()))
+                    {
+                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item.MaterialNameSnapshot, item.UnitSnapshot);
+                        acc.AddExport(isOpening, item.Quantity, amount);
                     }
                 }
                 else if (t.TransactionType == TransactionType.Export && !t.IsFactoryDirectIssue)
@@ -344,7 +351,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                     if (!string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim())
                         && string.IsNullOrWhiteSpace(t.ProjectCode))
                     {
-                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item);
+                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item.MaterialNameSnapshot, item.UnitSnapshot);
                         acc.AddExport(isOpening, item.Quantity, amount);
                     }
                 }
@@ -352,7 +359,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 {
                     if (!string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim()))
                     {
-                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item);
+                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item.MaterialNameSnapshot, item.UnitSnapshot);
                         acc.AddExport(isOpening, item.Quantity, amount);
                     }
                 }
@@ -360,7 +367,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 {
                     if (!string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim()))
                     {
-                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item);
+                        var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item.MaterialNameSnapshot, item.UnitSnapshot);
                         acc.AddImport(isOpening, item.Quantity, amount);
                     }
                 }
@@ -368,15 +375,42 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 {
                     if (!string.IsNullOrWhiteSpace(t.FromWarehouseId) && companyIds.Contains(t.FromWarehouseId.Trim()))
                     {
-                        var acc = GetBucket(t.FromWarehouseId.Trim(), item.MaterialCode, item);
+                        var acc = GetBucket(t.FromWarehouseId.Trim(), item.MaterialCode, item.MaterialNameSnapshot, item.UnitSnapshot);
                         acc.AddExport(isOpening, item.Quantity, amount);
                     }
                     if (!string.IsNullOrWhiteSpace(t.ToWarehouseId) && companyIds.Contains(t.ToWarehouseId.Trim()))
                     {
-                        var acc = GetBucket(t.ToWarehouseId.Trim(), item.MaterialCode, item);
+                        var acc = GetBucket(t.ToWarehouseId.Trim(), item.MaterialCode, item.MaterialNameSnapshot, item.UnitSnapshot);
                         acc.AddImport(isOpening, item.Quantity, amount);
                     }
                 }
+            }
+        }
+
+        var stocktakes = await db.Stocktakes
+            .AsNoTracking()
+            .Include(s => s.Items)
+            .Where(s => s.DeletedAt == null
+                        && s.Status == "approved"
+                        && companyIds.Contains(s.WarehouseId))
+            .Where(s => !toUtc.HasValue || s.UpdatedAt < toUtc.Value)
+            .ToListAsync(ct);
+
+        foreach (var s in stocktakes)
+        {
+            var effectiveAt = s.UpdatedAt;
+            var isOpening = fromUtc.HasValue && effectiveAt < fromUtc.Value;
+
+            foreach (var item in s.Items)
+            {
+                if (item.Diff == 0m || string.IsNullOrWhiteSpace(item.MaterialCode)) continue;
+
+                var fallbackName = materials.ContainsKey(item.MaterialCode) ? null : item.Name;
+                var acc = GetBucket(s.WarehouseId.Trim(), item.MaterialCode, fallbackName);
+                if (item.Diff > 0m)
+                    acc.AddImport(isOpening, item.Diff, 0m);
+                else
+                    acc.AddExport(isOpening, -item.Diff, 0m);
             }
         }
 

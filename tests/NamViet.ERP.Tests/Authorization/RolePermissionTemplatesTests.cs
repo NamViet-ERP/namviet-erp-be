@@ -205,4 +205,10 @@ public class RolePermissionTemplatesTests
             }
         }
     }
+
+    [Fact]
+    public void Legacy_purchase_order_approve_permission_is_not_in_catalog()
+    {
+        Assert.DoesNotContain("purchasing.orders.approve", PermissionCatalog.All);
+    }
 }

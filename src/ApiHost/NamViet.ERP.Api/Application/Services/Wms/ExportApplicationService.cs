@@ -179,6 +179,24 @@ public sealed class ExportApplicationService(
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!t.IsDirectProcurement && !t.IsFactoryDirectIssue)
+        {
+            var fifoProjectCode = t.ProjectCode ?? t.BeneficiaryProjectCode;
+            if (!string.IsNullOrWhiteSpace(fifoProjectCode))
+            {
+                foreach (var item in t.Items)
+                {
+                    if (item.Quantity <= 0m) continue;
+                    var fifoPrice = await inventory.ComputeProjectFifoUnitPriceAsync(
+                        fifoProjectCode, item.MaterialCode, item.Quantity, item.KgPerUnit, ct);
+                    if (fifoPrice > 0m)
+                        item.UnitPrice = fifoPrice;
+                    else if (item.UnitPrice <= 0m)
+                        item.UnitPrice = await catalog.GetLatestPriceAsync(item.MaterialCode, ct);
+                }
+            }
+        }
+
         t.ApprovalStatus = ApprovalStatus.Approved;
         t.ApprovedById = currentUser.Id;
         t.ApprovedByName = currentUser.Name;
@@ -368,7 +386,7 @@ public sealed class ExportApplicationService(
             if (!string.IsNullOrWhiteSpace(projectCode))
             {
                 var fifoPrice = await inventory.ComputeProjectFifoUnitPriceAsync(
-                    projectCode, item.MaterialCode, item.Quantity, ct);
+                    projectCode, item.MaterialCode, item.Quantity, item.KgPerUnit, ct);
                 if (fifoPrice > 0m)
                 {
                     item.UnitPrice = fifoPrice;

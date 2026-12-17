@@ -617,7 +617,7 @@ public class OpeningStockAndSupplierImportTests : IDisposable
             Task.FromResult<IReadOnlyDictionary<string, decimal>>(
                 new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase));
         public Task<decimal> ComputeProjectFifoUnitPriceAsync(
-            string projectCode, string materialCode, decimal quantity, CancellationToken ct = default) =>
+            string projectCode, string materialCode, decimal quantity, decimal? exportKgPerUnit = null, CancellationToken ct = default) =>
             Task.FromResult(0m);
         public Task AdjustWarehouseQtyAsync(
             string warehouseId, string materialCode, decimal delta, CancellationToken ct = default) =>

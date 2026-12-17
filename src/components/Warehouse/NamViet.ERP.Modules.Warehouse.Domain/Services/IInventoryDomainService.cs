@@ -105,6 +105,7 @@ public interface IInventoryDomainService
         string projectCode,
         string materialCode,
         decimal quantity,
+        decimal? exportKgPerUnit = null,
         CancellationToken ct = default);
 
     /// <summary>Điều chỉnh số lượng tồn kho công ty (wh-general / wh-factory) theo delta (+ / -).</summary>

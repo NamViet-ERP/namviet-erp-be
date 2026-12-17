@@ -1415,6 +1415,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         string projectCode,
         string materialCode,
         decimal quantity,
+        decimal? exportKgPerUnit = null,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(projectCode)
@@ -1503,7 +1504,8 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         if (consumedQty <= 0m || consumedCost <= 0m)
             return 0m;
 
-        return Math.Round(consumedCost / consumedQty, 2, MidpointRounding.AwayFromZero);
+        var denom = consumedQty * (exportKgPerUnit is > 0m ? exportKgPerUnit.Value : 1m);
+        return Math.Round(consumedCost / denom, 2, MidpointRounding.AwayFromZero);
     }
 
     public async Task AdjustWarehouseQtyAsync(
