@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Mappers.Wms;
+using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
@@ -29,7 +31,8 @@ public sealed class ExportApplicationService(
     IStocktakeFreezeGuard stocktakeFreeze,
     ICurrentUser currentUser,
     IWmsCatalogQueryService catalog,
-    IImportApplicationService imports) : IExportApplicationService
+    IImportApplicationService imports,
+    IActivityEventWriter? activity = null) : IExportApplicationService
 {
     public async Task<List<ExportDto>> ListAsync(DateOnly? dateFrom = null, DateOnly? dateTo = null, CancellationToken ct = default)
     {
@@ -283,6 +286,17 @@ public sealed class ExportApplicationService(
         db.WarehouseTransactions.Remove(t);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        if (activity is not null && !AdminRoleCheck.IsAdmin(currentUser, null))
+        {
+            await WmsVoucherAuditHelper.WriteDeletedAsync(
+                activity,
+                ActivityActions.ExportDeleted,
+                ActivityCategories.Export,
+                "warehouse_export",
+                "phiếu xuất kho",
+                t,
+                ct);
+        }
         return true;
     }
 

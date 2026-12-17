@@ -2,11 +2,13 @@ using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.OpenApi.Models;
 using NamViet.ERP.Api.Application.Services.Admin;
 using NamViet.ERP.Api.Application.Services.Hr;
 using NamViet.ERP.Api.Infrastructure.Health;
 using NamViet.ERP.Api.Infrastructure.RateLimiting;
+using NamViet.ERP.Api.Infrastructure.Realtime;
 using NamViet.ERP.Api.Infrastructure;
 using NamViet.ERP.Api.Middleware;
 using NamViet.ERP.Api.Services;
@@ -212,6 +214,9 @@ builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Cskh.ICskhCoordi
 RegisterFileStorage(builder.Services, builder.Configuration);
 builder.Services.AddHostedService<NamViet.ERP.Api.Application.Services.Hr.EmployeeAccountLinkHostedService>();
 builder.Services.AddHostedService<NamViet.ERP.Api.Application.Services.Hr.HrPrivateUploadCleanupService>();
+builder.Services.AddScoped<IRealtimeChangeBuffer, RealtimeChangeBuffer>();
+builder.Services.AddScoped<RealtimeChangeCollectorInterceptor>();
+builder.Services.AddScoped<IInterceptor>(sp => sp.GetRequiredService<RealtimeChangeCollectorInterceptor>());
 builder.Services.AddSignalR();
 
 // ── CORS ───────────────────────────────────────────────────────────────────
@@ -302,6 +307,7 @@ app.UseWhen(
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseMiddleware<RealtimeBroadcastMiddleware>();
 app.UseRateLimiter();
 app.MapControllers();
 app.MapHub<NamViet.ERP.Api.Hubs.ActivityHub>("/hubs/activity");

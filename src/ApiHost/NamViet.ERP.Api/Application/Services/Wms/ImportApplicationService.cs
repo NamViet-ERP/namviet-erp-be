@@ -4,6 +4,7 @@ using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
@@ -684,6 +685,17 @@ public sealed class ImportApplicationService(
         db.WarehouseTransactions.Remove(t);
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
+        if (!AdminRoleCheck.IsAdmin(currentUser, null))
+        {
+            await WmsVoucherAuditHelper.WriteDeletedAsync(
+                activity,
+                ActivityActions.ImportDeleted,
+                ActivityCategories.Import,
+                "warehouse_import",
+                "phiếu nhập kho",
+                t,
+                ct);
+        }
         return true;
     }
 

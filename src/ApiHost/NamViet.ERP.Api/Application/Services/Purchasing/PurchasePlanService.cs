@@ -712,13 +712,16 @@ public sealed partial class PurchasePlanService(
         if (tx is not null)
             await tx.CommitAsync(ct);
 
-        await activity.WriteAsync(new ActivityEventWriteRequest(
-            ActivityModules.Purchasing,
-            ActivityActions.PlanDeleted,
-            $"Xóa kế hoạch mua hàng [{code}]",
-            ActivityCategories.Plan,
-            EntityType: "purchase_plan",
-            EntityCode: code), ct);
+        if (!AdminRoleCheck.IsAdmin(currentUser, null))
+        {
+            await activity.WriteAsync(new ActivityEventWriteRequest(
+                ActivityModules.Purchasing,
+                ActivityActions.PlanDeleted,
+                $"Xóa kế hoạch mua hàng [{code}]",
+                ActivityCategories.Plan,
+                EntityType: "purchase_plan",
+                EntityCode: code), ct);
+        }
 
         return true;
     }

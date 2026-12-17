@@ -13,6 +13,7 @@ namespace NamViet.ERP.Api.Hubs;
 public class ActivityHub : Hub
 {
     public const string EventCreated = "activity.created";
+    public const string DataChanged = "data.changed";
 
     /// <summary>
     /// Chỉ user có permission xem dữ liệu của phân hệ mới được join group live activity.

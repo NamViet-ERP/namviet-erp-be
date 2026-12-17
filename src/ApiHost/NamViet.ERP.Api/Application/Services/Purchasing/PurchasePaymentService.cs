@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -314,13 +315,16 @@ public sealed class PurchasePaymentService(
             await db.SaveChangesAsync(ct);
         }
 
-        await activity.WriteAsync(new ActivityEventWriteRequest(
-            ActivityModules.Purchasing,
-            ActivityActions.PaymentCancelled,
-            $"Hủy đề nghị thanh toán [{payment.Code}] đợt {payment.StageNumber}",
-            ActivityCategories.Payment,
-            EntityType: "purchase_payment",
-            EntityCode: payment.Code), ct);
+        if (!AdminRoleCheck.IsAdmin(currentUser, null))
+        {
+            await activity.WriteAsync(new ActivityEventWriteRequest(
+                ActivityModules.Purchasing,
+                ActivityActions.PaymentCancelled,
+                $"Hủy đề nghị thanh toán [{payment.Code}] đợt {payment.StageNumber}",
+                ActivityCategories.Payment,
+                EntityType: "purchase_payment",
+                EntityCode: payment.Code), ct);
+        }
 
         return PurchasingMapper.ToPaymentDto(payment);
     }

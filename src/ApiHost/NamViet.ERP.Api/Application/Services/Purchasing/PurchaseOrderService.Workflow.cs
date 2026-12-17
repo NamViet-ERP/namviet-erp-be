@@ -894,7 +894,7 @@ public sealed partial class PurchaseOrderService
         if (hasActiveDefect)
             throw new PurchasingConflictException("Không thể hủy PO đã phát sinh phiếu hàng lỗi chưa từ chối.");
 
-        await CancelOrderDraftWarehouseTransactionsAsync(db, Inventory, [order.Code], ct);
+        var removedTickets = await CancelOrderDraftWarehouseTransactionsAsync(db, Inventory, [order.Code], ct);
 
         if (string.Equals(order.OrderPlacementStatus, PurchaseOrderPlacementStatuses.Placed, StringComparison.OrdinalIgnoreCase))
         {
@@ -940,13 +940,28 @@ public sealed partial class PurchaseOrderService
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        await activity.WriteAsync(new ActivityEventWriteRequest(
-            ActivityModules.Purchasing,
-            ActivityActions.PoCancelled,
-            $"Hủy đơn đặt hàng [{code}]",
-            ActivityCategories.Order,
-            EntityType: "purchase_order",
-            EntityCode: code), ct);
+        if (!AdminRoleCheck.IsAdmin(currentUser, null))
+        {
+            await activity.WriteAsync(new ActivityEventWriteRequest(
+                ActivityModules.Purchasing,
+                ActivityActions.PoCancelled,
+                $"Hủy đơn đặt hàng [{code}]",
+                ActivityCategories.Order,
+                EntityType: "purchase_order",
+                EntityCode: code), ct);
+
+            foreach (var ticketCode in removedTickets)
+            {
+                var isExport = ticketCode.StartsWith("XK-", StringComparison.OrdinalIgnoreCase);
+                await activity.WriteAsync(new ActivityEventWriteRequest(
+                    ActivityModules.Wms,
+                    isExport ? ActivityActions.ExportDeleted : ActivityActions.ImportDeleted,
+                    $"Phiếu [{ticketCode}] bị hủy do hủy PO [{code}]",
+                    isExport ? ActivityCategories.Export : ActivityCategories.Import,
+                    EntityType: isExport ? "warehouse_export" : "warehouse_import",
+                    EntityCode: ticketCode), ct);
+            }
+        }
 
         return await GetByCodeAsync(code, ct);
     }

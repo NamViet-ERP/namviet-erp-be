@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
@@ -21,12 +22,15 @@ public static class IdentityModule
             ?? throw new InvalidOperationException("ConnectionStrings:Default is required.");
 
         var normalized = NormalizeConnectionString(connectionString);
-        services.AddDbContext<IdentityDbContext>(opt =>
+        services.AddDbContext<IdentityDbContext>((sp, opt) =>
+        {
             opt.UseNpgsql(normalized, b =>
             {
                 b.MigrationsHistoryTable("__ef_migrations_identity", "identity");
                 b.CommandTimeout(60);
-            }));
+            });
+            opt.AddInterceptors(sp.GetServices<IInterceptor>());
+        });
 
         services.AddIdentity<ApplicationUser, ApplicationRole>(opt =>
         {

@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Mappers.Wms;
+using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
@@ -27,7 +29,8 @@ public sealed class TransferApplicationService(
     WarehouseDbContext db,
     IInventoryDomainService inventory,
     IStocktakeFreezeGuard stocktakeFreeze,
-    ICurrentUser currentUser) : ITransferApplicationService
+    ICurrentUser currentUser,
+    IActivityEventWriter? activity = null) : ITransferApplicationService
 {
     public async Task<List<TransferDto>> ListAsync(DateOnly? dateFrom = null, DateOnly? dateTo = null, CancellationToken ct = default)
     {
@@ -220,6 +223,17 @@ public sealed class TransferApplicationService(
         db.WarehouseTransactions.Remove(t);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        if (activity is not null && !AdminRoleCheck.IsAdmin(currentUser, null))
+        {
+            await WmsVoucherAuditHelper.WriteDeletedAsync(
+                activity,
+                ActivityActions.TransferDeleted,
+                ActivityCategories.Transfer,
+                "warehouse_transfer",
+                "phiếu chuyển kho",
+                t,
+                ct);
+        }
         return true;
     }
 

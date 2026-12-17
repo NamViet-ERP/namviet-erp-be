@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
@@ -23,12 +24,15 @@ public static class WarehouseModule
         var dataSource = dataSourceBuilder.Build();
         services.AddSingleton(dataSource);
 
-        services.AddDbContext<WarehouseDbContext>(opt =>
+        services.AddDbContext<WarehouseDbContext>((sp, opt) =>
+        {
             opt.UseNpgsql(dataSource, b =>
             {
                 b.MigrationsHistoryTable("__ef_migrations_warehouse", "warehouse");
                 b.CommandTimeout(60);
-            }));
+            });
+            opt.AddInterceptors(sp.GetServices<IInterceptor>());
+        });
 
         services.AddScoped<IInventoryDomainService, InventoryDomainService>();
 

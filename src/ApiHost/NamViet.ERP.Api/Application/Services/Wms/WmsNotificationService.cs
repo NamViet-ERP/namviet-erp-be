@@ -619,6 +619,9 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             ActivityActions.ImportApproved => "Duyệt phiếu nhập kho",
             ActivityActions.ImportUnapproved => "Hủy duyệt phiếu nhập kho",
             ActivityActions.ImportCancelledToDraft => "Hủy chờ duyệt phiếu nhập kho",
+            ActivityActions.ImportDeleted => "Hủy phiếu nhập kho",
+            ActivityActions.ExportDeleted => "Hủy phiếu xuất kho",
+            ActivityActions.TransferDeleted => "Hủy phiếu chuyển kho",
             _ => !string.IsNullOrWhiteSpace(fallbackCategory) ? fallbackCategory : "Hoạt động hệ thống",
         };
     }

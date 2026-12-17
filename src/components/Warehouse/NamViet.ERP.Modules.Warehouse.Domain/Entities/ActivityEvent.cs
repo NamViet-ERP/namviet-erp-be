@@ -54,6 +54,9 @@ public static class ActivityActions
     public const string ImportApproved = "import.approved";
     public const string ImportUnapproved = "import.unapproved";
     public const string ImportCancelledToDraft = "import.cancelled_to_draft";
+    public const string ImportDeleted = "import.deleted";
+    public const string ExportDeleted = "export.deleted";
+    public const string TransferDeleted = "transfer.deleted";
     public const string PaymentCreated = "payment.created";
     public const string PaymentSubmitted = "payment.submitted";
     public const string PaymentPaid = "payment.paid";
@@ -65,5 +68,7 @@ public static class ActivityCategories
     public const string Plan = "KHMH";
     public const string Order = "Đơn đặt hàng";
     public const string Import = "Phiếu nhập hàng";
+    public const string Export = "Phiếu xuất kho";
+    public const string Transfer = "Phiếu chuyển kho";
     public const string Payment = "DNTT";
 }

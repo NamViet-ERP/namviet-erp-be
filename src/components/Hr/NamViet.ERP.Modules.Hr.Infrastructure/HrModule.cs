@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NamViet.ERP.Modules.Hr.Infrastructure.Persistence;
@@ -16,12 +17,15 @@ public static class HrModule
             ?? throw new InvalidOperationException("ConnectionStrings:Default is required.");
 
         var normalized = NormalizeConnectionString(connectionString);
-        services.AddDbContext<HrDbContext>(opt =>
+        services.AddDbContext<HrDbContext>((sp, opt) =>
+        {
             opt.UseNpgsql(normalized, b =>
             {
                 b.MigrationsHistoryTable("__ef_migrations_hr", "hr");
                 b.CommandTimeout(60);
-            }));
+            });
+            opt.AddInterceptors(sp.GetServices<IInterceptor>());
+        });
 
         services.AddScoped<IEmployeeInfoProvider, EmployeeInfoProvider>();
         services.AddScoped<IEmployeeUserLinkService, EmployeeUserLinkService>();

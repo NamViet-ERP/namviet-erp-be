@@ -134,9 +134,7 @@ public class AdminDeletePurchasePlanTests : IDisposable
         var raw = await _db.PurchasePlans.IgnoreQueryFilters().FirstAsync(p => p.Code == code);
         Assert.NotNull(raw.DeletedAt);
 
-        var evt = Assert.Single(_activity.Events);
-        Assert.Equal(ActivityActions.PlanDeleted, evt.Action);
-        Assert.Equal(code, evt.EntityCode);
+        Assert.Empty(_activity.Events);
     }
 
     [Theory]
@@ -236,6 +234,9 @@ public class AdminDeletePurchasePlanTests : IDisposable
         await SeedPlanAsync("KHMH-NA-L1", status: PurchasePlanStatuses.PendingL1);
 
         Assert.True(await _planService.DeleteAsync("KHMH-NA-DRAFT"));
+        var evt = Assert.Single(_activity.Events);
+        Assert.Equal(ActivityActions.PlanDeleted, evt.Action);
+        Assert.Equal("KHMH-NA-DRAFT", evt.EntityCode);
 
         foreach (var blockedCode in new[] { "KHMH-NA-REJ", "KHMH-NA-APP", "KHMH-NA-L1" })
         {
