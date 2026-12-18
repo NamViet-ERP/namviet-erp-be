@@ -263,7 +263,7 @@ public class PurchaseOrdersController(
     }
 
     [HttpGet("{code}/comments")]
-    [RequirePermission("purchasing.orders.view")]
+    [RequireAnyPermission("purchasing.orders.view", "wms.imports.view:all", "wms.imports.view")]
     public async Task<ActionResult<IReadOnlyList<PurchaseOrderCommentDto>>> ListComments(
         string code, CancellationToken ct)
     {
@@ -272,7 +272,7 @@ public class PurchaseOrdersController(
     }
 
     [HttpPost("{code}/comments")]
-    [RequirePermission("purchasing.orders.view")]
+    [RequireAnyPermission("purchasing.orders.view", "wms.imports.approve", "wms.imports.update", "wms.imports.create")]
     public async Task<ActionResult<PurchaseOrderCommentDto>> CreateComment(
         string code, [FromBody] CreatePurchaseOrderCommentRequest request, CancellationToken ct)
     {

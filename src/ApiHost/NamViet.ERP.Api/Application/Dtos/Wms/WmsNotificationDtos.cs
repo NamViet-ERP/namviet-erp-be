@@ -24,7 +24,10 @@ public record WmsPendingNotificationsDto(
     int PaymentCount = 0,
     int WarrantyExpiringCount = 0,
     int ArrivalOverdueCount = 0,
-    int ArrivalDueCount = 0);
+    int ArrivalDueCount = 0,
+    int PoShortageCount = 0,
+    int PoDefectCount = 0,
+    int PoCommentCount = 0);
 
 public record WmsNotificationHistoryDto(
     IReadOnlyList<WmsNotificationItemDto> Items);

@@ -23,9 +23,24 @@ public class WmsResourceAuthorizationTests
         var method = controller.GetMethod(action, BindingFlags.Instance | BindingFlags.Public);
         var attribute = method?.GetCustomAttribute<RequirePermissionAttribute>();
 
-        Assert.NotNull(attribute);
-        Assert.Equal(permission, attribute.Permission);
-        Assert.True(PermissionCatalog.IsValid(permission));
+        if (attribute is not null)
+        {
+            Assert.Equal(permission, attribute.Permission);
+            Assert.True(PermissionCatalog.IsValid(permission));
+            return;
+        }
+
+        var anyAttribute = method?.GetCustomAttribute<RequireAnyPermissionAttribute>();
+        Assert.NotNull(anyAttribute);
+        Assert.NotNull(anyAttribute.Policy);
+        Assert.StartsWith(PermissionPolicies.AnyPrefix, anyAttribute.Policy);
+
+        var allowedPermissions = anyAttribute.Policy[PermissionPolicies.AnyPrefix.Length..]
+            .Split(';', StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Contains(permission, allowedPermissions);
+        foreach (var allowedPermission in allowedPermissions)
+            Assert.True(PermissionCatalog.IsValid(allowedPermission));
     }
 
     [Fact]

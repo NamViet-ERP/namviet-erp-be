@@ -132,7 +132,7 @@ public class ProjectsController(
     }
 
     [HttpGet]
-    [RequireAnyPermission("wms.projects.view:all", "wms.warehouse_projects.view", "purchasing.plans.create", "purchasing.plans.view")]
+    [RequireAnyPermission("wms.projects.view:all", "wms.warehouse_projects.view", "purchasing.plans.create", "purchasing.plans.view", "wms.exports.create", "wms.exports.update", "wms.imports.create", "wms.imports.update", "wms.transfers.create", "wms.export_returns.create")]
     public async Task<ActionResult<PagedResult<ProjectDto>>> GetAll(
         [FromQuery] int page = 1, [FromQuery] int pageSize = 20,
         [FromQuery] string? search = null, [FromQuery] string? status = null,
@@ -140,6 +140,18 @@ public class ProjectsController(
     {
         (page, pageSize) = Paging.Normalize(page, pageSize);
         var query = db.Projects.AsQueryable();
+        if (currentUser != null
+            && !currentUser.HasPermission("wms.projects.view:all")
+            && !currentUser.HasPermission("wms.warehouse_projects.view")
+            && !currentUser.HasPermission("purchasing.plans.create")
+            && !currentUser.HasPermission("purchasing.plans.view")
+            && currentUser.IsInRole(RolePermissionTemplates.WarehouseRole))
+        {
+            var scopedCodes = await new ProjectWarehouseAccessService(db, currentUser)
+                .GetScopedProjectCodesOrNullAsync(ct);
+            if (scopedCodes is not null)
+                query = query.Where(p => scopedCodes.Contains(p.ProjectCode));
+        }
         var q = VietnameseTextSearch.Fold(search);
         if (q.Length > 0)
         {
@@ -325,9 +337,18 @@ public class ProjectsController(
     }
 
     [HttpGet("{code}/inventory")]
-    [RequireAnyPermission("wms.projects.view:all", "wms.warehouse_projects.view")]
+    [RequireAnyPermission("wms.projects.view:all", "wms.warehouse_projects.view", "wms.exports.create", "wms.exports.update", "wms.imports.create", "wms.imports.update", "wms.transfers.create", "wms.export_returns.create", "wms.defects.create", "wms.stocktakes.create")]
     public async Task<ActionResult<List<ProjectInventoryDto>>> GetInventory(string code, CancellationToken ct)
     {
+        if (currentUser != null
+            && !currentUser.HasPermission("wms.projects.view:all")
+            && !currentUser.HasPermission("wms.warehouse_projects.view")
+            && currentUser.IsInRole(RolePermissionTemplates.WarehouseRole))
+        {
+            await new ProjectWarehouseAccessService(db, currentUser)
+                .EnsureCanOperateOnProjectAsync(code, ct);
+        }
+
         var pendingHl = await inventory.GetPendingStockDefectQtyByMaterialAsync(code, null, ct);
         var issued = await SumIssuedToSiteByMaterialAsync(code, ct);
         var items = await db.ProjectInventories

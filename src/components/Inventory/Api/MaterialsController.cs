@@ -103,7 +103,7 @@ public class MaterialsController(
     }
 
     [HttpGet]
-    [RequirePermission("wms.materials.view:all")]
+    [RequireAnyPermission("wms.materials.view:all", "wms.exports.create", "wms.exports.update", "wms.imports.create", "wms.imports.update", "wms.transfers.create", "wms.export_returns.create", "wms.defects.create", "wms.stocktakes.create")]
     public async Task<ActionResult<PagedResult<MaterialDto>>> GetAll(
         [FromQuery] int page = 1, [FromQuery] int pageSize = 20,
         [FromQuery] string? search = null,
@@ -851,15 +851,16 @@ public class MaterialsController(
         return v is "A" or "B" or "C" ? v : null;
     }
 
-    private static MaterialDto ToDto(Material m, IReadOnlyDictionary<int, MaterialCategory> categoryById)
+    private MaterialDto ToDto(Material m, IReadOnlyDictionary<int, MaterialCategory> categoryById)
     {
         categoryById.TryGetValue(m.CategoryId, out var leaf);
         var path = MaterialCategoryHelper.BuildPath(leaf, categoryById);
+        var hidePrices = currentUser != null && !PriceVisibility.CanViewPrices(currentUser);
         return new MaterialDto(
             m.MaterialCode, m.MaterialName, m.CategoryId, leaf?.Name,
             path,
             m.Unit, m.TechnicalSpec, m.GeneralTechnicalSpec, m.QualityStandard,
-            m.CeilingPrice, m.AbcClass,
+            hidePrices ? null : m.CeilingPrice, m.AbcClass,
             m.IsConsumable, m.IsActive,
             m.Origin, m.ImageUrl);
     }

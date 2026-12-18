@@ -4,6 +4,7 @@ using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Authorization;
+using NamViet.ERP.SharedKernel.Interfaces;
 using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Tests.Wms;
@@ -546,5 +547,255 @@ public class WmsNotificationServiceTests
         Assert.Equal("Hủy chờ duyệt phiếu nhập kho", result.Items.Single(i => i.VoucherCode == "NK-0003").Title);
         Assert.Equal("Hủy duyệt phiếu nhập kho", result.Items.Single(i => i.VoucherCode == "NK-0002").Title);
         Assert.Equal("Chốt dự kiến phiếu nhập kho", result.Items.Single(i => i.VoucherCode == "NK-0001").Title);
+    }
+
+    [Fact]
+    public async Task PoShortage_and_PoDefect_are_separated_and_respect_po_and_defect_closure()
+    {
+        await using var db = CreateDb();
+        var now = DateTime.UtcNow;
+
+        db.PurchaseOrders.AddRange(
+            new PurchaseOrder
+            {
+                Code = "PO-OPEN",
+                ApprovalStatus = PurchaseOrderApprovalStatuses.Approved,
+                DeliveryStatus = PurchaseOrderDeliveryStatuses.Partial,
+                ProjectCode = "PRJ-01",
+                UpdatedAt = now,
+            },
+            new PurchaseOrder
+            {
+                Code = "PO-DONE",
+                ApprovalStatus = PurchaseOrderApprovalStatuses.Approved,
+                DeliveryStatus = PurchaseOrderDeliveryStatuses.Complete,
+                ProjectCode = "PRJ-01",
+                UpdatedAt = now,
+            });
+
+        db.PurchaseDefects.AddRange(
+            new PurchaseDefect
+            {
+                TicketCode = "HL-OPEN",
+                PoCode = "PO-OPEN",
+                ImportTicketCode = "NK-DEFECT-OPEN",
+                Status = PurchaseDefectStatuses.Pending,
+                CreatedByName = "Thủ kho A",
+            },
+            new PurchaseDefect
+            {
+                TicketCode = "HL-CLOSED",
+                PoCode = "PO-OPEN",
+                ImportTicketCode = "NK-DEFECT-CLOSED",
+                Status = PurchaseDefectStatuses.Approved,
+                CauseSource = PurchaseDefectCauseSources.Supplier,
+                SupplierFeedback = "Đã đổi mới",
+                HandlingMethod = PurchaseDefectHandlingMethods.Replace,
+                CreatedByName = "Thủ kho A",
+            });
+
+        db.WarehouseTransactions.AddRange(
+            // Shortage on open PO -> should emit po_shortage only
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = "NK-SHORT-OPEN",
+                TransactionType = TransactionType.Import,
+                ApprovalStatus = ApprovalStatus.Approved,
+                IsDirectProcurement = false,
+                ReferenceCode = "PO-OPEN",
+                ShortageReport = "Thiếu 5 cây thép D16",
+                ApprovedByName = "Thủ kho A",
+                ApprovedAt = now,
+                CreatedAt = now,
+                Items =
+                [
+                    new WarehouseTransactionItem
+                    {
+                        TicketCode = "NK-SHORT-OPEN",
+                        MaterialCode = "VT-01",
+                        Quantity = 5,
+                        ShortageQty = 5,
+                    },
+                ],
+            },
+            // Shortage on completed PO -> should NOT emit po_shortage
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = "NK-SHORT-DONE",
+                TransactionType = TransactionType.Import,
+                ApprovalStatus = ApprovalStatus.Approved,
+                IsDirectProcurement = false,
+                ReferenceCode = "PO-DONE",
+                ShortageReport = "Thiếu nhưng PO đã đóng",
+                ApprovedAt = now,
+                CreatedAt = now,
+                Items =
+                [
+                    new WarehouseTransactionItem
+                    {
+                        TicketCode = "NK-SHORT-DONE",
+                        MaterialCode = "VT-02",
+                        Quantity = 1,
+                        ShortageQty = 1,
+                    },
+                ],
+            },
+            // Defect with open HL -> should emit po_defect only
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = "NK-DEFECT-OPEN",
+                TransactionType = TransactionType.Import,
+                ApprovalStatus = ApprovalStatus.Approved,
+                IsDirectProcurement = false,
+                ReferenceCode = "PO-OPEN",
+                LinkedDefectTicketCode = "HL-OPEN",
+                ApprovedByName = "Thủ kho B",
+                ApprovedAt = now.AddMinutes(-5),
+                CreatedAt = now.AddMinutes(-5),
+                Items =
+                [
+                    new WarehouseTransactionItem
+                    {
+                        TicketCode = "NK-DEFECT-OPEN",
+                        MaterialCode = "VT-03",
+                        Quantity = 8,
+                        DefectQty = 2,
+                    },
+                ],
+            },
+            // Defect with processed HL -> should NOT emit po_defect
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = "NK-DEFECT-CLOSED",
+                TransactionType = TransactionType.Import,
+                ApprovalStatus = ApprovalStatus.Approved,
+                IsDirectProcurement = false,
+                ReferenceCode = "PO-OPEN",
+                LinkedDefectTicketCode = "HL-CLOSED",
+                ApprovedAt = now.AddMinutes(-10),
+                CreatedAt = now.AddMinutes(-10),
+                Items =
+                [
+                    new WarehouseTransactionItem
+                    {
+                        TicketCode = "NK-DEFECT-CLOSED",
+                        MaterialCode = "VT-04",
+                        Quantity = 10,
+                        DefectQty = 1,
+                    },
+                ],
+            });
+
+        await db.SaveChangesAsync();
+
+        var svc = new WmsNotificationService(db);
+        var result = await svc.GetPendingAsync(["purchasing.orders.view"]);
+
+        Assert.Equal(1, result.PoShortageCount);
+        Assert.Equal(1, result.PoDefectCount);
+        Assert.Equal(0, result.PoCommentCount);
+        Assert.Equal(2, result.TotalCount);
+
+        var shortage = Assert.Single(result.Items, i => i.Kind == "po_shortage");
+        Assert.Equal("po-shortage:NK-SHORT-OPEN", shortage.Id);
+        Assert.Equal("PO-OPEN", shortage.VoucherCode);
+        Assert.Equal("Thiếu 5 cây thép D16", shortage.Message);
+        Assert.Equal("/purchasing/orders/PO-OPEN", shortage.Route);
+        Assert.Equal("NK-SHORT-OPEN · 1 dòng thiếu", shortage.ContextLabel);
+        Assert.Equal("Thủ kho A", shortage.CreatedByName);
+
+        var defect = Assert.Single(result.Items, i => i.Kind == "po_defect");
+        Assert.Equal("po-defect:NK-DEFECT-OPEN", defect.Id);
+        Assert.Equal("PO-OPEN", defect.VoucherCode);
+        Assert.Equal("Phiếu NK-DEFECT-OPEN ghi nhận hàng lỗi", defect.Message);
+        Assert.Equal("/purchasing/orders/PO-OPEN", defect.Route);
+        Assert.Equal("NK-DEFECT-OPEN · HL-OPEN", defect.ContextLabel);
+        Assert.Equal("Thủ kho B", defect.CreatedByName);
+    }
+
+    [Fact]
+    public async Task PoComment_groups_latest_per_po_and_excludes_current_user()
+    {
+        await using var db = CreateDb();
+        var now = DateTime.UtcNow;
+        var currentUserId = Guid.NewGuid();
+        var otherUserId = Guid.NewGuid();
+
+        db.PurchaseOrderComments.AddRange(
+            new PurchaseOrderComment
+            {
+                Id = Guid.NewGuid(),
+                PoCode = "PO-001",
+                AuthorUserId = otherUserId,
+                AuthorName = "NV Cung ứng",
+                Body = "Bình luận cũ",
+                CreatedAt = now.AddHours(-2),
+            },
+            new PurchaseOrderComment
+            {
+                Id = Guid.NewGuid(),
+                PoCode = "PO-001",
+                AuthorUserId = otherUserId,
+                AuthorName = "NV Cung ứng",
+                Body = "Bình luận mới nhất trên PO-001",
+                CreatedAt = now.AddMinutes(-10),
+            },
+            new PurchaseOrderComment
+            {
+                Id = Guid.NewGuid(),
+                PoCode = "PO-002",
+                AuthorUserId = currentUserId,
+                AuthorName = "Thủ kho A",
+                Body = "Tin nhắn của chính mình",
+                CreatedAt = now.AddMinutes(-5),
+            },
+            new PurchaseOrderComment
+            {
+                Id = Guid.NewGuid(),
+                PoCode = "PO-003",
+                AuthorUserId = otherUserId,
+                AuthorName = "NV Cung ứng",
+                Body = "Bình luận quá hạn 7 ngày",
+                CreatedAt = now.AddDays(-8),
+            });
+
+        await db.SaveChangesAsync();
+
+        var svc = new WmsNotificationService(db, new StubCurrentUser(currentUserId));
+        var result = await svc.GetPendingAsync(["wms.imports.view:all"]);
+
+        Assert.Equal(1, result.PoCommentCount);
+        Assert.Equal(0, result.PoShortageCount);
+        Assert.Equal(0, result.PoDefectCount);
+        Assert.Equal(1, result.TotalCount);
+
+        var item = Assert.Single(result.Items, i => i.Kind == "po_comment");
+        Assert.Equal("PO-001", item.VoucherCode);
+        Assert.Equal("Bình luận mới trên đơn hàng", item.Title);
+        Assert.Equal("Bình luận mới nhất trên PO-001", item.Message);
+        Assert.Equal("/warehouse/import", item.Route);
+        Assert.Equal("NV Cung ứng", item.CreatedByName);
+
+        var poViewerResult = await svc.GetPendingAsync(["purchasing.orders.view"]);
+        var poViewerItem = Assert.Single(poViewerResult.Items, i => i.Kind == "po_comment");
+        Assert.Equal("/purchasing/orders/PO-001", poViewerItem.Route);
+    }
+
+    private sealed class StubCurrentUser(Guid id) : ICurrentUser
+    {
+        public Guid Id { get; } = id;
+        public string Email => "test@namviet.vn";
+        public string Name => "Test User";
+        public string EmployeeCode => "NV01";
+        public int? EmployeeId => 1;
+        public IReadOnlyList<string> Roles => [];
+        public IReadOnlyList<string> Permissions => [];
+        public bool IsAuthenticated => true;
+        public bool IsInRole(string role) => false;
+        public bool HasPermission(string permission) => false;
     }
 }

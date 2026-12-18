@@ -4,6 +4,7 @@ using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Interfaces;
 using NamViet.ERP.SharedKernel.Time;
 
 namespace NamViet.ERP.Api.Application.Services.Wms;
@@ -17,7 +18,9 @@ public interface IWmsNotificationService
         IReadOnlyCollection<string> permissions, int limit = 30, CancellationToken ct = default);
 }
 
-public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotificationService
+public sealed class WmsNotificationService(
+    WarehouseDbContext db,
+    ICurrentUser? currentUser = null) : IWmsNotificationService
 {
     public async Task<WmsPendingNotificationsDto> GetPendingAsync(
         IReadOnlyCollection<string> permissions, CancellationToken ct = default)
@@ -34,6 +37,13 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var canPayPayment = permissions.Contains("purchasing.payments.pay");
         var canViewWarranty = permissions.Contains("purchasing.warranties.view");
         var canViewArrivalPlans = permissions.Contains("purchasing.arrival_plans.view");
+        var canViewPurchasingOrders = permissions.Contains("purchasing.orders.view");
+        var canViewPoShortage = canViewPurchasingOrders
+            || permissions.Contains("purchasing.orders.update");
+        var canViewPoDefect = canViewPoShortage || canViewWarranty;
+        var canViewPoComments = canViewPurchasingOrders
+            || canImport
+            || permissions.Contains("wms.imports.approve");
         var canViewArrivalAlerts = canImport
             || canViewArrivalPlans
             || canApprovePlanL1
@@ -53,6 +63,9 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var warrantyExpiringCount = 0;
         var arrivalOverdueCount = 0;
         var arrivalDueCount = 0;
+        var poShortageCount = 0;
+        var poDefectCount = 0;
+        var poCommentCount = 0;
 
         if (canImport)
         {
@@ -462,6 +475,191 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             }));
         }
 
+        if (canViewPoShortage)
+        {
+            var shortageCutoff = DateTime.UtcNow.AddDays(-14);
+            var shortageImports = await db.WarehouseTransactions
+                .AsNoTracking()
+                .Where(t => t.TransactionType == TransactionType.Import
+                            && !t.IsDirectProcurement
+                            && t.ApprovalStatus == ApprovalStatus.Approved
+                            && !string.IsNullOrWhiteSpace(t.ReferenceCode)
+                            && (t.ApprovedAt ?? t.CreatedAt) >= shortageCutoff
+                            && t.Items.Any(i => i.ShortageQty > 0))
+                .OrderByDescending(t => t.ApprovedAt ?? t.CreatedAt)
+                .Select(t => new
+                {
+                    t.TicketCode,
+                    PoCode = t.ReferenceCode!,
+                    t.ShortageReport,
+                    t.ApprovedByName,
+                    t.CreatedByName,
+                    SortAt = t.ApprovedAt ?? t.CreatedAt,
+                    ShortageLineCount = t.Items.Count(i => i.ShortageQty > 0),
+                })
+                .ToListAsync(ct);
+
+            if (shortageImports.Count > 0)
+            {
+                var candidatePoCodes = shortageImports
+                    .Select(x => x.PoCode.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var openPoCodes = (await db.PurchaseOrders
+                        .AsNoTracking()
+                        .Where(o => candidatePoCodes.Contains(o.Code)
+                                    && o.DeliveryStatus != PurchaseOrderDeliveryStatuses.Complete
+                                    && o.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled)
+                        .Select(o => o.Code)
+                        .ToListAsync(ct))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                var matchedShortages = shortageImports
+                    .Where(r => openPoCodes.Contains(r.PoCode.Trim()))
+                    .ToList();
+
+                poShortageCount = matchedShortages.Count;
+
+                items.AddRange(matchedShortages.Take(10).Select(r =>
+                {
+                    var poCode = r.PoCode.Trim();
+                    return ToCustomItem(
+                        $"po-shortage:{r.TicketCode}",
+                        "po_shortage",
+                        poCode,
+                        "Phiếu nhập giao thiếu",
+                        string.IsNullOrWhiteSpace(r.ShortageReport)
+                            ? $"Phiếu {r.TicketCode} giao thiếu hàng"
+                            : r.ShortageReport,
+                        $"/purchasing/orders/{poCode}",
+                        r.SortAt,
+                        $"{r.TicketCode} · {r.ShortageLineCount} dòng thiếu",
+                        r.ApprovedByName ?? r.CreatedByName);
+                }));
+            }
+        }
+
+        if (canViewPoDefect)
+        {
+            var defectCutoff = DateTime.UtcNow.AddDays(-14);
+            var defectImports = await db.WarehouseTransactions
+                .AsNoTracking()
+                .Where(t => t.TransactionType == TransactionType.Import
+                            && !t.IsDirectProcurement
+                            && t.ApprovalStatus == ApprovalStatus.Approved
+                            && !string.IsNullOrWhiteSpace(t.ReferenceCode)
+                            && (t.ApprovedAt ?? t.CreatedAt) >= defectCutoff
+                            && (t.Items.Any(i => i.DefectQty > 0)
+                                || !string.IsNullOrWhiteSpace(t.LinkedDefectTicketCode)))
+                .OrderByDescending(t => t.ApprovedAt ?? t.CreatedAt)
+                .Select(t => new
+                {
+                    t.TicketCode,
+                    PoCode = t.ReferenceCode!,
+                    t.LinkedDefectTicketCode,
+                    t.ApprovedByName,
+                    t.CreatedByName,
+                    SortAt = t.ApprovedAt ?? t.CreatedAt,
+                })
+                .ToListAsync(ct);
+
+            if (defectImports.Count > 0)
+            {
+                var linkedCodes = defectImports
+                    .Where(x => !string.IsNullOrWhiteSpace(x.LinkedDefectTicketCode))
+                    .Select(x => x.LinkedDefectTicketCode!.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var closedDefectCodes = linkedCodes.Count == 0
+                    ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                    : (await db.PurchaseDefects
+                            .AsNoTracking()
+                            .Where(d => linkedCodes.Contains(d.TicketCode)
+                                        && (d.Status == PurchaseDefectStatuses.Rejected
+                                            || (d.Status == PurchaseDefectStatuses.Approved
+                                                && !string.IsNullOrWhiteSpace(d.CauseSource)
+                                                && !string.IsNullOrWhiteSpace(d.SupplierFeedback)
+                                                && !string.IsNullOrWhiteSpace(d.HandlingMethod))))
+                            .Select(d => d.TicketCode)
+                            .ToListAsync(ct))
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                var matchedDefects = defectImports
+                    .Where(r => string.IsNullOrWhiteSpace(r.LinkedDefectTicketCode)
+                                || !closedDefectCodes.Contains(r.LinkedDefectTicketCode.Trim()))
+                    .ToList();
+
+                poDefectCount = matchedDefects.Count;
+
+                items.AddRange(matchedDefects.Take(10).Select(r =>
+                {
+                    var poCode = r.PoCode.Trim();
+                    return ToCustomItem(
+                        $"po-defect:{r.TicketCode}",
+                        "po_defect",
+                        poCode,
+                        "Phiếu nhập có hàng lỗi",
+                        $"Phiếu {r.TicketCode} ghi nhận hàng lỗi",
+                        $"/purchasing/orders/{poCode}",
+                        r.SortAt,
+                        !string.IsNullOrWhiteSpace(r.LinkedDefectTicketCode)
+                            ? $"{r.TicketCode} · {r.LinkedDefectTicketCode}"
+                            : r.TicketCode,
+                        r.ApprovedByName ?? r.CreatedByName);
+                }));
+            }
+        }
+
+        if (canViewPoComments)
+        {
+            var commentCutoff = DateTime.UtcNow.AddDays(-7);
+            var isAuth = currentUser?.IsAuthenticated == true;
+            var currentUserId = isAuth ? currentUser!.Id : Guid.Empty;
+
+            var commentRows = await db.PurchaseOrderComments
+                .AsNoTracking()
+                .Where(c => c.DeletedAt == null
+                            && c.CreatedAt >= commentCutoff
+                            && (!isAuth || c.AuthorUserId != currentUserId))
+                .OrderByDescending(c => c.CreatedAt)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.PoCode,
+                    c.AuthorName,
+                    c.Body,
+                    c.CreatedAt,
+                })
+                .ToListAsync(ct);
+
+            var latestPerPo = commentRows
+                .GroupBy(c => c.PoCode, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .ToList();
+
+            poCommentCount = latestPerPo.Count;
+
+            items.AddRange(latestPerPo.Take(10).Select(r =>
+            {
+                var contextLabel = r.Body.Length > 80 ? r.Body[..80] + "…" : r.Body;
+                var commentRoute = canViewPurchasingOrders
+                    ? $"/purchasing/orders/{r.PoCode}"
+                    : "/warehouse/import";
+                return ToCustomItem(
+                    $"po-comment:{r.PoCode}:{r.Id}",
+                    "po_comment",
+                    r.PoCode,
+                    "Bình luận mới trên đơn hàng",
+                    r.Body,
+                    commentRoute,
+                    r.CreatedAt,
+                    contextLabel,
+                    r.AuthorName);
+            }));
+        }
+
         var ordered = items
             .OrderByDescending(x => x.SortAt)
             .Take(30)
@@ -469,7 +667,7 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             .ToList();
 
         return new WmsPendingNotificationsDto(
-            importCount + exportCount + transferCount + stocktakeCount + estimateCount + planCount + orderCount + paymentCount + warrantyExpiringCount + arrivalOverdueCount + arrivalDueCount,
+            importCount + exportCount + transferCount + stocktakeCount + estimateCount + planCount + orderCount + paymentCount + warrantyExpiringCount + arrivalOverdueCount + arrivalDueCount + poShortageCount + poDefectCount + poCommentCount,
             importCount,
             exportCount,
             transferCount,
@@ -481,7 +679,10 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
             paymentCount,
             warrantyExpiringCount,
             arrivalOverdueCount,
-            arrivalDueCount);
+            arrivalDueCount,
+            poShortageCount,
+            poDefectCount,
+            poCommentCount);
     }
 
     private static readonly string[] PurchasingHistoryPermissions =
@@ -701,6 +902,36 @@ public sealed class WmsNotificationService(WarehouseDbContext db) : IWmsNotifica
         var message = string.Join(
             " - ",
             new[] { voucherCode, context, actor }.Where(part => !string.IsNullOrWhiteSpace(part)));
+
+        var dto = new WmsNotificationItemDto(
+            id,
+            kind,
+            voucherCode,
+            title,
+            message,
+            route,
+            vnTime.ToString("dd/MM/yyyy HH:mm"),
+            context,
+            actor);
+
+        return (utc, dto);
+    }
+
+    private static (DateTime SortAt, WmsNotificationItemDto Dto) ToCustomItem(
+        string id,
+        string kind,
+        string voucherCode,
+        string title,
+        string message,
+        string route,
+        DateTime sortAt,
+        string? contextLabel,
+        string? createdByName)
+    {
+        var utc = NormalizeUtc(sortAt);
+        var vnTime = TimeZoneInfo.ConvertTimeFromUtc(utc, VietnamTimeZone);
+        var context = string.IsNullOrWhiteSpace(contextLabel) ? null : contextLabel.Trim();
+        var actor = string.IsNullOrWhiteSpace(createdByName) ? null : createdByName.Trim();
 
         var dto = new WmsNotificationItemDto(
             id,
