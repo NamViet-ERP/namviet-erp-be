@@ -161,6 +161,71 @@ public sealed class WarehouseKeeperVoucherLookupTests
         Assert.Equal(PermissionPolicies.AnyName(ExpectedProjectInventoryPermissions), attr.Policy);
     }
 
+    [Fact]
+    public async Task Warehouse_keeper_with_operate_all_permission_can_access_unassigned_project_but_still_hides_prices()
+    {
+        using var ctx = new WmsVoucherTestContext();
+        var keeperId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        SeedMaterial(ctx, "ONG-HDPE-D110", 250_000m);
+        SeedProjectWithInventory(ctx, "DA-UNASSIGNED", keeperId, assigned: false);
+
+        var keeper = new FakeCurrentUser
+        {
+            Id = keeperId,
+            Roles = [RolePermissionTemplates.WarehouseRole],
+            Permissions = ["wms.exports.create", ProjectWarehouseAccessService.OperateAllProjectsPermission],
+        };
+
+        var access = new ProjectWarehouseAccessService(ctx.Db, keeper);
+        Assert.True(await access.CanOperateOnProjectAsync("DA-UNASSIGNED", default));
+        await access.EnsureCanOperateOnProjectAsync("DA-UNASSIGNED", default);
+
+        var projectsController = CreateProjectsController(ctx, keeper);
+        var invAction = await projectsController.GetInventory("DA-UNASSIGNED", default);
+        var invOk = Assert.IsType<OkObjectResult>(invAction.Result);
+        var invItems = Assert.IsType<List<ProjectInventoryDto>>(invOk.Value);
+        Assert.Single(invItems);
+        Assert.Equal("DA-UNASSIGNED", invItems[0].ProjectCode);
+
+        var materialsController = new MaterialsController(
+            ctx.Db,
+            new MaterialImportExcelService(ctx.Db),
+            keeper);
+        var matAction = await materialsController.GetAll(ct: default);
+        var matOk = Assert.IsType<OkObjectResult>(matAction.Result);
+        var paged = Assert.IsType<PagedResult<MaterialDto>>(matOk.Value);
+        var dto = Assert.Single(paged.Items, m => m.MaterialCode == "ONG-HDPE-D110");
+        Assert.Null(dto.CeilingPrice);
+    }
+
+    [Fact]
+    public async Task Warehouse_keeper_without_operate_all_permission_is_forbidden_on_unassigned_project()
+    {
+        using var ctx = new WmsVoucherTestContext();
+        var keeperId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        SeedProjectWithInventory(ctx, "DA-UNASSIGNED", keeperId, assigned: false);
+
+        var keeper = new FakeCurrentUser
+        {
+            Id = keeperId,
+            Roles = [RolePermissionTemplates.WarehouseRole],
+            Permissions = ["wms.exports.create"],
+        };
+
+        var access = new ProjectWarehouseAccessService(ctx.Db, keeper);
+        Assert.False(await access.CanOperateOnProjectAsync("DA-UNASSIGNED", default));
+        await Assert.ThrowsAsync<ForbiddenException>(
+            () => access.EnsureCanOperateOnProjectAsync("DA-UNASSIGNED", default));
+    }
+
+    [Fact]
+    public void PermissionCatalog_includes_operate_all_and_default_warehouse_template_excludes_it()
+    {
+        Assert.Contains("wms.warehouse_projects.operate_all", PermissionCatalog.All);
+        var warehouseDefaults = RolePermissionTemplates.ByIdentityRoleName[RolePermissionTemplates.WarehouseRole];
+        Assert.DoesNotContain("wms.warehouse_projects.operate_all", warehouseDefaults);
+    }
+
     private static ProjectsController CreateProjectsController(WmsVoucherTestContext ctx, FakeCurrentUser user) =>
         new(
             ctx.Db,

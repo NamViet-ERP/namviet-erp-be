@@ -7,7 +7,7 @@ using NamViet.ERP.SharedKernel.Interfaces;
 namespace NamViet.ERP.Api.Application.Services.Wms;
 
 /// <summary>
-/// Admin / PM: không giới hạn dự án.
+/// Admin / PM / user có quyền <c>wms.warehouse_projects.operate_all</c>: không giới hạn dự án.
 /// Thủ kho: chỉ thao tác (tạo/sửa phiếu) trên dự án được gán trong project_warehouse_keepers.
 /// Role khác: không áp dụng scope (chỉ dựa vào permission).
 /// </summary>
@@ -15,9 +15,12 @@ public sealed class ProjectWarehouseAccessService(
     WarehouseDbContext db,
     ICurrentUser currentUser)
 {
+    public const string OperateAllProjectsPermission = "wms.warehouse_projects.operate_all";
+
     public bool IsUnrestricted =>
         currentUser.IsInRole(RolePermissionTemplates.AdminRole)
-        || currentUser.IsInRole(RolePermissionTemplates.PmRole);
+        || currentUser.IsInRole(RolePermissionTemplates.PmRole)
+        || currentUser.HasPermission(OperateAllProjectsPermission);
 
     public bool IsWarehouseKeeper =>
         currentUser.IsInRole(RolePermissionTemplates.WarehouseRole);
