@@ -3,8 +3,10 @@ using Microsoft.AspNetCore.Mvc;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Controllers;
+using NamViet.ERP.Api.Controllers.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Application.DTOs;
+using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
@@ -224,6 +226,93 @@ public sealed class WarehouseKeeperVoucherLookupTests
         Assert.Contains("wms.warehouse_projects.operate_all", PermissionCatalog.All);
         var warehouseDefaults = RolePermissionTemplates.ByIdentityRoleName[RolePermissionTemplates.WarehouseRole];
         Assert.DoesNotContain("wms.warehouse_projects.operate_all", warehouseDefaults);
+    }
+
+    [Fact]
+    public async Task Exports_Delete_allows_assigned_or_operate_all_and_forbids_unassigned_project_for_warehouse_keeper()
+    {
+        using var ctx = new WmsVoucherTestContext();
+        var keeperId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        SeedProjectWithInventory(ctx, "DA-ASSIGNED", keeperId, assigned: true);
+        SeedProjectWithInventory(ctx, "DA-UNASSIGNED", keeperId, assigned: false);
+        ctx.Db.ProjectInventories.AddRange(
+            new ProjectInventory
+            {
+                ProjectCode = "DA-ASSIGNED",
+                MaterialCode = "MAT-001",
+                ActualImportQty = 100m,
+            },
+            new ProjectInventory
+            {
+                ProjectCode = "DA-UNASSIGNED",
+                MaterialCode = "MAT-001",
+                ActualImportQty = 100m,
+            });
+        ctx.Db.SaveChanges();
+
+        var assignedExport = await ctx.Exports.CreateAsync(new CreateExportDto(
+            VoucherCode: "",
+            Date: "18/12/2026",
+            SoCode: "SO-A",
+            Customer: "Công ty A",
+            WarehouseId: WmsWarehouseIds.General,
+            Items: [WmsVoucherTestContext.ExportLine(1m)],
+            Status: "draft",
+            CreatedBy: "Thủ kho A",
+            Note: "",
+            Project: "DA-ASSIGNED"));
+
+        var unassignedExport = await ctx.Exports.CreateAsync(new CreateExportDto(
+            VoucherCode: "",
+            Date: "18/12/2026",
+            SoCode: "SO-U",
+            Customer: "Công ty B",
+            WarehouseId: WmsWarehouseIds.General,
+            Items: [WmsVoucherTestContext.ExportLine(1m)],
+            Status: "draft",
+            CreatedBy: "Thủ kho A",
+            Note: "",
+            Project: "DA-UNASSIGNED"));
+
+        var restrictedKeeper = new FakeCurrentUser
+        {
+            Id = keeperId,
+            Roles = [RolePermissionTemplates.WarehouseRole],
+            Permissions = ["wms.exports.create"],
+        };
+        var restrictedController = new ExportsController(
+            ctx.Exports,
+            null!,
+            new InlineValidator<CreateExportDto>(),
+            new ProjectWarehouseAccessService(ctx.Db, restrictedKeeper),
+            ctx.Db,
+            restrictedKeeper);
+
+        await Assert.ThrowsAsync<ForbiddenException>(
+            () => restrictedController.Delete(unassignedExport.Id, default));
+        Assert.NotNull(await ctx.Exports.GetByIdAsync(unassignedExport.Id));
+
+        var assignedResult = await restrictedController.Delete(assignedExport.Id, default);
+        Assert.IsType<NoContentResult>(assignedResult);
+        Assert.Null(await ctx.Exports.GetByIdAsync(assignedExport.Id));
+
+        var operateAllKeeper = new FakeCurrentUser
+        {
+            Id = keeperId,
+            Roles = [RolePermissionTemplates.WarehouseRole],
+            Permissions = ["wms.exports.create", ProjectWarehouseAccessService.OperateAllProjectsPermission],
+        };
+        var operateAllController = new ExportsController(
+            ctx.Exports,
+            null!,
+            new InlineValidator<CreateExportDto>(),
+            new ProjectWarehouseAccessService(ctx.Db, operateAllKeeper),
+            ctx.Db,
+            operateAllKeeper);
+
+        var operateAllResult = await operateAllController.Delete(unassignedExport.Id, default);
+        Assert.IsType<NoContentResult>(operateAllResult);
+        Assert.Null(await ctx.Exports.GetByIdAsync(unassignedExport.Id));
     }
 
     private static ProjectsController CreateProjectsController(WmsVoucherTestContext ctx, FakeCurrentUser user) =>

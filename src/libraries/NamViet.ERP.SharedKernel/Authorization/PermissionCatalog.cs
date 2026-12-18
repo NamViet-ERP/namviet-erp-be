@@ -73,6 +73,7 @@ public static class PermissionCatalog
         new("wms.exports.view:all", "WMS", "Exports", "Xem phiếu xuất kho"),
         new("wms.exports.create", "WMS", "Exports", "Tạo phiếu xuất kho"),
         new("wms.exports.update", "WMS", "Exports", "Sửa phiếu xuất kho"),
+        new("wms.exports.cancel_pending", "WMS", "Exports", "Hủy phiếu xuất kho dự kiến"),
         new("wms.exports.approve", "WMS", "Exports", "Duyệt phiếu xuất kho"),
         new("wms.exports.approve_without_evidence", "WMS", "Exports", "Duyệt xuất kho không cần chứng từ (*)"),
         new("wms.exports.unapprove", "WMS", "Exports", "Hủy duyệt phiếu xuất kho"),

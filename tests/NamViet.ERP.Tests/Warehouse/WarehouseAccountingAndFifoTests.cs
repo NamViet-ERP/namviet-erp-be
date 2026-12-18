@@ -792,7 +792,7 @@ public class WarehouseAccountingAndFifoTests : IDisposable
         Assert.Equal(100_000m, Assert.Single(xk2Tx.Items).UnitPrice);
 
         // Delete now-unneeded pending XK-1 so its planned hold is released, then add chronological ExportReturn (HT)
-        await exports.DeleteAsync(xk1.Id);
+        await exports.DeleteAsync(xk1.Id, allowDraft: true, allowPending: true);
         _db.WarehouseTransactions.Add(new WarehouseTransaction
         {
             TicketCode = "HT-LOT-01",

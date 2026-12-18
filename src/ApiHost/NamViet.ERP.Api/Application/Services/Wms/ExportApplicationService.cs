@@ -23,6 +23,7 @@ public interface IExportApplicationService
     Task<ExportDto?> UnapproveAsync(string id, CancellationToken ct = default);
     Task<ExportDto?> SubmitAsync(string id, CancellationToken ct = default);
     Task<bool> DeleteAsync(string id, CancellationToken ct = default);
+    Task<bool> DeleteAsync(string id, bool allowDraft, bool allowPending, CancellationToken ct = default);
 }
 
 public sealed class ExportApplicationService(
@@ -270,7 +271,14 @@ public sealed class ExportApplicationService(
         return WmsMapper.ToExport(t, projectName, projectName);
     }
 
-    public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
+    public Task<bool> DeleteAsync(string id, CancellationToken ct = default) =>
+        DeleteAsync(id, allowDraft: true, allowPending: false, ct);
+
+    public async Task<bool> DeleteAsync(
+        string id,
+        bool allowDraft,
+        bool allowPending,
+        CancellationToken ct = default)
     {
         var t = await FindExportAsync(id, ct);
         if (t is null) return false;
@@ -279,6 +287,12 @@ public sealed class ExportApplicationService(
         if (t.IsDirectProcurement)
             throw new DomainRuleException(
                 "Phiếu xuất thẳng không xóa trên xuất kho. Hủy phiếu nhận hàng (nháp) trên PO nếu cần.");
+        if (t.ApprovalStatus == ApprovalStatus.Draft && !allowDraft)
+            throw new DomainRuleException("Bạn không có quyền xóa phiếu xuất kho nháp.");
+        if (t.ApprovalStatus == ApprovalStatus.Pending && !allowPending)
+            throw new DomainRuleException("Bạn không có quyền hủy phiếu xuất kho dự kiến.");
+        if (t.ApprovalStatus != ApprovalStatus.Draft && t.ApprovalStatus != ApprovalStatus.Pending)
+            throw new DomainRuleException("Chỉ phiếu nháp hoặc chờ duyệt mới được xóa.");
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (HasPlannedInventory(t.ApprovalStatus))

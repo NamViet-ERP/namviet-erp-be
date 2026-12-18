@@ -134,7 +134,19 @@ public class ExportsController(
     }
 
     [HttpDelete("{id}")]
-    [RequirePermission("wms.exports.update")]
-    public Task<IActionResult> Delete(string id, CancellationToken ct) =>
-        WmsVoucherControllerResponses.ExecuteDeleteAsync(() => exports.DeleteAsync(id, ct), ct);
+    public async Task<IActionResult> Delete(string id, CancellationToken ct)
+    {
+        var isAdmin = AdminRoleCheck.IsAdmin(currentUser, User);
+        var canDeleteDraft = isAdmin || (currentUser?.HasPermission("wms.exports.create") ?? false);
+        var canCancelPending = isAdmin || (currentUser?.HasPermission("wms.exports.cancel_pending") ?? false);
+        if (!canDeleteDraft && !canCancelPending)
+            return Forbid();
+
+        var existing = await exports.GetByIdAsync(id, ct);
+        if (existing is not null && !string.IsNullOrWhiteSpace(existing.Project))
+            await projectAccess.EnsureCanOperateOnProjectAsync(existing.Project, ct);
+
+        return await WmsVoucherControllerResponses.ExecuteDeleteAsync(
+            () => exports.DeleteAsync(id, allowDraft: canDeleteDraft, allowPending: canCancelPending, ct), ct);
+    }
 }
