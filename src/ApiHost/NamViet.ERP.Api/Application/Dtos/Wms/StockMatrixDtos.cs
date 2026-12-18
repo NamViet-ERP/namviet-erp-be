@@ -8,7 +8,8 @@ public record StockMatrixProjectColumnDto(
     decimal PlannedImportQty,
     decimal PlannedExportQty,
     /// <summary>SL phiếu HL tồn kho chờ duyệt tại dự án này (giữ chỗ khả dụng).</summary>
-    decimal PendingDefectQty);
+    decimal PendingDefectQty,
+    decimal ActualExportQty = 0m);
 
 public record StockMatrixRowDto(
     string MaterialCode,

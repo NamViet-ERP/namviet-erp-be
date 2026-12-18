@@ -62,6 +62,7 @@ public class StockController(
         var codesWithStock = projectInventories
             .Where(pi =>
                 pi.ActualImportQty - pi.ActualExportQty != 0 ||
+                pi.ActualExportQty != 0 ||
                 pi.PlannedImportQty != 0 ||
                 pi.PlannedExportQty != 0 ||
                 pi.ReservedQty != 0)
@@ -156,7 +157,8 @@ public class StockController(
                     pi?.ActualImportQty - pi?.ActualExportQty ?? 0m,
                     pi?.PlannedImportQty ?? 0m,
                     pi?.PlannedExportQty ?? 0m,
-                    PendingHlFor(p.ProjectCode, material.MaterialCode));
+                    PendingHlFor(p.ProjectCode, material.MaterialCode),
+                    ActualExportQty: pi?.ActualExportQty ?? 0m);
             }).ToList();
 
             var factoryQty = factoryInventoryLookup.GetValueOrDefault(material.MaterialCode);

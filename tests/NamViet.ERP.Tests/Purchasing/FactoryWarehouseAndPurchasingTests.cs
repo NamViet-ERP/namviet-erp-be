@@ -519,6 +519,70 @@ public class FactoryWarehouseAndPurchasingTests : IDisposable
     }
 
     [Fact]
+    public async Task StockControllerMatrix_ReturnsActualExportQtyOnProjectColumns_AndIncludesInactiveMaterialWithExports()
+    {
+        await _inventory.EnsureGeneralWarehouseAsync();
+        await _inventory.EnsureFactoryWarehouseAsync();
+
+        _db.Projects.Add(new Project
+        {
+            ProjectCode = "DA-EXP-01",
+            ProjectName = "Dự án Export Test",
+            ProjectType = ProjectType.Project,
+        });
+        _db.Materials.Add(new Material
+        {
+            MaterialCode = "VT-INACTIVE-EXP",
+            MaterialName = "Vật tư ngừng dùng có xuất",
+            Unit = "Cái",
+            IsActive = false,
+        });
+        _db.ProjectInventories.AddRange(
+            new ProjectInventory
+            {
+                ProjectCode = "DA-EXP-01",
+                MaterialCode = "VT-BULONG",
+                ActualImportQty = 15m,
+                ActualExportQty = 10m,
+            },
+            new ProjectInventory
+            {
+                ProjectCode = "DA-EXP-01",
+                MaterialCode = "VT-INACTIVE-EXP",
+                ActualImportQty = 12m,
+                ActualExportQty = 12m,
+            });
+        await _db.SaveChangesAsync();
+
+        var controller = new StockController(_db, _inventory, _adminUser)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [
+                        new Claim(ClaimTypes.Role, RolePermissionTemplates.AdminRole),
+                    ], "Test")),
+                },
+            },
+        };
+
+        var res = Assert.IsType<OkObjectResult>((await controller.Matrix(CancellationToken.None)).Result);
+        var rows = Assert.IsType<List<StockMatrixRowDto>>(res.Value);
+
+        var bulongRow = Assert.Single(rows, r => r.MaterialCode == "VT-BULONG");
+        var bulongProjectCol = Assert.Single(bulongRow.Projects, p => p.ProjectCode == "DA-EXP-01");
+        Assert.Equal(5m, bulongProjectCol.ActualQty);
+        Assert.Equal(10m, bulongProjectCol.ActualExportQty);
+
+        var inactiveRow = Assert.Single(rows, r => r.MaterialCode == "VT-INACTIVE-EXP");
+        var inactiveProjectCol = Assert.Single(inactiveRow.Projects, p => p.ProjectCode == "DA-EXP-01");
+        Assert.Equal(0m, inactiveProjectCol.ActualQty);
+        Assert.Equal(12m, inactiveProjectCol.ActualExportQty);
+    }
+
+    [Fact]
     public async Task FactoryPurchasingSummary_ComputesPoImportedPaidStockAndNetAllocatedValues()
     {
         await _inventory.EnsureFactoryWarehouseAsync();
