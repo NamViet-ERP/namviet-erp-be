@@ -69,6 +69,7 @@ public sealed class ExportApplicationService(
         await stocktakeFreeze.EnsureProjectsNotFrozenAsync([dto.Project], ct);
 
         var approvalStatus = WmsMapper.FromClientApprovalStatus(dto.Status);
+        var customCode = string.IsNullOrWhiteSpace(dto.VoucherCode) ? null : dto.VoucherCode.Trim();
 
         return await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
         {
@@ -78,9 +79,18 @@ public sealed class ExportApplicationService(
             await TicketCodeAllocator.AcquireTypeLockAsync(db, TransactionType.Export, ct);
             await stocktakeFreeze.EnsureProjectsNotFrozenAsync([dto.Project], ct);
 
-            var ticketCode = string.IsNullOrWhiteSpace(dto.VoucherCode)
-                ? await TicketCodeAllocator.NextAsync(db, TransactionType.Export, ct)
-                : dto.VoucherCode;
+            if (customCode is not null)
+            {
+                var exists = await db.WarehouseTransactions.IgnoreQueryFilters()
+                    .AnyAsync(t => t.TicketCode.ToLower() == customCode.ToLower(), ct);
+                if (exists)
+                {
+                    throw new DomainRuleException(
+                        $"Mã phiếu xuất '{customCode}' đã tồn tại. Vui lòng chọn mã khác hoặc để trống để hệ thống tự sinh.");
+                }
+            }
+
+            var ticketCode = customCode ?? await TicketCodeAllocator.NextAsync(db, TransactionType.Export, ct);
 
             var transaction = BuildTransaction(dto, ticketCode, approvalStatus);
             var fifoProjectCode = !transaction.IsDirectProcurement && !transaction.IsFactoryDirectIssue

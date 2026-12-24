@@ -427,6 +427,7 @@ public sealed partial class PurchasePlanService(
                     })
                     .Select(l => l.MaterialCode);
                 var materialsByCode = await LoadMaterialsByCodesAsync(materialCodes, ct);
+                var categoriesById = await LoadCategoriesByIdAsync(materialsByCode.Count > 0, ct);
 
                 ValidateMissingMaterials(
                     request.Lines.Select((l, i) => (l.MaterialCode, l.LineType, i + 1)),
@@ -449,7 +450,7 @@ public sealed partial class PurchasePlanService(
                     {
                         material = RequireMaterial(src.MaterialCode, materialsByCode, lineNo);
                     }
-                    plan.Lines.Add(MapCreateLine(src, code, lineNo, material, lineType, serviceItem));
+                    plan.Lines.Add(MapCreateLine(src, code, lineNo, material, lineType, serviceItem, categoriesById, applyCatalogFallback: true));
                 }
 
                 RecalcTotals(plan);
@@ -572,7 +573,7 @@ public sealed partial class PurchasePlanService(
                 {
                     material = RequireMaterial(src.MaterialCode, materialsByCode, lineNo);
                 }
-                var newLine = MapCreateLine(src, code, lineNo, material, lineType, serviceItem);
+                var newLine = MapCreateLine(src, code, lineNo, material, lineType, serviceItem, applyCatalogFallback: false);
                 if (existingBySourceId != null
                     && src.SourcePlanLineId is int sourceId
                     && existingBySourceId.TryGetValue(sourceId, out var prevLine))

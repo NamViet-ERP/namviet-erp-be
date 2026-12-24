@@ -724,6 +724,8 @@ public sealed partial class PurchasePlanService
                 serviceItemsByCode);
         }
 
+        var categoriesById = await LoadCategoriesByIdAsync(materialsByCode.Count > 0, ct);
+
         var keptIds = reqIds.ToHashSet();
         var deletedLines = plan.Lines.Where(l => !keptIds.Contains(l.Id)).ToList();
 
@@ -874,16 +876,30 @@ public sealed partial class PurchasePlanService
                 purchaseNote = TrimOrNull(req.PurchaseNote);
             }
 
+            var shouldApplyCatalogFallback =
+                liveLine is null
+                || !string.Equals(liveLine.MaterialCode?.Trim(), req.MaterialCode?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+            var category = !string.IsNullOrWhiteSpace(req.Category)
+                ? req.Category.Trim()
+                : (shouldApplyCatalogFallback ? ResolveCatalogCategory(material, categoriesById) : null);
+            var spec = !string.IsNullOrWhiteSpace(req.Spec)
+                ? req.Spec.Trim()
+                : (shouldApplyCatalogFallback ? ResolveCatalogSpec(material) : null);
+            var description = !string.IsNullOrWhiteSpace(req.Description)
+                ? req.Description.Trim()
+                : (shouldApplyCatalogFallback ? ResolveCatalogDescription(material, serviceItem) : null);
+
             result.Add(new PurchasePlanRevisionLineDto(
                 PlanLineId: req.PlanLineId,
                 LineNo: lineNo,
                 LineType: lineType,
                 SystemName: TrimOrNull(req.SystemName),
-                Category: TrimOrNull(req.Category),
+                Category: category,
                 MaterialCode: rawCode,
                 ProductName: productName,
-                Spec: TrimOrNull(req.Spec),
-                Description: TrimOrNull(req.Description),
+                Spec: spec,
+                Description: description,
                 Unit: unit,
                 Quantity: qty,
                 KgPerUnit: req.KgPerUnit,

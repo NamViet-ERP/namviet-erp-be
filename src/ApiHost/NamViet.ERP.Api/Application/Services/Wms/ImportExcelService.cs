@@ -65,21 +65,22 @@ public sealed class ImportExcelService(WarehouseDbContext db) : IImportExcelServ
         var extension = Path.GetExtension(fileName).ToLowerInvariant();
         var rows = extension switch
         {
-            ".xlsx" or ".xls" => ReadExcelRows(stream),
-            ".csv" => ReadCsvRows(stream),
+            ".xlsx" or ".xls" => VoucherExcelRowReader.ReadExcelRows(stream),
+            ".csv" => VoucherExcelRowReader.ReadCsvRows(stream),
             _ => throw new DomainRuleException("Chỉ chấp nhận file .xlsx, .xls hoặc .csv."),
         };
 
         if (rows.Count == 0)
             throw new DomainRuleException("File không có dữ liệu.");
 
-        var headerRow = rows[0];
+        var headerRow = rows[0].Cells;
         var columnMap = MapColumns(headerRow);
         if (columnMap.MaterialCode < 0)
             throw new DomainRuleException("Không tìm thấy cột \"Mã vật tư\" trong file.");
 
         var dataRows = rows.Skip(1)
-            .Where(r => !IsEmptyRow(r))
+            .Select(r => r.Cells)
+            .Where(r => !VoucherExcelRowReader.IsEmptyRow(r))
             .Take(MaxDataRows)
             .ToList();
 
@@ -93,20 +94,20 @@ public sealed class ImportExcelService(WarehouseDbContext db) : IImportExcelServ
         {
             var excelRow = i + 2;
             var row = dataRows[i];
-            var code = GetCell(row, columnMap.MaterialCode).Trim();
+            var code = VoucherExcelRowReader.GetCell(row, columnMap.MaterialCode).Trim();
             if (string.IsNullOrWhiteSpace(code))
             {
                 errors.Add(new ImportParseErrorDto(excelRow, "materialCode", "Mã vật tư không được để trống."));
                 continue;
             }
 
-            if (!TryParseQty(GetCell(row, columnMap.Qty), out var qty))
+            if (!VoucherExcelRowReader.TryParseQty(VoucherExcelRowReader.GetCell(row, columnMap.Qty), out var qty))
             {
                 errors.Add(new ImportParseErrorDto(excelRow, "qty", "Số lượng không hợp lệ hoặc phải lớn hơn 0."));
                 continue;
             }
 
-            if (!TryParsePrice(GetCell(row, columnMap.UnitPrice), out var unitPrice))
+            if (!TryParsePrice(VoucherExcelRowReader.GetCell(row, columnMap.UnitPrice), out var unitPrice))
             {
                 errors.Add(new ImportParseErrorDto(excelRow, "unitPrice", "Đơn giá phải lớn hơn 0."));
                 continue;
@@ -180,67 +181,6 @@ public sealed class ImportExcelService(WarehouseDbContext db) : IImportExcelServ
         return map.Values.OrderBy(v => v.RowNumber).ToList();
     }
 
-    private static List<string[]> ReadExcelRows(Stream stream)
-    {
-        using var workbook = new XLWorkbook(stream);
-        var sheet = workbook.Worksheets.First();
-        var used = sheet.RangeUsed();
-        if (used is null) return [];
-
-        var result = new List<string[]>();
-        foreach (var row in used.Rows())
-        {
-            var cells = new string[row.CellCount()];
-            for (var c = 0; c < row.CellCount(); c++)
-                cells[c] = row.Cell(c + 1).GetFormattedString().Trim();
-            result.Add(cells);
-        }
-
-        return result;
-    }
-
-    private static List<string[]> ReadCsvRows(Stream stream)
-    {
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        var result = new List<string[]>();
-        while (!reader.EndOfStream)
-        {
-            var line = reader.ReadLine();
-            if (line is null) break;
-            result.Add(SplitCsvLine(line));
-        }
-
-        return result;
-    }
-
-    private static string[] SplitCsvLine(string line)
-    {
-        var cells = new List<string>();
-        var current = new StringBuilder();
-        var inQuotes = false;
-        for (var i = 0; i < line.Length; i++)
-        {
-            var ch = line[i];
-            if (ch == '"')
-            {
-                inQuotes = !inQuotes;
-                continue;
-            }
-
-            if (ch == ',' && !inQuotes)
-            {
-                cells.Add(current.ToString().Trim());
-                current.Clear();
-                continue;
-            }
-
-            current.Append(ch);
-        }
-
-        cells.Add(current.ToString().Trim());
-        return cells.ToArray();
-    }
-
     private sealed record ColumnMap(int MaterialCode, int Qty, int UnitPrice);
 
     private static ColumnMap MapColumns(string[] headerRow)
@@ -278,45 +218,15 @@ public sealed class ImportExcelService(WarehouseDbContext db) : IImportExcelServ
         return sb.ToString().Normalize(NormalizationForm.FormC);
     }
 
-    private static bool IsEmptyRow(string[] row) =>
-        row.All(string.IsNullOrWhiteSpace);
-
-    private static string GetCell(string[] row, int index) =>
-        index >= 0 && index < row.Length ? row[index] : string.Empty;
-
-    private static bool TryParseQty(string raw, out decimal qty)
-    {
-        qty = 0;
-        if (!TryParseDecimal(raw, out var value)) return false;
-        if (value <= 0) return false;
-        qty = value;
-        return true;
-    }
-
     private static bool TryParsePrice(string raw, out decimal price)
     {
         price = 0;
         if (string.IsNullOrWhiteSpace(raw))
             return false;
 
-        if (!TryParseDecimal(raw, out var value)) return false;
+        if (!VoucherExcelRowReader.TryParseDecimal(raw, out var value)) return false;
         if (value <= 0) return false;
         price = value;
         return true;
-    }
-
-    private static bool TryParseDecimal(string raw, out decimal value)
-    {
-        value = 0;
-        var text = raw.Trim();
-        if (string.IsNullOrEmpty(text)) return false;
-
-        text = text.Replace(" ", string.Empty).Replace("đ", string.Empty, StringComparison.OrdinalIgnoreCase);
-        if (decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out value))
-            return true;
-        if (decimal.TryParse(text, NumberStyles.Number, new CultureInfo("vi-VN"), out value))
-            return true;
-
-        return false;
     }
 }

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.SupplierEvaluation;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -350,6 +351,51 @@ public sealed partial class PurchasePlanService
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
     }
 
+    private async Task<IReadOnlyDictionary<int, MaterialCategory>> LoadCategoriesByIdAsync(
+        bool hasMaterials, CancellationToken ct) =>
+        hasMaterials
+            ? await db.MaterialCategories.AsNoTracking().ToDictionaryAsync(c => c.Id, ct)
+            : new Dictionary<int, MaterialCategory>();
+
+    private static string? ResolveCatalogCategory(
+        Material? material,
+        IReadOnlyDictionary<int, MaterialCategory>? categoriesById)
+    {
+        if (material is not null && categoriesById is not null && categoriesById.TryGetValue(material.CategoryId, out var leaf))
+        {
+            var path = MaterialCategoryHelper.BuildPath(leaf, categoriesById);
+            return path.NhomVatTu ?? path.DanhMuc ?? leaf.Name;
+        }
+
+        return null;
+    }
+
+    private static string? ResolveCatalogSpec(Material? material)
+    {
+        if (material is null) return null;
+        if (!string.IsNullOrWhiteSpace(material.TechnicalSpec))
+            return material.TechnicalSpec.Trim();
+        if (!string.IsNullOrWhiteSpace(material.GeneralTechnicalSpec))
+            return material.GeneralTechnicalSpec.Trim();
+        return null;
+    }
+
+    private static string? ResolveCatalogDescription(Material? material, ServiceExpenseItem? serviceItem)
+    {
+        if (material is not null)
+        {
+            return !string.IsNullOrWhiteSpace(material.TechnicalSpec)
+                && !string.IsNullOrWhiteSpace(material.GeneralTechnicalSpec)
+                ? material.GeneralTechnicalSpec.Trim()
+                : null;
+        }
+
+        if (serviceItem is not null && !string.IsNullOrWhiteSpace(serviceItem.Description))
+            return serviceItem.Description.Trim();
+
+        return null;
+    }
+
     private static void ValidateMissingMaterials(
         IEnumerable<(string? Code, string? LineType, int Index)> lines,
         IReadOnlyDictionary<string, Material> materialsByCode,
@@ -406,7 +452,9 @@ public sealed partial class PurchasePlanService
         int lineNo,
         Material? material,
         string lineType,
-        ServiceExpenseItem? serviceItem = null)
+        ServiceExpenseItem? serviceItem = null,
+        IReadOnlyDictionary<int, MaterialCategory>? categoriesById = null,
+        bool applyCatalogFallback = true)
     {
         var materialCode = string.IsNullOrWhiteSpace(src.MaterialCode) ? null : src.MaterialCode.Trim();
 
@@ -454,11 +502,17 @@ public sealed partial class PurchasePlanService
             LineNo = lineNo,
             LineType = lineType,
             SystemName = string.IsNullOrWhiteSpace(src.SystemName) ? null : src.SystemName.Trim(),
-            Category = string.IsNullOrWhiteSpace(src.Category) ? null : src.Category.Trim(),
+            Category = !string.IsNullOrWhiteSpace(src.Category)
+                ? src.Category.Trim()
+                : (applyCatalogFallback ? ResolveCatalogCategory(material, categoriesById) : null),
             MaterialCode = materialCode,
             ProductName = productName,
-            Spec = string.IsNullOrWhiteSpace(src.Spec) ? null : src.Spec.Trim(),
-            Description = string.IsNullOrWhiteSpace(src.Description) ? null : src.Description.Trim(),
+            Spec = !string.IsNullOrWhiteSpace(src.Spec)
+                ? src.Spec.Trim()
+                : (applyCatalogFallback ? ResolveCatalogSpec(material) : null),
+            Description = !string.IsNullOrWhiteSpace(src.Description)
+                ? src.Description.Trim()
+                : (applyCatalogFallback ? ResolveCatalogDescription(material, serviceItem) : null),
             Unit = unit,
             Quantity = qty,
             KgPerUnit = src.KgPerUnit,
@@ -527,7 +581,8 @@ public sealed partial class PurchasePlanService
         int lineNo,
         Material? material,
         string lineType,
-        ServiceExpenseItem? serviceItem = null)
+        ServiceExpenseItem? serviceItem = null,
+        IReadOnlyDictionary<int, MaterialCategory>? categoriesById = null)
     {
         var materialCode = string.IsNullOrWhiteSpace(src.MaterialCode) ? null : src.MaterialCode.Trim();
 
@@ -558,11 +613,17 @@ public sealed partial class PurchasePlanService
             LineNo = lineNo,
             LineType = lineType,
             SystemName = src.SystemName,
-            Category = src.Category,
+            Category = !string.IsNullOrWhiteSpace(src.Category)
+                ? src.Category.Trim()
+                : ResolveCatalogCategory(material, categoriesById),
             MaterialCode = materialCode,
             ProductName = productName ?? string.Empty,
-            Spec = src.Spec,
-            Description = string.IsNullOrWhiteSpace(src.Description) ? null : src.Description.Trim(),
+            Spec = !string.IsNullOrWhiteSpace(src.Spec)
+                ? src.Spec.Trim()
+                : ResolveCatalogSpec(material),
+            Description = !string.IsNullOrWhiteSpace(src.Description)
+                ? src.Description.Trim()
+                : ResolveCatalogDescription(material, serviceItem),
             Unit = unit ?? string.Empty,
             Quantity = qty,
             KgPerUnit = src.KgPerUnit,

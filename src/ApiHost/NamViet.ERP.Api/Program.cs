@@ -168,6 +168,7 @@ builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IMaterialImp
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IMaterialCodeRenameService, NamViet.ERP.Api.Application.Services.Wms.MaterialCodeRenameService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IOpeningStockImportService, NamViet.ERP.Api.Application.Services.Wms.OpeningStockImportService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IExportApplicationService, NamViet.ERP.Api.Application.Services.Wms.ExportApplicationService>();
+builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IExportExcelService, NamViet.ERP.Api.Application.Services.Wms.ExportExcelService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.ITransferApplicationService, NamViet.ERP.Api.Application.Services.Wms.TransferApplicationService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IExportReturnApplicationService, NamViet.ERP.Api.Application.Services.Wms.ExportReturnApplicationService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IStocktakeApplicationService, NamViet.ERP.Api.Application.Services.Wms.StocktakeApplicationService>();

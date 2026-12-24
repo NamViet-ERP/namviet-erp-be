@@ -59,6 +59,7 @@ public sealed partial class PurchasePlanService
             })
             .Select(l => l.MaterialCode);
         var materialsByCode = await LoadMaterialsByCodesAsync(materialCodes, ct);
+        var categoriesById = await LoadCategoriesByIdAsync(materialsByCode.Count > 0, ct);
 
         ValidateMissingMaterials(
             validLines.Select((l, i) => (l.MaterialCode, l.LineType, l.LineNo > 0 ? l.LineNo : i + 1)),
@@ -100,7 +101,7 @@ public sealed partial class PurchasePlanService
             {
                 material = RequireMaterial(src.MaterialCode, materialsByCode, lineNo);
             }
-            var line = MapImportLine(src, code, lineNo, material, lineType, serviceItem);
+            var line = MapImportLine(src, code, lineNo, material, lineType, serviceItem, categoriesById);
             plan.Lines.Add(line);
         }
 

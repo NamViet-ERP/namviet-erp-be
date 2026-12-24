@@ -90,6 +90,21 @@ public record ImportParseResultDto(
     List<ImportParsedLineDto> Lines,
     List<ImportParseErrorDto> Errors);
 
+public record ExportParsedLineDto(
+    int[] RowNumbers,
+    string MaterialCode,
+    string MaterialName,
+    string Unit,
+    decimal Qty);
+
+public record ExportParseErrorDto(int Row, string Field, string Message);
+
+public record ExportParseResultDto(
+    List<ExportParsedLineDto> Lines,
+    List<ExportParseErrorDto> Errors,
+    int TotalRows,
+    int ValidRows);
+
 public record ExportItemDto(string ProductId, string Sku, string Name, decimal Qty, string Unit);
 public record ExportDto(
     string Id, string VoucherCode, string Date, string SoCode, string Customer,

@@ -20,7 +20,8 @@ public class ExportsController(
     IValidator<CreateExportDto> createValidator,
     ProjectWarehouseAccessService projectAccess,
     WarehouseDbContext? db = null,
-    ICurrentUser? currentUser = null) : ControllerBase
+    ICurrentUser? currentUser = null,
+    IExportExcelService? exportExcel = null) : ControllerBase
 {
     [HttpGet]
     [RequirePermission("wms.exports.view:all")]
@@ -75,7 +76,7 @@ public class ExportsController(
         {
             if (!string.IsNullOrWhiteSpace(dto.Project))
                 await projectAccess.EnsureCanOperateOnProjectAsync(dto.Project, ct);
-            return Ok(await exports.CreateAsync(dto, ct));
+            return await WmsVoucherControllerResponses.ExecuteRequiredAsync(() => exports.CreateAsync(dto, ct), ct);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -148,5 +149,44 @@ public class ExportsController(
 
         return await WmsVoucherControllerResponses.ExecuteDeleteAsync(
             () => exports.DeleteAsync(id, allowDraft: canDeleteDraft, allowPending: canCancelPending, ct), ct);
+    }
+
+    [HttpGet("import-template")]
+    [RequireAnyPermission("wms.exports.create", "wms.exports.update")]
+    public IActionResult DownloadImportTemplate()
+    {
+        ArgumentNullException.ThrowIfNull(exportExcel);
+        var bytes = exportExcel.GenerateTemplate();
+        return File(
+            bytes,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "phieu-xuat-vat-tu-mau.xlsx");
+    }
+
+    [HttpPost("parse-import-file")]
+    [RequireAnyPermission("wms.exports.create", "wms.exports.update")]
+    [RequestSizeLimit(10 * 1024 * 1024 + 1024)]
+    public async Task<ActionResult<ExportParseResultDto>> ParseImportFile(IFormFile file, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(exportExcel);
+        if (file.Length == 0)
+            return BadRequest("Vui lòng chọn file import.");
+        if (file.Length > 10 * 1024 * 1024)
+            return BadRequest("File vượt quá 10MB.");
+
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        if (ext is not (".xlsx" or ".xls" or ".csv"))
+            return BadRequest("Chỉ chấp nhận file .xlsx, .xls hoặc .csv.");
+
+        try
+        {
+            await using var stream = file.OpenReadStream();
+            var result = await exportExcel.ParseImportFileAsync(stream, file.FileName, ct);
+            return Ok(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ex.Message);
+        }
     }
 }
