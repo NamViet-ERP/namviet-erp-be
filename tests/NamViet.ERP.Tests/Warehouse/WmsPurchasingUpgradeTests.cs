@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Claims;
 using ClosedXML.Excel;
 using Microsoft.AspNetCore.Http;
@@ -12,6 +13,7 @@ using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Application.Validators;
 using NamViet.ERP.Api.Controllers.Purchasing;
 using NamViet.ERP.Api.Controllers.Wms;
+using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Identity.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
@@ -904,7 +906,7 @@ public sealed class WmsPurchasingUpgradeTests : IDisposable
             {
                 HttpContext = new DefaultHttpContext
                 {
-                    User = BuildPrincipal(canViewPrices: true, "wms.imports.invoice"),
+                    User = BuildPrincipal(canViewPrices: true, "wms.imports.invoice", "wms.imports.invoice_confirm"),
                 },
             },
         };
@@ -943,6 +945,131 @@ public sealed class WmsPurchasingUpgradeTests : IDisposable
         using var wb = new XLWorkbook(ms);
         Assert.Equal("HD-2026-0100", wb.Worksheet(1).Cell(2, 4).GetString());
         Assert.Equal(1, wb.Worksheet(1).RowsUsed().Count() - 1);
+    }
+
+    private ImportsController BuildInvoiceController(params string[] permissions)
+    {
+        var actor = new FakeCurrentUser
+        {
+            Roles = [RolePermissionTemplates.AccountantRole],
+            Permissions = [.. permissions],
+        };
+        return new ImportsController(
+            _imports, new ImportExcelService(_db), _excel, null!,
+            new FakeFileStorage(), new ProjectWarehouseAccessService(_db, actor), _db, actor)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = BuildPrincipal(canViewPrices: true, permissions),
+                },
+            },
+        };
+    }
+
+    [Fact]
+    public async Task ImportInvoice_SplitPermission_InvoiceNumberOnly_AllowsDraftNumberEditAndBlocksConfirmOrPostConfirmEdit()
+    {
+        var method = typeof(ImportsController).GetMethod(
+            nameof(ImportsController.UpdateInvoice),
+            BindingFlags.Instance | BindingFlags.Public);
+        var anyAttr = method?.GetCustomAttribute<RequireAnyPermissionAttribute>();
+        Assert.NotNull(anyAttr);
+        Assert.Equal(
+            PermissionPolicies.AnyName("wms.imports.invoice", "wms.imports.invoice_confirm"),
+            anyAttr.Policy);
+
+        var created = await _imports.CreateAsync(new CreateImportDto(
+            "", "15/12/2026", "Công ty Cơ khí Nam Việt", "PO-INV-SPLIT-1", 5000m, "pending", "pending", "", "",
+            [new ImportItemDto("VT-BULONG", "VT-BULONG", "Bu lông M12", 5m, "Cái", 1000m)],
+            "Admin", "", "", false, "DA-01"));
+        await SeedImportEvidenceAsync(created.Id);
+        await _imports.ApproveAsync(created.Id);
+
+        var invoiceOnlyCtrl = BuildInvoiceController("wms.imports.invoice");
+        var confirmOnlyCtrl = BuildInvoiceController("wms.imports.invoice_confirm");
+
+        // 1. Save InvoiceNumber with IsInvoiced = false -> 200 OK, IsInvoiced == false
+        var saveRes = Assert.IsType<OkObjectResult>((await invoiceOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest("HD-SPLIT-01", false), CancellationToken.None)).Result);
+        var savedDto = Assert.IsType<ImportDto>(saveRes.Value);
+        Assert.Equal("HD-SPLIT-01", savedDto.InvoiceNumber);
+        Assert.False(savedDto.IsInvoiced);
+
+        // Edit InvoiceNumber with IsInvoiced = null -> 200 OK, IsInvoiced remains false
+        var editRes = Assert.IsType<OkObjectResult>((await invoiceOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest("HD-SPLIT-02", null), CancellationToken.None)).Result);
+        var editedDto = Assert.IsType<ImportDto>(editRes.Value);
+        Assert.Equal("HD-SPLIT-02", editedDto.InvoiceNumber);
+        Assert.False(editedDto.IsInvoiced);
+
+        // 2. Attempting IsInvoiced = true without wms.imports.invoice_confirm -> 403 ForbidResult
+        Assert.IsType<ForbidResult>((await invoiceOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest("HD-SPLIT-02", true), CancellationToken.None)).Result);
+
+        // 3. Another user confirms IsInvoiced = true -> invoice-only user can no longer change InvoiceNumber -> 403 ForbidResult
+        var confirmRes = Assert.IsType<OkObjectResult>((await confirmOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest(null, true), CancellationToken.None)).Result);
+        Assert.True(Assert.IsType<ImportDto>(confirmRes.Value).IsInvoiced);
+
+        Assert.IsType<ForbidResult>((await invoiceOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest("HD-SPLIT-99", null), CancellationToken.None)).Result);
+        Assert.IsType<ForbidResult>((await invoiceOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest("HD-SPLIT-99", true), CancellationToken.None)).Result);
+    }
+
+    [Fact]
+    public async Task ImportInvoice_SplitPermission_InvoiceConfirmOnly_AllowsConfirmAndUnconfirmAndBlocksNumberEdits()
+    {
+        var created = await _imports.CreateAsync(new CreateImportDto(
+            "", "15/12/2026", "Công ty Cơ khí Nam Việt", "PO-INV-SPLIT-2", 5000m, "pending", "pending", "", "",
+            [new ImportItemDto("VT-BULONG", "VT-BULONG", "Bu lông M12", 5m, "Cái", 1000m)],
+            "Admin", "", "", false, "DA-01"));
+        await SeedImportEvidenceAsync(created.Id);
+        await _imports.ApproveAsync(created.Id);
+
+        var invoiceOnlyCtrl = BuildInvoiceController("wms.imports.invoice");
+        var confirmOnlyCtrl = BuildInvoiceController("wms.imports.invoice_confirm");
+
+        // 1. Confirming when existing InvoiceNumber is empty -> 400 BadRequestObjectResult
+        Assert.IsType<BadRequestObjectResult>((await confirmOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest(null, true), CancellationToken.None)).Result);
+
+        // 2. Trying to edit InvoiceNumber to a new value without wms.imports.invoice -> 403 ForbidResult
+        Assert.IsType<ForbidResult>((await confirmOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest("HD-CONF-NEW", true), CancellationToken.None)).Result);
+
+        // Set InvoiceNumber via invoice-only user
+        Assert.IsType<OkObjectResult>((await invoiceOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest("HD-CONF-001", false), CancellationToken.None)).Result);
+
+        Assert.IsType<ForbidResult>((await confirmOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest("HD-CONF-CHANGED", true), CancellationToken.None)).Result);
+
+        // 3. Confirm IsInvoiced = true when passing null (uses existing InvoiceNumber) -> 200 OK
+        var confirmNullRes = Assert.IsType<OkObjectResult>((await confirmOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest(null, true), CancellationToken.None)).Result);
+        var confirmedNullDto = Assert.IsType<ImportDto>(confirmNullRes.Value);
+        Assert.True(confirmedNullDto.IsInvoiced);
+        Assert.Equal("HD-CONF-001", confirmedNullDto.InvoiceNumber);
+        Assert.NotNull(confirmedNullDto.InvoicedAt);
+
+        // 4. Unconfirm IsInvoiced = false (preserving existing InvoiceNumber) -> 200 OK
+        var unconfirmRes = Assert.IsType<OkObjectResult>((await confirmOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest(null, false), CancellationToken.None)).Result);
+        var unconfirmedDto = Assert.IsType<ImportDto>(unconfirmRes.Value);
+        Assert.False(unconfirmedDto.IsInvoiced);
+        Assert.Equal("HD-CONF-001", unconfirmedDto.InvoiceNumber);
+        Assert.Null(unconfirmedDto.InvoicedAt);
+        Assert.Null(unconfirmedDto.InvoicedBy);
+
+        // 5. Confirm IsInvoiced = true when passing exact same InvoiceNumber -> 200 OK
+        var confirmSameRes = Assert.IsType<OkObjectResult>((await confirmOnlyCtrl.UpdateInvoice(
+            created.Id, new UpdateImportInvoiceRequest("HD-CONF-001", true), CancellationToken.None)).Result);
+        var confirmedSameDto = Assert.IsType<ImportDto>(confirmSameRes.Value);
+        Assert.True(confirmedSameDto.IsInvoiced);
+        Assert.Equal("HD-CONF-001", confirmedSameDto.InvoiceNumber);
     }
 
     [Fact]

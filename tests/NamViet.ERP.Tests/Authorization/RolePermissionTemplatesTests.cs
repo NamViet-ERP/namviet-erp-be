@@ -216,15 +216,22 @@ public class RolePermissionTemplatesTests
     public void AccountantRole_has_import_invoice_and_report_export_while_WarehouseRole_does_not_have_invoice_or_prices()
     {
         Assert.True(PermissionCatalog.IsValid("wms.imports.invoice"));
+        Assert.True(PermissionCatalog.IsValid("wms.imports.invoice_confirm"));
         Assert.True(PermissionCatalog.IsValid("wms.reports.export"));
 
         var accountant = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.AccountantRole);
         Assert.Contains("wms.imports.invoice", accountant);
+        Assert.Contains("wms.imports.invoice_confirm", accountant);
         Assert.Contains("wms.reports.export", accountant);
         Assert.Contains("wms.prices.view", accountant);
 
         var warehouse = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.WarehouseRole);
         Assert.DoesNotContain("wms.imports.invoice", warehouse);
+        Assert.DoesNotContain("wms.imports.invoice_confirm", warehouse);
         Assert.DoesNotContain("wms.prices.view", warehouse);
+
+        var admin = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.AdminRole);
+        Assert.Contains("wms.imports.invoice", admin);
+        Assert.Contains("wms.imports.invoice_confirm", admin);
     }
 }

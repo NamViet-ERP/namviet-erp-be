@@ -307,6 +307,7 @@ public static class RolePermissionTemplates
         ..PurchasingViewOnlyPermissions,
         ..WmsViewOnlyPermissions,
         "wms.imports.invoice",
+        "wms.imports.invoice_confirm",
         "wms.reports.export",
     ];
 

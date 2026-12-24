@@ -534,12 +534,13 @@ public sealed class ImportApplicationService(
         if (normalizedInvoice is { Length: > 100 })
             throw new DomainRuleException("Số hóa đơn không được vượt quá 100 ký tự.");
 
-        if (request.IsInvoiced && string.IsNullOrWhiteSpace(normalizedInvoice))
+        var targetIsInvoiced = request.IsInvoiced ?? t.IsInvoiced;
+        if (targetIsInvoiced && string.IsNullOrWhiteSpace(normalizedInvoice))
             throw new DomainRuleException("Vui lòng nhập số hóa đơn trước khi xác nhận đã xuất hóa đơn.");
 
         t.InvoiceNumber = normalizedInvoice;
-        t.IsInvoiced = request.IsInvoiced;
-        if (request.IsInvoiced)
+        t.IsInvoiced = targetIsInvoiced;
+        if (targetIsInvoiced)
         {
             t.InvoicedById = currentUser.Id;
             t.InvoicedByName = currentUser.Name;

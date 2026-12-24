@@ -52,7 +52,7 @@ public record ImportDto(
     string? InvoicedBy = null,
     string? InvoicedAt = null);
 
-public record UpdateImportInvoiceRequest(string? InvoiceNumber, bool IsInvoiced);
+public record UpdateImportInvoiceRequest(string? InvoiceNumber, bool? IsInvoiced = null);
 
 public record ApproveImportLineSettlementRequest(
     int LineId,

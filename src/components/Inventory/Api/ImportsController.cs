@@ -307,18 +307,56 @@ public class ImportsController(
     }
 
     [HttpPut("{id}/invoice")]
-    [RequirePermission("wms.imports.invoice")]
-    public Task<ActionResult<ImportDto>> UpdateInvoice(
+    [RequireAnyPermission("wms.imports.invoice", "wms.imports.invoice_confirm")]
+    public async Task<ActionResult<ImportDto>> UpdateInvoice(
         string id,
         [FromBody] UpdateImportInvoiceRequest request,
-        CancellationToken ct) =>
-        WmsVoucherControllerResponses.ExecuteAsync(
+        CancellationToken ct)
+    {
+        var existing = await imports.GetByIdAsync(id, ct);
+        if (existing is null)
+            return NotFound();
+
+        var targetIsInvoiced = request.IsInvoiced ?? existing.IsInvoiced;
+        var rawNextNumber = request.InvoiceNumber;
+
+        if (HasCallerIdentity())
+        {
+            var canEditNumber = HasPermissionOrAdmin("wms.imports.invoice");
+            var canConfirm = HasPermissionOrAdmin("wms.imports.invoice_confirm");
+            if (!canEditNumber && !canConfirm)
+                return Forbid();
+
+            rawNextNumber = (!canEditNumber && request.InvoiceNumber is null)
+                ? existing.InvoiceNumber
+                : request.InvoiceNumber;
+
+            var normalizedCurrent = string.IsNullOrWhiteSpace(existing.InvoiceNumber)
+                ? null
+                : existing.InvoiceNumber.Trim();
+            var normalizedNext = string.IsNullOrWhiteSpace(rawNextNumber)
+                ? null
+                : rawNextNumber.Trim();
+            var invoiceNumberChanged = !string.Equals(normalizedNext, normalizedCurrent, StringComparison.Ordinal);
+            var isInvoicedChanged = targetIsInvoiced != existing.IsInvoiced;
+
+            if (isInvoicedChanged && !canConfirm)
+                return Forbid();
+            if (invoiceNumberChanged && !canEditNumber)
+                return Forbid();
+            if (existing.IsInvoiced && invoiceNumberChanged && !canConfirm)
+                return Forbid();
+        }
+
+        var normalizedRequest = new UpdateImportInvoiceRequest(rawNextNumber, targetIsInvoiced);
+        return await WmsVoucherControllerResponses.ExecuteAsync(
             async () =>
             {
-                var updated = await imports.UpdateInvoiceAsync(id, request, ct);
+                var updated = await imports.UpdateInvoiceAsync(id, normalizedRequest, ct);
                 return updated is null ? null : MaskImportPrices(updated);
             },
             ct);
+    }
 
     [HttpPost("{id}/unapprove")]
     [RequireAnyPermission("wms.imports.unapprove", "wms.imports.approve", "wms.exports.unapprove", "wms.exports.approve")]
