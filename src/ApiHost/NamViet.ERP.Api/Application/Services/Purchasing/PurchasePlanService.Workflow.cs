@@ -235,8 +235,8 @@ public sealed partial class PurchasePlanService
         if (!string.IsNullOrWhiteSpace(plan.SupersededByPlanCode))
             throw new PurchasingConflictException("Không thể hủy duyệt KHMH đã bị thay thế bởi phiên bản điều chỉnh mới hơn.");
 
-        if (plan.Lines.Any(l => l.FactoryIssuedQty > 0))
-            throw new PurchasingConflictException("Không thể hủy duyệt KHMH đã có dòng cấp vật tư từ kho nhà máy.");
+        if (plan.Lines.Any(l => l.FactoryIssuedQty > 0 || l.GeneralIssuedQty > 0))
+            throw new PurchasingConflictException("Không thể hủy duyệt KHMH đã có dòng cấp vật tư từ Kho vật tư phụ hoặc Kho tồn.");
 
         var hasActivePo = await db.PurchaseOrders.AsNoTracking()
             .AnyAsync(o => o.PlanCode == code && o.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled, ct);
@@ -285,14 +285,15 @@ public sealed partial class PurchasePlanService
         foreach (var oldLine in oldPlan.Lines)
         {
             revLineBySourceId.TryGetValue(oldLine.Id, out var revLine);
-            if (oldLine.OrderedQty > 0)
+            var oldCommitted = oldLine.OrderedQty + oldLine.FactoryIssuedQty + oldLine.GeneralIssuedQty;
+            if (oldCommitted > 0)
             {
                 if (revLine is null)
                     throw new PurchasingConflictException(
-                        $"Dòng '{oldLine.ProductName}' đã đặt mua ({oldLine.OrderedQty:G29} {oldLine.Unit}) trên bản đang chạy, không thể duyệt bản điều chỉnh đã xóa dòng này.");
-                if (revLine.Quantity < oldLine.OrderedQty)
+                        $"Dòng '{oldLine.ProductName}' đã đặt mua hoặc cấp kho ({oldCommitted:G29} {oldLine.Unit}) trên bản đang chạy, không thể duyệt bản điều chỉnh đã xóa dòng này.");
+                if (revLine.Quantity < oldCommitted)
                     throw new PurchasingConflictException(
-                        $"Dòng '{oldLine.ProductName}' đã đặt mua {oldLine.OrderedQty:G29} {oldLine.Unit} trên bản đang chạy, số lượng điều chỉnh ({revLine.Quantity:G29}) không được nhỏ hơn số lượng đã đặt.");
+                        $"Dòng '{oldLine.ProductName}' đã đặt mua hoặc cấp kho {oldCommitted:G29} {oldLine.Unit} trên bản đang chạy, số lượng điều chỉnh ({revLine.Quantity:G29}) không được nhỏ hơn số lượng đã sử dụng.");
             }
 
             if (revLine is not null)

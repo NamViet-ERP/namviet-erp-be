@@ -225,7 +225,8 @@ public class AdminUnapproveWmsTests : IDisposable
         string? project,
         string? toProject,
         int? planLineId = null,
-        bool isFactoryDirect = false) =>
+        bool isFactoryDirect = false,
+        string? exportPurpose = null) =>
         new(
             VoucherCode: "",
             Date: "01/04/2026",
@@ -237,7 +238,8 @@ public class AdminUnapproveWmsTests : IDisposable
             Note: "",
             Project: project,
             ToProject: toProject,
-            IsFactoryDirectIssue: isFactoryDirect);
+            IsFactoryDirectIssue: isFactoryDirect,
+            ExportPurpose: exportPurpose);
 
     private static CreateExportReturnDto MakeExportReturnDto(string sourceExportId, decimal qty, string project = "DA-1") =>
         new(
@@ -303,35 +305,68 @@ public class AdminUnapproveWmsTests : IDisposable
     [Fact]
     public async Task Import_Unapprove_DirectProcurementFromGeneralWarehouse_ReversesAllAndRevertsLinkedExport()
     {
+        // Historical IssueFromGeneralWarehouse=true approved voucher seeded directly
+        // (new IssueFromGeneralWarehouse=true creation is rejected in favor of Kho ton -> Kho du an transfer).
+        var impId = Guid.NewGuid();
+        const string impCode = "NK-HIST-GEN-1";
+        const string expCode = "XK-HIST-GEN-1";
+        var approvedAt = DateTime.UtcNow;
+
         _db.WarehouseInventories.Add(new WarehouseInventory
         {
             WarehouseId = WmsWarehouseIds.General,
             MaterialCode = "MAT-001",
-            Qty = 20m,
+            Qty = 15m,
         });
+        _db.ProjectInventories.Add(new ProjectInventory
+        {
+            ProjectCode = "DA-1",
+            MaterialCode = "MAT-001",
+            ActualImportQty = 5m,
+            ActualExportQty = 5m,
+        });
+        _db.WarehouseTransactions.AddRange(
+            new WarehouseTransaction
+            {
+                Id = impId,
+                TicketCode = impCode,
+                TransactionType = TransactionType.Import,
+                WarehouseId = WmsWarehouseIds.General,
+                BeneficiaryProjectCode = "DA-1",
+                IsDirectProcurement = true,
+                LinkedTicketCode = expCode,
+                ApprovalStatus = ApprovalStatus.Approved,
+                WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Approved,
+                ApprovedAt = approvedAt,
+                CreatedById = _user.Id,
+                CreatedByName = _user.Name,
+                Items = [new WarehouseTransactionItem { TicketCode = impCode, MaterialCode = "MAT-001", Quantity = 5m, UnitPrice = 1000m }],
+            },
+            new WarehouseTransaction
+            {
+                Id = Guid.NewGuid(),
+                TicketCode = expCode,
+                TransactionType = TransactionType.Export,
+                WarehouseId = "DA-1",
+                ProjectCode = "DA-1",
+                LinkedTicketCode = impCode,
+                ApprovalStatus = ApprovalStatus.Approved,
+                WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Approved,
+                ApprovedAt = approvedAt,
+                CreatedById = _user.Id,
+                CreatedByName = _user.Name,
+                Items = [new WarehouseTransactionItem { TicketCode = expCode, MaterialCode = "MAT-001", Quantity = 5m, UnitPrice = 1000m }],
+            });
         await _db.SaveChangesAsync();
 
-        var imp = await _imports.CreateAsync(MakeImportDto(5m, isDirect: true, issueFromGeneral: true));
-        await SeedImportEvidenceAsync(imp.Id);
-        await _imports.ApproveAsync(imp.Id);
-
-        var whAfterApprove = await _db.WarehouseInventories.AsNoTracking()
-            .FirstAsync(w => w.WarehouseId == WmsWarehouseIds.General && w.MaterialCode == "MAT-001");
-        Assert.Equal(15m, whAfterApprove.Qty);
-
-        var importEntity = await _db.WarehouseTransactions.AsNoTracking().FirstAsync(t => t.TicketCode == imp.VoucherCode);
-        var linkedExportCode = importEntity.LinkedTicketCode!;
-        var linkedExportBefore = await _db.WarehouseTransactions.AsNoTracking().FirstAsync(t => t.TicketCode == linkedExportCode);
-        Assert.Equal(ApprovalStatus.Approved, linkedExportBefore.ApprovalStatus);
-
-        var unapproved = await _imports.UnapproveAsync(imp.Id);
+        var unapproved = await _imports.UnapproveAsync(impId.ToString());
         Assert.Equal("pending", unapproved!.Status);
 
         var whAfterUnapprove = await _db.WarehouseInventories.AsNoTracking()
             .FirstAsync(w => w.WarehouseId == WmsWarehouseIds.General && w.MaterialCode == "MAT-001");
         Assert.Equal(20m, whAfterUnapprove.Qty);
 
-        var linkedExportAfter = await _db.WarehouseTransactions.AsNoTracking().FirstAsync(t => t.TicketCode == linkedExportCode);
+        var linkedExportAfter = await _db.WarehouseTransactions.AsNoTracking().FirstAsync(t => t.TicketCode == expCode);
         Assert.Equal(ApprovalStatus.Pending, linkedExportAfter.ApprovalStatus);
         Assert.Null(linkedExportAfter.ApprovedAt);
 
@@ -562,7 +597,7 @@ public class AdminUnapproveWmsTests : IDisposable
         });
         await _db.SaveChangesAsync();
 
-        var tr = await _transfers.CreateAsync(MakeTransferDto(6m, WmsWarehouseIds.Factory, "", null, "DA-1", plan.Lines[0].Id, false));
+        var tr = await _transfers.CreateAsync(MakeTransferDto(6m, WmsWarehouseIds.Factory, "", null, "DA-1", plan.Lines[0].Id, false, FactoryExportPurposes.Manufacture));
         await _transfers.ApproveAsync(tr.Id);
 
         Assert.Equal(14m, await _inventory.GetAvailableQtyAsync(WmsWarehouseIds.Factory, "MAT-001"));
@@ -614,7 +649,7 @@ public class AdminUnapproveWmsTests : IDisposable
         {
             WarehouseId = WmsWarehouseIds.Factory,
             MaterialCode = "MAT-001",
-            Qty = 20m,
+            Qty = 16m,
         });
         _db.WarehouseTransactions.Add(new WarehouseTransaction
         {
@@ -632,17 +667,37 @@ public class AdminUnapproveWmsTests : IDisposable
             ProjectCode = "DA-1",
             MaterialCode = "MAT-001",
             QuotaQty = 10m,
-            IssuedQty = 0m,
+            IssuedQty = 4m,
+        });
+        var planLineEntity = await _db.PurchasePlanLines.FirstAsync(l => l.Id == plan.Lines[0].Id);
+        planLineEntity.FactoryIssuedQty = 4m;
+
+        // Seed historical IsFactoryDirectIssue=true transfer directly to verify backwards-compatible unapprove
+        var trId = Guid.NewGuid();
+        const string trCode = "KC-HIST-FAC-DIR";
+        _db.WarehouseTransactions.Add(new WarehouseTransaction
+        {
+            Id = trId,
+            TicketCode = trCode,
+            TransactionType = TransactionType.Transfer,
+            FromWarehouseId = WmsWarehouseIds.Factory,
+            ToWarehouseId = "DA-1",
+            BeneficiaryProjectCode = "DA-1",
+            IsFactoryDirectIssue = true,
+            ExportPurpose = FactoryExportPurposes.Manufacture,
+            ApprovalStatus = ApprovalStatus.Approved,
+            WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Approved,
+            ApprovedAt = DateTime.UtcNow,
+            CreatedById = _user.Id,
+            CreatedByName = _user.Name,
+            Items = [new WarehouseTransactionItem { TicketCode = trCode, MaterialCode = "MAT-001", Quantity = 4m, UnitPrice = 500m, PurchasePlanLineId = plan.Lines[0].Id }],
         });
         await _db.SaveChangesAsync();
-
-        var tr = await _transfers.CreateAsync(MakeTransferDto(4m, WmsWarehouseIds.Factory, "", null, "DA-1", plan.Lines[0].Id, true));
-        await _transfers.ApproveAsync(tr.Id);
 
         Assert.Equal(16m, await _inventory.GetAvailableQtyAsync(WmsWarehouseIds.Factory, "MAT-001"));
         Assert.Equal(0m, await _inventory.GetProjectAvailableQtyAsync("DA-1", "MAT-001"));
 
-        var unapproved = await _transfers.UnapproveAsync(tr.Id);
+        var unapproved = await _transfers.UnapproveAsync(trId.ToString());
         Assert.Equal("pending", unapproved!.Status);
         Assert.Equal(20m, await _inventory.GetAvailableQtyAsync(WmsWarehouseIds.Factory, "MAT-001"));
         Assert.Equal(0m, (await _db.PurchasePlanLines.AsNoTracking().FirstAsync(l => l.Id == plan.Lines[0].Id)).FactoryIssuedQty);

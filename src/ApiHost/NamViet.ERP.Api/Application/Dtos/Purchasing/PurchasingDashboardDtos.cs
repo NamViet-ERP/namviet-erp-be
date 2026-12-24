@@ -55,7 +55,7 @@ public record FactoryStockItemDto(
     string Unit,
     decimal ActualQty,
     decimal AvailableQty,
-    decimal Wac3Price,
+    decimal LatestPrice,
     decimal TotalValue);
 
 public record FactoryProjectPlanLineDto(
@@ -70,4 +70,36 @@ public record FactoryProjectPlanLineDto(
     decimal FactoryIssuedQty,
     decimal RemainingOrderableQty,
     decimal FactoryAvailableQty,
-    decimal FactoryWac3Price);
+    decimal FactoryLatestPrice,
+    string PlanKind = "plan",
+    decimal GeneralIssuedQty = 0m,
+    decimal AvailableQty = 0m,
+    decimal UnitPrice = 0m);
+
+public record FactoryProjectExportRowDto(
+    string ProjectCode,
+    string ProjectName,
+    string MaterialCode,
+    string MaterialName,
+    string Unit,
+    string? ExportPurpose,
+    string? ExportPurposeLabel,
+    decimal TotalQty,
+    decimal UnitPrice,
+    decimal TotalValue,
+    int VoucherCount);
+
+public record FactoryProjectExportProjectSummaryDto(
+    string ProjectCode,
+    string ProjectName,
+    decimal TotalQty,
+    decimal ManufactureQty,
+    decimal InstallationQty,
+    decimal TotalValue,
+    int VoucherCount);
+
+public record FactoryProjectExportsReportDto(
+    IReadOnlyList<FactoryProjectExportRowDto> Rows,
+    IReadOnlyList<FactoryProjectExportProjectSummaryDto> Projects,
+    decimal GrandTotalQty,
+    decimal GrandTotalValue);

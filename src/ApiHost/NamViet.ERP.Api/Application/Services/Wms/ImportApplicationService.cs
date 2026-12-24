@@ -49,6 +49,10 @@ public interface IImportApplicationService
         string id,
         string? evaluation,
         CancellationToken ct = default);
+    Task<ImportDto?> UpdateInvoiceAsync(
+        string id,
+        UpdateImportInvoiceRequest request,
+        CancellationToken ct = default);
     Task<ImportAttachmentDto?> UploadAttachmentAsync(
         string id,
         string kind,
@@ -115,7 +119,7 @@ public sealed class ImportApplicationService(
                 : dto.VoucherCode;
 
             var transaction = BuildTransaction(dto, ticketCode, approvalStatus);
-            transaction.WarehouseId = await ResolveImportWarehouseIdAsync(dto, ct);
+            transaction.WarehouseId = ResolveImportWarehouseId(dto);
             await ValidateAndSnapshotItemsAsync(transaction.Items, ct);
             if (PurchaseOrderReceiptService.SettlesPurchaseOrder(transaction))
                 await poReceipt.EnsureImportLinesWithinPoAvailabilityAsync(transaction, ct);
@@ -166,7 +170,7 @@ public sealed class ImportApplicationService(
             await inventory.CancelProjectImportPlannedAsync(t, ct);
         }
 
-        t.WarehouseId = await ResolveImportWarehouseIdAsync(dto, ct);
+        t.WarehouseId = ResolveImportWarehouseId(dto);
         t.ReferenceCode = dto.ReferenceCode;
         if (!string.IsNullOrWhiteSpace(dto.PlanCode))
             t.PurchasePlanCode = dto.PlanCode.Trim();
@@ -296,8 +300,7 @@ public sealed class ImportApplicationService(
             item.Quantity = item.AcceptedQty ?? planned;
         }
 
-        var canViewPrices = currentUser.IsInRole(RolePermissionTemplates.AdminRole)
-            || currentUser.HasPermission("wms.prices.view");
+        var canViewPrices = PriceVisibility.CanViewPrices(currentUser);
         await projectBudget.EnsureImportApprovalWithinBudgetAsync(
             t,
             confirmOverBudget: confirmOverBudget || !canViewPrices,
@@ -515,6 +518,45 @@ public sealed class ImportApplicationService(
         return WmsMapper.ToImport(t);
     }
 
+    public async Task<ImportDto?> UpdateInvoiceAsync(
+        string id,
+        UpdateImportInvoiceRequest request,
+        CancellationToken ct = default)
+    {
+        var t = await FindImportAsync(id, ct);
+        if (t is null) return null;
+        if (t.ApprovalStatus != ApprovalStatus.Approved)
+            throw new DomainRuleException("Chỉ phiếu nhập đã duyệt thực tế mới được cập nhật hóa đơn.");
+
+        var normalizedInvoice = string.IsNullOrWhiteSpace(request.InvoiceNumber)
+            ? null
+            : request.InvoiceNumber.Trim();
+        if (normalizedInvoice is { Length: > 100 })
+            throw new DomainRuleException("Số hóa đơn không được vượt quá 100 ký tự.");
+
+        if (request.IsInvoiced && string.IsNullOrWhiteSpace(normalizedInvoice))
+            throw new DomainRuleException("Vui lòng nhập số hóa đơn trước khi xác nhận đã xuất hóa đơn.");
+
+        t.InvoiceNumber = normalizedInvoice;
+        t.IsInvoiced = request.IsInvoiced;
+        if (request.IsInvoiced)
+        {
+            t.InvoicedById = currentUser.Id;
+            t.InvoicedByName = currentUser.Name;
+            t.InvoicedAt = DateTime.UtcNow;
+        }
+        else
+        {
+            t.InvoicedById = null;
+            t.InvoicedByName = null;
+            t.InvoicedAt = null;
+        }
+        t.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        return WmsMapper.ToImport(t);
+    }
+
     public async Task<ImportAttachmentDto?> UploadAttachmentAsync(
         string id,
         string kind,
@@ -602,22 +644,19 @@ public sealed class ImportApplicationService(
         CancellationToken ct = default)
     {
         var issueFromGeneral = request?.IssueFromGeneralWarehouse ?? false;
-        var isDirect = request?.IsDirectProcurement ?? false;
-        if (issueFromGeneral && !isDirect)
-            throw new DomainRuleException("Cấp từ kho trung tâm chỉ dùng cho xuất thẳng công trường.");
-        if (issueFromGeneral && (request?.Items is null || request.Items.Count == 0))
-            throw new DomainRuleException("Chọn ít nhất một dòng vật tư khi cấp từ kho trung tâm.");
+        if (issueFromGeneral)
+            throw new DomainRuleException(
+                "Không cho phép cấp từ Kho tồn trên PO xuất thẳng. Vui lòng lập phiếu Chuyển kho (Kho tồn → Kho dự án).");
 
+        var isDirect = request?.IsDirectProcurement ?? false;
         var dto = await poReceipt.BuildImportDraftFromPoAsync(
             poCode,
             request?.Items,
             isDirect,
-            ignorePoAvailability: issueFromGeneral,
+            ignorePoAvailability: false,
             ct);
-        if (string.IsNullOrWhiteSpace(dto.Project) && !string.IsNullOrWhiteSpace(dto.WarehouseId) && (isDirect || issueFromGeneral))
-            throw new PurchasingConflictException("Đơn mua hàng kho nhà máy chỉ hỗ trợ nhập về kho nhà máy, không hỗ trợ xuất thẳng dự án.");
-        if (issueFromGeneral)
-            dto = dto with { IssueFromGeneralWarehouse = true, IsDirectProcurement = true };
+        if (string.IsNullOrWhiteSpace(dto.Project) && !string.IsNullOrWhiteSpace(dto.WarehouseId) && isDirect)
+            throw new PurchasingConflictException("Đơn mua hàng Kho vật tư phụ chỉ hỗ trợ nhập về Kho vật tư phụ, không hỗ trợ xuất thẳng dự án.");
         return await CreateAsync(dto, ct);
     }
 
@@ -803,14 +842,11 @@ public sealed class ImportApplicationService(
     private static bool HasPlannedInventory(ApprovalStatus status) =>
         status is ApprovalStatus.Draft or ApprovalStatus.Pending;
 
-    private async Task<string> ResolveImportWarehouseIdAsync(CreateImportDto dto, CancellationToken ct)
+    private static string ResolveImportWarehouseId(CreateImportDto dto)
     {
         if (dto.IssueFromGeneralWarehouse)
-        {
-            if (!(dto.IsDirectProcurement ?? false))
-                throw new DomainRuleException("Cấp từ kho trung tâm chỉ dùng cho xuất thẳng công trường.");
-            return await inventory.GetGeneralWarehouseIdAsync(ct);
-        }
+            throw new DomainRuleException(
+                "Không cho phép cấp từ Kho tồn trên phiếu nhập xuất thẳng. Vui lòng lập phiếu Chuyển kho (Kho tồn → Kho dự án).");
 
         return dto.WarehouseId ?? "";
     }

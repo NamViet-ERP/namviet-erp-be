@@ -1,12 +1,15 @@
 using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Dtos.Wms;
+using NamViet.ERP.Api.Application.Services.Purchasing;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Authorization;
 using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
@@ -20,7 +23,8 @@ public class TransfersController(
     IValidator<CreateTransferDto> createValidator,
     ProjectWarehouseAccessService projectAccess,
     WarehouseDbContext? db = null,
-    ICurrentUser? currentUser = null) : ControllerBase
+    ICurrentUser? currentUser = null,
+    IPurchasingDashboardService? purchasingDashboard = null) : ControllerBase
 {
     /// <summary>Thủ kho chỉ thao tác trên dự án được gán: kiểm tra cả kho nguồn lẫn kho đích.</summary>
     private async Task EnsureCanOperateAsync(string? project, string? toProject, CancellationToken ct)
@@ -31,13 +35,34 @@ public class TransfersController(
             await projectAccess.EnsureCanOperateOnProjectAsync(toProject, ct);
     }
 
+    private bool CanViewPrices => User is not null
+        ? PriceVisibility.CanViewPrices(User)
+        : (currentUser is not null && PriceVisibility.CanViewPrices(currentUser));
+
+    private TransferDto MaskTransferPrices(TransferDto dto)
+    {
+        if (CanViewPrices)
+            return dto;
+
+        return dto with
+        {
+            TotalAmount = 0m,
+            Items = dto.Items
+                .Select(i => i with { UnitPrice = 0m, TotalAmount = 0m })
+                .ToList(),
+        };
+    }
+
     [HttpGet]
     [RequirePermission("wms.transfers.view:all")]
     public async Task<ActionResult<List<TransferDto>>> List(
         [FromQuery] DateOnly? dateFrom,
         [FromQuery] DateOnly? dateTo,
-        CancellationToken ct) =>
-        Ok(await transfers.ListAsync(dateFrom, dateTo, ct));
+        CancellationToken ct)
+    {
+        var rows = await transfers.ListAsync(dateFrom, dateTo, ct);
+        return Ok(rows.Select(MaskTransferPrices).ToList());
+    }
 
     [HttpGet("export")]
     [RequirePermission("wms.transfers.view:all")]
@@ -57,7 +82,8 @@ public class TransfersController(
             row => row.FromWarehouseName,
             row => row.ToWarehouseName,
             row => row.Project,
-            row => row.ToProject);
+            row => row.ToProject,
+            row => row.ExportPurposeLabel);
 
         var bytes = voucherExport.BuildTransferWorkbook(items);
         return File(
@@ -66,12 +92,26 @@ public class TransfersController(
             $"phieu-chuyen-{DateTime.UtcNow:yyyyMMdd-HHmm}.xlsx");
     }
 
+    [HttpGet("/api/warehouse/transfers/project-plan-lines/{projectCode}")]
+    [RequireAnyPermission("wms.transfers.create", "wms.transfers.view:all", "purchasing.factory.view", "purchasing.plans.view")]
+    public async Task<ActionResult<IReadOnlyList<FactoryProjectPlanLineDto>>> GetProjectPlanLines(
+        string projectCode,
+        [FromQuery] string warehouseScope = "factory",
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(projectCode))
+            return BadRequest("projectCode là bắt buộc.");
+        ArgumentNullException.ThrowIfNull(purchasingDashboard);
+        return Ok(await purchasingDashboard.GetFactoryProjectPlanLinesAsync(
+            projectCode.Trim(), PriceVisibility.CanViewPrices(User), warehouseScope, ct));
+    }
+
     [HttpGet("{id}")]
     [RequirePermission("wms.transfers.view:all")]
     public async Task<ActionResult<TransferDto>> GetById(string id, CancellationToken ct)
     {
         var item = await transfers.GetByIdAsync(id, ct);
-        return item is null ? NotFound() : Ok(item);
+        return item is null ? NotFound() : Ok(MaskTransferPrices(item));
     }
 
     [HttpPost]
@@ -84,7 +124,8 @@ public class TransfersController(
         try
         {
             await EnsureCanOperateAsync(dto.Project, dto.ToProject, ct);
-            return await WmsVoucherControllerResponses.ExecuteRequiredAsync(() => transfers.CreateAsync(dto, ct), ct);
+            return await WmsVoucherControllerResponses.ExecuteRequiredAsync(
+                async () => MaskTransferPrices(await transfers.CreateAsync(dto, ct)), ct);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -102,7 +143,12 @@ public class TransfersController(
         try
         {
             await EnsureCanOperateAsync(dto.Project, dto.ToProject, ct);
-            return await WmsVoucherControllerResponses.ExecuteAsync(() => transfers.UpdateAsync(id, dto, ct), ct);
+            return await WmsVoucherControllerResponses.ExecuteAsync(
+                async () =>
+                {
+                    var updated = await transfers.UpdateAsync(id, dto, ct);
+                    return updated is null ? null : MaskTransferPrices(updated);
+                }, ct);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -124,7 +170,12 @@ public class TransfersController(
         {
             return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
-        return await WmsVoucherControllerResponses.ExecuteAsync(() => transfers.ApproveAsync(id, ct), ct);
+        return await WmsVoucherControllerResponses.ExecuteAsync(
+            async () =>
+            {
+                var approved = await transfers.ApproveAsync(id, ct);
+                return approved is null ? null : MaskTransferPrices(approved);
+            }, ct);
     }
 
     [HttpPost("{id}/unapprove")]
@@ -133,13 +184,23 @@ public class TransfersController(
     {
         if (!AdminRoleCheck.IsAdmin(currentUser, User))
             return Forbid();
-        return await WmsVoucherControllerResponses.ExecuteAsync(() => transfers.UnapproveAsync(id, ct), ct);
+        return await WmsVoucherControllerResponses.ExecuteAsync(
+            async () =>
+            {
+                var unapproved = await transfers.UnapproveAsync(id, ct);
+                return unapproved is null ? null : MaskTransferPrices(unapproved);
+            }, ct);
     }
 
     [HttpPost("{id}/submit")]
     [RequirePermission("wms.transfers.create")]
     public Task<ActionResult<TransferDto>> Submit(string id, CancellationToken ct) =>
-        WmsVoucherControllerResponses.ExecuteAsync(() => transfers.SubmitAsync(id, ct), ct);
+        WmsVoucherControllerResponses.ExecuteAsync(
+            async () =>
+            {
+                var submitted = await transfers.SubmitAsync(id, ct);
+                return submitted is null ? null : MaskTransferPrices(submitted);
+            }, ct);
 
     [HttpDelete("clear-all")]
     [RequirePermission("wms.transfers.create")]

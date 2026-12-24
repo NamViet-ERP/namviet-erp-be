@@ -292,7 +292,7 @@ public sealed class PurchaseOrderReceiptService(
         var actionLabel = isDirectProcurement
             ? "Xuất thẳng công trường từ"
             : isFactoryPo
-                ? "Nhập kho nhà máy từ"
+                ? "Nhập Kho vật tư phụ từ"
                 : "Nhập kho từ";
         var planNote = $"{actionLabel} {poLabel}{planSuffix}";
 

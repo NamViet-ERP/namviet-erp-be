@@ -461,13 +461,13 @@ public class StocktakesController(
         {
             await Inventory.EnsureGeneralWarehouseAsync(generalId, ct);
             var wh = await db.WmsWarehouses.AsNoTracking().FirstOrDefaultAsync(w => w.Id == generalId, ct);
-            return (generalId, wh?.Name ?? "Kho vật tư chính (Kho trung tâm)");
+            return (generalId, wh?.Name ?? "Kho tồn");
         }
 
         var factoryId = await Inventory.GetFactoryWarehouseIdAsync(ct);
         await Inventory.EnsureFactoryWarehouseAsync(factoryId, ct);
         var factoryWh = await db.WmsWarehouses.AsNoTracking().FirstOrDefaultAsync(w => w.Id == factoryId, ct);
-        return (factoryId, factoryWh?.Name ?? "Kho vật tư phụ (Kho Nhà máy)");
+        return (factoryId, factoryWh?.Name ?? "Kho vật tư phụ");
     }
 
     private async Task<Stocktake?> FindAsync(string id, CancellationToken ct) =>

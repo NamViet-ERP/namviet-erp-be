@@ -124,7 +124,7 @@ public class PurchaseOrderReceiptServiceTests : IDisposable
         await _db.SaveChangesAsync();
 
         var factoryDto = await _receipt.BuildImportDraftFromPoAsync(projectOrder.Code);
-        Assert.Equal($"Nhập kho nhà máy từ {projectOrder.Code} | {projectOrder.PlanCode}", factoryDto.Note);
+        Assert.Equal($"Nhập Kho vật tư phụ từ {projectOrder.Code} | {projectOrder.PlanCode}", factoryDto.Note);
         Assert.DoesNotContain("PO PO-", factoryDto.Note);
         Assert.DoesNotContain("KHMH KHMH-", factoryDto.Note);
     }
@@ -603,8 +603,8 @@ public class PurchaseOrderReceiptServiceTests : IDisposable
         Assert.Equal(128_091_684.00m, approved!.TotalValue);
         Assert.Equal(2434m, Assert.Single(approved.Items).KgPerUnit);
 
-        var wac3 = await inventory.GetFactoryWac3LotsAsync("VT-ONG");
-        Assert.Equal(2434m * 26313m, wac3);
+        var latestPrice = await inventory.GetFactoryLatestImportPriceAsync("VT-ONG");
+        Assert.Equal(2434m * 26313m, latestPrice);
     }
 
     [Fact]

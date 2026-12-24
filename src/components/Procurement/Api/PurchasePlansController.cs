@@ -118,7 +118,7 @@ public class PurchasePlansController(
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var lineUsedPlanCodes = (await db.PurchasePlanLines
-            .Where(l => l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0)
+            .Where(l => l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0 || l.GeneralIssuedQty > 0)
             .Select(l => l.PlanCode)
             .Distinct()
             .ToListAsync(ct))

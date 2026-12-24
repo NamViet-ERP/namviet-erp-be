@@ -59,6 +59,7 @@ public sealed partial class PurchasePlanService
             ReceivedQty = preserveExecution ? src.ReceivedQty : 0,
             DefectQty = preserveExecution ? src.DefectQty : 0,
             FactoryIssuedQty = preserveExecution ? src.FactoryIssuedQty : 0,
+            GeneralIssuedQty = preserveExecution ? src.GeneralIssuedQty : 0,
         };
         foreach (var q in src.Quotes.OrderBy(x => x.SortOrder))
         {
@@ -88,6 +89,7 @@ public sealed partial class PurchasePlanService
         target.ReceivedQty = source.ReceivedQty;
         target.DefectQty = source.DefectQty;
         target.FactoryIssuedQty = source.FactoryIssuedQty;
+        target.GeneralIssuedQty = source.GeneralIssuedQty;
         target.OrderedDate = source.OrderedDate;
         target.ActualReceiptDate = source.ActualReceiptDate;
         target.PurchaseStatus = source.PurchaseStatus;
@@ -257,7 +259,7 @@ public sealed partial class PurchasePlanService
 
         var lineUsed = await db.PurchasePlanLines.AsNoTracking()
             .Where(l => codes.Contains(l.PlanCode)
-                        && (l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0))
+                        && (l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0 || l.GeneralIssuedQty > 0))
             .Select(l => l.PlanCode)
             .Distinct()
             .ToListAsync(ct);

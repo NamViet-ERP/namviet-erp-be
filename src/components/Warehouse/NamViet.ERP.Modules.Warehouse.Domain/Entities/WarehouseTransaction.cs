@@ -37,6 +37,12 @@ public class WarehouseTransaction : BaseEntity
     public WarehouseKeeperApprovalStatus WarehouseApprovalStatus { get; set; } = WarehouseKeeperApprovalStatus.Pending;
     public bool IsDirectProcurement { get; set; }
     public bool IsFactoryDirectIssue { get; set; }
+    /// <summary>Mục đích xuất từ Kho vật tư phụ: che_tao (CHẾ TẠO) | lap_dat (LẮP ĐẶT).</summary>
+    public string? ExportPurpose { get; set; }
+    public bool IsInvoiced { get; set; }
+    public Guid? InvoicedById { get; set; }
+    public string? InvoicedByName { get; set; }
+    public DateTime? InvoicedAt { get; set; }
     public string? BeneficiaryProjectCode { get; set; }
     public string? SupplierName { get; set; }
     public string? ReceiptEvaluation { get; set; }

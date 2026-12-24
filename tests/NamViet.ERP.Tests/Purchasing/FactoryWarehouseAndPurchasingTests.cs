@@ -159,8 +159,8 @@ public class FactoryWarehouseAndPurchasingTests : IDisposable
 
         var wh = await _db.WmsWarehouses.SingleAsync(w => w.Id == WmsWarehouseIds.Factory);
         Assert.Equal("KHO-NHA-MAY", wh.Code);
-        Assert.Equal("Kho Nhà máy (Vật tư phụ)", wh.Name);
-        Assert.Equal("Kho nhà máy", wh.Group);
+        Assert.Equal("Kho vật tư phụ", wh.Name);
+        Assert.Equal("Kho vật tư phụ", wh.Group);
         Assert.Equal("active", wh.Status);
     }
 
@@ -222,30 +222,28 @@ public class FactoryWarehouseAndPurchasingTests : IDisposable
 
         var ex = await Assert.ThrowsAsync<DomainRuleException>(() =>
             _inventory.ApplyApprovedImportAsync(generalNoProject));
-        Assert.Equal("Phiếu nhập phải gắn kho dự án. Nhập kho không cộng tồn kho trung tâm.", ex.Message);
+        Assert.Equal("Phiếu nhập phải gắn kho dự án. Nhập kho không cộng tồn Kho tồn.", ex.Message);
     }
 
     [Fact]
-    public async Task GetFactoryWac3LotsAsync_Handles0_1_2_3_And4Lots_OnlyAveragingTop3MostRecent()
+    public async Task GetFactoryLatestImportPriceAsync_Handles0_AndMultipleLots_ReturningLatestApprovedLotUnitPrice()
     {
         // 0 lots -> 0
-        Assert.Equal(0m, await _inventory.GetFactoryWac3LotsAsync("VT-BULONG"));
+        Assert.Equal(0m, await _inventory.GetFactoryLatestImportPriceAsync("VT-BULONG"));
 
         var t0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         await SeedApprovedFactoryImportAsync("NK-LOT-1", "VT-BULONG", 100m, 1000m, t0.AddDays(1));
-        Assert.Equal(1000m, await _inventory.GetFactoryWac3LotsAsync("VT-BULONG"));
+        Assert.Equal(1000m, await _inventory.GetFactoryLatestImportPriceAsync("VT-BULONG"));
 
-        // 2 lots: (100*1000 + 200*1300) / 300 = 360000 / 300 = 1200
+        // 2 lots -> returns latest approved import price (1300), not weighted average
         await SeedApprovedFactoryImportAsync("NK-LOT-2", "VT-BULONG", 200m, 1300m, t0.AddDays(2));
-        Assert.Equal(1200m, await _inventory.GetFactoryWac3LotsAsync("VT-BULONG"));
+        Assert.Equal(1300m, await _inventory.GetFactoryLatestImportPriceAsync("VT-BULONG"));
 
-        // 3 lots: (100*1000 + 200*1300 + 100*1600) / 400 = 520000 / 400 = 1300
+        // 3 lots -> returns latest approved import price (1600)
         await SeedApprovedFactoryImportAsync("NK-LOT-3", "VT-BULONG", 100m, 1600m, t0.AddDays(3));
-        Assert.Equal(1300m, await _inventory.GetFactoryWac3LotsAsync("VT-BULONG"));
+        Assert.Equal(1600m, await _inventory.GetFactoryLatestImportPriceAsync("VT-BULONG"));
 
-        // 4th newer lot (200 * 2000) -> Lot 1 (100*1000) MUST drop out!
-        // Top 3 = Lot 2 (200*1300) + Lot 3 (100*1600) + Lot 4 (200*2000)
-        //       = (260000 + 160000 + 400000) / 500 = 820000 / 500 = 1640
+        // 4th newer lot (200 * 2000) -> latest single approved lot unit price = 2000
         await SeedApprovedFactoryImportAsync("NK-LOT-4", "VT-BULONG", 200m, 2000m, t0.AddDays(4));
 
         // Noise that MUST be ignored: unapproved, zero-price, general warehouse, direct procurement
@@ -283,11 +281,11 @@ public class FactoryWarehouseAndPurchasingTests : IDisposable
             });
         await _db.SaveChangesAsync();
 
-        var wac3 = await _inventory.GetFactoryWac3LotsAsync("VT-BULONG");
-        Assert.Equal(1640m, wac3);
+        var latest = await _inventory.GetFactoryLatestImportPriceAsync("VT-BULONG");
+        Assert.Equal(2000m, latest);
 
-        var batch = await _inventory.GetFactoryWac3LotsBatchAsync(["VT-BULONG", "VT-QUEHAN"]);
-        Assert.Equal(1640m, batch["VT-BULONG"]);
+        var batch = await _inventory.GetFactoryLatestImportPricesBatchAsync(["VT-BULONG", "VT-QUEHAN"]);
+        Assert.Equal(2000m, batch["VT-BULONG"]);
         Assert.False(batch.ContainsKey("VT-QUEHAN"));
     }
 
@@ -467,8 +465,8 @@ public class FactoryWarehouseAndPurchasingTests : IDisposable
 
         await SeedApprovedFactoryImportAsync("NK-FAC-1", "VT-BULONG", 10m, 2000m, new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc));
         await SeedApprovedFactoryImportAsync("NK-FAC-2", "VT-BULONG", 15m, 4000m, new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc));
-        // Factory WAC-3 = (10*2000 + 15*4000) / 25 = 80000 / 25 = 3200
-        // FactoryValue = 25 * 3200 = 80000
+        // Factory latest approved import price = 4000
+        // FactoryValue = 25 * 4000 = 100000
 
         var adminController = new StockController(_db, _inventory, _adminUser)
         {
@@ -491,8 +489,8 @@ public class FactoryWarehouseAndPurchasingTests : IDisposable
 
         Assert.Equal(40m, bulongRow.GeneralActualQty);
         Assert.Equal(25m, bulongRow.FactoryQty);
-        Assert.Equal(3200m, bulongRow.FactoryWac3Price);
-        Assert.Equal(80000m, bulongRow.FactoryValue);
+        Assert.Equal(4000m, bulongRow.FactoryLatestPrice);
+        Assert.Equal(100000m, bulongRow.FactoryValue);
 
         // Warehouse keeper without price permission sees qty, masked prices = 0
         var keeperController = new StockController(_db, _inventory, new FakeCurrentUser())
@@ -514,7 +512,7 @@ public class FactoryWarehouseAndPurchasingTests : IDisposable
         var keeperBulong = Assert.Single(keeperRows, r => r.MaterialCode == "VT-BULONG");
 
         Assert.Equal(25m, keeperBulong.FactoryQty);
-        Assert.Equal(0m, keeperBulong.FactoryWac3Price);
+        Assert.Equal(0m, keeperBulong.FactoryLatestPrice);
         Assert.Equal(0m, keeperBulong.FactoryValue);
     }
 
@@ -704,7 +702,7 @@ public class FactoryWarehouseAndPurchasingTests : IDisposable
         Assert.Equal(540000m, summary.TotalImportedValue);
         Assert.Equal(220000m, summary.TotalPaidAmount);
         Assert.Equal(75m, summary.CurrentStockQty);
-        Assert.Equal(405000m, summary.CurrentStockValue);
+        Assert.Equal(450000m, summary.CurrentStockValue);
         Assert.Equal(135000m, summary.TotalAllocatedToProjectsValue);
     }
 

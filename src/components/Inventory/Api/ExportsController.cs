@@ -65,6 +65,19 @@ public class ExportsController(
         return item is null ? NotFound() : Ok(item);
     }
 
+    [HttpGet("{id}/excel")]
+    [RequirePermission("wms.exports.view:all")]
+    public async Task<IActionResult> ExportSingleExcel(string id, CancellationToken ct)
+    {
+        var item = await exports.GetByIdAsync(id, ct);
+        if (item is null) return NotFound();
+        var bytes = voucherExport.BuildSingleExportWorkbook(item);
+        return File(
+            bytes,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            $"phieu-xuat-{item.VoucherCode}.xlsx");
+    }
+
     [HttpPost]
     [RequirePermission("wms.exports.create")]
     public async Task<ActionResult<ExportDto>> Create([FromBody] CreateExportDto dto, CancellationToken ct)

@@ -62,7 +62,7 @@ public static class PurchasingMapper
             .Select(l => ToPlanLineDto(
                 l,
                 pendingOrderedByLineId != null && pendingOrderedByLineId.TryGetValue(l.Id, out var pending)
-                    ? Math.Max(0m, l.Quantity - l.OrderedQty - l.FactoryIssuedQty - pending)
+                    ? Math.Max(0m, l.Quantity - l.OrderedQty - l.FactoryIssuedQty - l.GeneralIssuedQty - pending)
                     : l.RemainingOrderableQty,
                 posByLineId != null && posByLineId.TryGetValue(l.Id, out var pos) ? pos : null))
             .ToList(),
@@ -143,7 +143,8 @@ public static class PurchasingMapper
         line.Description,
         line.SourcePlanLineId,
         line.SelectedKgPerUnit,
-        line.FactoryIssuedQty);
+        line.FactoryIssuedQty,
+        line.GeneralIssuedQty);
 
     public static PurchaseOrderDto ToOrderDto(PurchaseOrder order)
     {

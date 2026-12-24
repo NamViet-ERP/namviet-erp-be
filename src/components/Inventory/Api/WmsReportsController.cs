@@ -128,6 +128,26 @@ public class WmsReportsController(IWmsReportService reports) : ControllerBase
         }).ToList());
     }
 
+    [HttpGet("company-total")]
+    [RequirePermission("wms.reports.view:all")]
+    public async Task<ActionResult<IReadOnlyList<WmsCompanyTotalRowDto>>> CompanyTotal(
+        [FromQuery] DateOnly? dateFrom,
+        [FromQuery] DateOnly? dateTo,
+        CancellationToken ct)
+    {
+        var rows = await reports.GetCompanyTotalAsync(dateFrom, dateTo, ct);
+        if (PriceVisibility.CanViewPrices(User))
+            return Ok(rows);
+
+        return Ok(rows.Select(r => r with
+        {
+            GeneralValue = 0m,
+            ProjectValue = 0m,
+            FactoryValue = 0m,
+            TotalValue = 0m,
+        }).ToList());
+    }
+
     [HttpGet("export/accounting-workbook")]
     [RequirePermission("wms.reports.export")]
     public async Task<IActionResult> ExportAccountingWorkbook(
@@ -140,8 +160,10 @@ public class WmsReportsController(IWmsReportService reports) : ControllerBase
         var summary = await reports.GetAccountingSummaryAsync(dateFrom, dateTo, ct);
         var projectSummary = await reports.GetProjectXntSummaryAsync(dateFrom, dateTo, projectCode, sourceType, ct);
         var projectDetail = await reports.GetProjectXntDetailAsync(dateFrom, dateTo, projectCode, sourceType, ct);
+        var companyTotal = await reports.GetCompanyTotalAsync(dateFrom, dateTo, ct);
         var canViewPrices = PriceVisibility.CanViewPrices(User);
-        var bytes = reports.BuildAccountingWorkbook(summary, projectSummary, projectDetail, canViewPrices);
+        var bytes = reports.BuildAccountingWorkbook(
+            summary, projectSummary, projectDetail, canViewPrices, companyTotal);
         return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "bao-cao-xuat-nhap-ton-ke-toan.xlsx");
     }

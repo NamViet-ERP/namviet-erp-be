@@ -508,6 +508,9 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(t => t.LinkedDefectTicketCode).HasMaxLength(50);
             e.Property(t => t.LinkedTicketCode).HasMaxLength(50);
             e.Property(t => t.IsFactoryDirectIssue).HasDefaultValue(false);
+            e.Property(t => t.ExportPurpose).HasMaxLength(30);
+            e.Property(t => t.IsInvoiced).HasDefaultValue(false);
+            e.Property(t => t.InvoicedByName).HasMaxLength(255);
             e.HasOne(t => t.LinkedTransaction).WithMany()
              .HasForeignKey(t => t.LinkedTicketCode)
              .HasPrincipalKey(wt => wt.TicketCode)
@@ -704,6 +707,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(l => l.ReceivedQty).HasColumnType("numeric(18,4)");
             e.Property(l => l.DefectQty).HasColumnType("numeric(18,4)");
             e.Property(l => l.FactoryIssuedQty).HasColumnType("numeric(18,4)").HasDefaultValue(0m);
+            e.Property(l => l.GeneralIssuedQty).HasColumnType("numeric(18,4)").HasDefaultValue(0m);
             e.Ignore(l => l.RemainingOrderableQty);
             e.HasOne(l => l.Plan).WithMany(p => p.Lines)
              .HasForeignKey(l => l.PlanCode).OnDelete(DeleteBehavior.Cascade);

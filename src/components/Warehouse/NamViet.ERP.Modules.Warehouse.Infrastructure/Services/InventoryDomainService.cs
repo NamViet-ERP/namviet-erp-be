@@ -340,7 +340,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         }
 
         throw new DomainRuleException(
-            "Phiếu nhập phải gắn kho dự án. Nhập kho không cộng tồn kho trung tâm.");
+            "Phiếu nhập phải gắn kho dự án. Nhập kho không cộng tồn Kho tồn.");
     }
 
     public async Task ReverseApprovedImportAsync(
@@ -398,7 +398,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
                 factoryWarehouseId,
                 transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
                 transaction.TicketCode,
-                "kho Nhà máy",
+                "Kho vật tư phụ",
                 ct);
 
             foreach (var item in transaction.Items)
@@ -407,7 +407,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         }
 
         throw new DomainRuleException(
-            "Phiếu nhập phải gắn kho dự án hoặc kho Nhà máy để hủy duyệt.");
+            "Phiếu nhập phải gắn kho dự án hoặc Kho vật tư phụ để hủy duyệt.");
     }
 
     public async Task ApplyApprovedExportAsync(
@@ -743,7 +743,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             generalWarehouseId,
             transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
             transaction.TicketCode,
-            "kho trung tâm",
+            "Kho tồn",
             ct);
 
         foreach (var item in transaction.Items)
@@ -764,36 +764,19 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         var factoryId = await GetFactoryWarehouseIdAsync(ct);
         var targetProjectCode = transaction.BeneficiaryProjectCode;
         if (string.IsNullOrWhiteSpace(targetProjectCode))
-            throw new DomainRuleException("Phiếu xuất từ kho Nhà máy yêu cầu mã dự án đích.");
+            throw new DomainRuleException("Phiếu xuất từ Kho vật tư phụ yêu cầu mã dự án đích.");
 
-        var targetProject = await db.Projects
-            .AsNoTracking()
-            .FirstOrDefaultAsync(p => p.ProjectCode == targetProjectCode, ct);
-        if (targetProject is null)
-            throw new DomainRuleException($"Không tìm thấy kho dự án đích '{targetProjectCode}'.");
-        if (targetProject.Status != ProjectStatus.Active)
-            throw new DomainRuleException($"Kho dự án đích '{targetProjectCode}' không ở trạng thái Active.");
-
+        await EnsureActiveTargetProjectAsync(targetProjectCode, ct);
         await EnsureFactoryWarehouseAsync(factoryId, ct);
 
-        var planLineIds = transaction.Items
-            .Where(i => i.PurchasePlanLineId.HasValue)
-            .Select(i => i.PurchasePlanLineId!.Value)
-            .Distinct()
-            .ToList();
-
-        var planLines = planLineIds.Count == 0
-            ? new Dictionary<int, PurchasePlanLine>()
-            : await db.PurchasePlanLines
-                .Include(l => l.Plan)
-                .Where(l => planLineIds.Contains(l.Id))
-                .ToDictionaryAsync(l => l.Id, ct);
-
+        var planLines = await LoadTransferPlanLinesAsync(transaction, ct);
         var materialCodes = transaction.Items
             .Select(i => i.MaterialCode)
             .Where(c => !string.IsNullOrWhiteSpace(c))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+        var latestPrices = await GetFactoryLatestImportPricesBatchAsync(materialCodes, ct);
 
         var quotas = materialCodes.Count == 0
             ? new Dictionary<string, ConsumableQuota>(StringComparer.OrdinalIgnoreCase)
@@ -810,14 +793,14 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             var remainingFactory = available - deductedByMaterial.GetValueOrDefault(item.MaterialCode);
             if (item.Quantity > remainingFactory)
                 throw new DomainRuleException(
-                    $"Vật tư '{item.MaterialCode}' vượt tồn khả dụng tại kho Nhà máy (khả dụng {remainingFactory:0.##}, cần {item.Quantity:0.##}).");
+                    $"Vật tư '{item.MaterialCode}' vượt tồn khả dụng tại Kho vật tư phụ (khả dụng {remainingFactory:0.##}, cần {item.Quantity:0.##}).");
 
-            var wac3 = await GetFactoryWac3LotsAsync(item.MaterialCode, ct);
-            if (wac3 <= 0)
+            var latestPrice = latestPrices.GetValueOrDefault(item.MaterialCode.Trim(), 0m);
+            if (latestPrice <= 0)
                 throw new DomainRuleException(
-                    $"Vật tư '{item.MaterialCode}' chưa có đơn giá nhập kho Nhà máy (3 lô gần nhất) để tính giá vốn xuất cho dự án.");
+                    $"Vật tư '{item.MaterialCode}' chưa có đơn giá nhập Kho vật tư phụ (giá nhập gần nhất) để tính giá vốn xuất cho dự án.");
 
-            item.UnitPrice = wac3;
+            item.UnitPrice = latestPrice;
 
             await AdjustWarehouseQtyAsync(factoryId, item.MaterialCode, -item.Quantity, ct);
             deductedByMaterial[item.MaterialCode] =
@@ -831,31 +814,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             }
 
             if (item.PurchasePlanLineId is int planLineId)
-            {
-                if (!planLines.TryGetValue(planLineId, out var planLine))
-                    throw new DomainRuleException($"Không tìm thấy dòng KHMH #{planLineId}.");
-
-                if (!string.Equals(planLine.Plan.ProjectCode, targetProjectCode, StringComparison.OrdinalIgnoreCase))
-                    throw new DomainRuleException(
-                        $"Dòng KHMH #{planLineId} không thuộc dự án '{targetProjectCode}'.");
-
-                if (!PurchasePlanStatuses.CanCreatePurchaseOrder(planLine.Plan.Status))
-                    throw new DomainRuleException(
-                        $"KHMH '{planLine.PlanCode}' chưa được duyệt, không thể cấp vật tư từ kho Nhà máy.");
-
-                if (item.Quantity > planLine.RemainingOrderableQty)
-                    throw new DomainRuleException(
-                        $"Số lượng cấp cho dòng KHMH #{planLine.LineNo} vượt phần còn lại ({planLine.RemainingOrderableQty:0.##}).");
-
-                planLine.FactoryIssuedQty += item.Quantity;
-                if (planLine.OrderedQty + planLine.FactoryIssuedQty >= planLine.Quantity && planLine.Quantity > 0)
-                {
-                    planLine.PurchaseStatus =
-                        planLine.ReceivedQty + planLine.DefectQty + planLine.FactoryIssuedQty >= planLine.Quantity
-                            ? PurchaseLineStatuses.Delivered
-                            : PurchaseLineStatuses.PartialDelivery;
-                }
-            }
+                ApplyPlanLineAllocation(planLines, planLineId, item.Quantity, targetProjectCode, "Kho vật tư phụ", isFactory: true);
 
             if (quotas.TryGetValue(item.MaterialCode, out var quota))
             {
@@ -873,7 +832,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             : await GetFactoryWarehouseIdAsync(ct);
         var targetProjectCode = transaction.BeneficiaryProjectCode;
         if (string.IsNullOrWhiteSpace(targetProjectCode))
-            throw new DomainRuleException("Phiếu xuất từ kho Nhà máy yêu cầu mã dự án đích.");
+            throw new DomainRuleException("Phiếu xuất từ Kho vật tư phụ yêu cầu mã dự án đích.");
 
         if (!transaction.IsFactoryDirectIssue)
         {
@@ -884,17 +843,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
                 ct);
         }
 
-        var planLineIds = transaction.Items
-            .Where(i => i.PurchasePlanLineId.HasValue)
-            .Select(i => i.PurchasePlanLineId!.Value)
-            .Distinct()
-            .ToList();
-
-        var planLines = planLineIds.Count == 0
-            ? new Dictionary<int, PurchasePlanLine>()
-            : await db.PurchasePlanLines
-                .Where(l => planLineIds.Contains(l.Id))
-                .ToDictionaryAsync(l => l.Id, ct);
+        var planLines = await LoadTransferPlanLinesAsync(transaction, ct, includePlan: false);
 
         var materialCodes = transaction.Items
             .Select(i => i.MaterialCode)
@@ -924,18 +873,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             }
 
             if (item.PurchasePlanLineId is int planLineId && planLines.TryGetValue(planLineId, out var planLine))
-            {
-                planLine.FactoryIssuedQty = Math.Max(0m, planLine.FactoryIssuedQty - item.Quantity);
-                var totalClosed = planLine.ReceivedQty + planLine.DefectQty + planLine.FactoryIssuedQty;
-                if (totalClosed >= planLine.Quantity && planLine.Quantity > 0)
-                    planLine.PurchaseStatus = PurchaseLineStatuses.Delivered;
-                else if (totalClosed > 0)
-                    planLine.PurchaseStatus = PurchaseLineStatuses.PartialDelivery;
-                else if (planLine.OrderedQty > 0)
-                    planLine.PurchaseStatus = PurchaseLineStatuses.Ordered;
-                else
-                    planLine.PurchaseStatus = PurchaseLineStatuses.NotPurchased;
-            }
+                ReversePlanLineAllocation(planLine, item.Quantity, isFactory: true);
 
             if (quotas.TryGetValue(item.MaterialCode, out var quota))
             {
@@ -943,6 +881,174 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
                 quota.UpdatedAt = DateTime.UtcNow;
             }
         }
+    }
+
+    public async Task ApplyGeneralToProjectAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        var generalId = await GetGeneralWarehouseIdAsync(ct);
+        var targetProjectCode = transaction.BeneficiaryProjectCode;
+        if (string.IsNullOrWhiteSpace(targetProjectCode))
+            throw new DomainRuleException("Phiếu chuyển từ Kho tồn yêu cầu mã dự án đích.");
+
+        await EnsureActiveTargetProjectAsync(targetProjectCode, ct);
+        await EnsureGeneralWarehouseAsync(generalId, ct);
+
+        var planLines = await LoadTransferPlanLinesAsync(transaction, ct);
+        var materialCodes = transaction.Items
+            .Select(i => i.MaterialCode)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var priceMap = await GetGeneralTransferUnitPricesBatchAsync(materialCodes, ct);
+        var deductedByMaterial = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in transaction.Items)
+        {
+            var available = await GetAvailableQtyAsync(generalId, item.MaterialCode, ct);
+            var remainingGeneral = available - deductedByMaterial.GetValueOrDefault(item.MaterialCode);
+            if (item.Quantity > remainingGeneral)
+                throw new DomainRuleException(
+                    $"Vật tư '{item.MaterialCode}' vượt tồn khả dụng tại Kho tồn (khả dụng {remainingGeneral:0.##}, cần {item.Quantity:0.##}).");
+
+            item.UnitPrice = priceMap.GetValueOrDefault(item.MaterialCode.Trim(), 0m);
+
+            await AdjustWarehouseQtyAsync(generalId, item.MaterialCode, -item.Quantity, ct);
+            deductedByMaterial[item.MaterialCode] =
+                deductedByMaterial.GetValueOrDefault(item.MaterialCode) + item.Quantity;
+
+            var projectInventory = await GetOrCreateProjectInventoryAsync(
+                targetProjectCode, item.MaterialCode, ct);
+            projectInventory.ApplyActualImport(item.Quantity);
+
+            if (item.PurchasePlanLineId is int planLineId)
+                ApplyPlanLineAllocation(planLines, planLineId, item.Quantity, targetProjectCode, "Kho tồn", isFactory: false);
+        }
+    }
+
+    public async Task ReverseGeneralToProjectAsync(
+        WarehouseTransaction transaction, CancellationToken ct = default)
+    {
+        var generalId = !string.IsNullOrWhiteSpace(transaction.FromWarehouseId)
+            ? transaction.FromWarehouseId
+            : await GetGeneralWarehouseIdAsync(ct);
+        var targetProjectCode = transaction.BeneficiaryProjectCode;
+        if (string.IsNullOrWhiteSpace(targetProjectCode))
+            throw new DomainRuleException("Phiếu chuyển từ Kho tồn yêu cầu mã dự án đích.");
+
+        await EnsureProjectAvailableForReversalAsync(
+            targetProjectCode,
+            transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
+            transaction.TicketCode,
+            ct);
+
+        var planLines = await LoadTransferPlanLinesAsync(transaction, ct, includePlan: false);
+
+        foreach (var item in transaction.Items)
+        {
+            await AdjustWarehouseQtyAsync(generalId, item.MaterialCode, item.Quantity, ct);
+
+            var projectInventory = await db.ProjectInventories
+                .FirstOrDefaultAsync(
+                    pi => pi.ProjectCode == targetProjectCode && pi.MaterialCode == item.MaterialCode, ct)
+                ?? throw new DomainRuleException(
+                    $"Không tìm thấy tồn dự án '{targetProjectCode}' cho vật tư '{item.MaterialCode}'.");
+            projectInventory.ReverseActualImport(item.Quantity);
+
+            if (item.PurchasePlanLineId is int planLineId && planLines.TryGetValue(planLineId, out var planLine))
+                ReversePlanLineAllocation(planLine, item.Quantity, isFactory: false);
+        }
+    }
+
+    private async Task EnsureActiveTargetProjectAsync(string targetProjectCode, CancellationToken ct)
+    {
+        var targetProject = await db.Projects
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.ProjectCode == targetProjectCode, ct);
+        if (targetProject is null)
+            throw new DomainRuleException($"Không tìm thấy kho dự án đích '{targetProjectCode}'.");
+        if (targetProject.Status != ProjectStatus.Active)
+            throw new DomainRuleException($"Kho dự án đích '{targetProjectCode}' không ở trạng thái Active.");
+    }
+
+    private async Task<Dictionary<int, PurchasePlanLine>> LoadTransferPlanLinesAsync(
+        WarehouseTransaction transaction,
+        CancellationToken ct,
+        bool includePlan = true)
+    {
+        var planLineIds = transaction.Items
+            .Where(i => i.PurchasePlanLineId.HasValue)
+            .Select(i => i.PurchasePlanLineId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (planLineIds.Count == 0)
+            return new Dictionary<int, PurchasePlanLine>();
+
+        var query = db.PurchasePlanLines.AsQueryable();
+        if (includePlan)
+            query = query.Include(l => l.Plan);
+
+        return await query
+            .Where(l => planLineIds.Contains(l.Id))
+            .ToDictionaryAsync(l => l.Id, ct);
+    }
+
+    private static void ApplyPlanLineAllocation(
+        Dictionary<int, PurchasePlanLine> planLines,
+        int planLineId,
+        decimal quantity,
+        string targetProjectCode,
+        string sourceWarehouseLabel,
+        bool isFactory)
+    {
+        if (!planLines.TryGetValue(planLineId, out var planLine))
+            throw new DomainRuleException($"Không tìm thấy dòng KHMH #{planLineId}.");
+
+        if (!string.Equals(planLine.Plan.ProjectCode, targetProjectCode, StringComparison.OrdinalIgnoreCase))
+            throw new DomainRuleException(
+                $"Dòng KHMH #{planLineId} không thuộc dự án '{targetProjectCode}'.");
+
+        if (!PurchasePlanStatuses.CanCreatePurchaseOrder(planLine.Plan.Status))
+            throw new DomainRuleException(
+                $"KHMH '{planLine.PlanCode}' chưa được duyệt, không thể cấp vật tư từ {sourceWarehouseLabel}.");
+
+        if (quantity > planLine.RemainingOrderableQty)
+            throw new DomainRuleException(
+                $"Số lượng cấp cho dòng KHMH #{planLine.LineNo} vượt phần còn lại ({planLine.RemainingOrderableQty:0.##}).");
+
+        if (isFactory)
+            planLine.FactoryIssuedQty += quantity;
+        else
+            planLine.GeneralIssuedQty += quantity;
+
+        var totalAllocated = planLine.OrderedQty + planLine.FactoryIssuedQty + planLine.GeneralIssuedQty;
+        if (totalAllocated >= planLine.Quantity && planLine.Quantity > 0)
+        {
+            var totalDelivered = planLine.ReceivedQty + planLine.DefectQty + planLine.FactoryIssuedQty + planLine.GeneralIssuedQty;
+            planLine.PurchaseStatus = totalDelivered >= planLine.Quantity
+                ? PurchaseLineStatuses.Delivered
+                : PurchaseLineStatuses.PartialDelivery;
+        }
+    }
+
+    private static void ReversePlanLineAllocation(PurchasePlanLine planLine, decimal quantity, bool isFactory)
+    {
+        if (isFactory)
+            planLine.FactoryIssuedQty = Math.Max(0m, planLine.FactoryIssuedQty - quantity);
+        else
+            planLine.GeneralIssuedQty = Math.Max(0m, planLine.GeneralIssuedQty - quantity);
+
+        var totalClosed = planLine.ReceivedQty + planLine.DefectQty + planLine.FactoryIssuedQty + planLine.GeneralIssuedQty;
+        if (totalClosed >= planLine.Quantity && planLine.Quantity > 0)
+            planLine.PurchaseStatus = PurchaseLineStatuses.Delivered;
+        else if (totalClosed > 0)
+            planLine.PurchaseStatus = PurchaseLineStatuses.PartialDelivery;
+        else if (planLine.OrderedQty > 0)
+            planLine.PurchaseStatus = PurchaseLineStatuses.Ordered;
+        else
+            planLine.PurchaseStatus = PurchaseLineStatuses.NotPurchased;
     }
 
     public async Task ApplyReturnToFactoryAsync(
@@ -974,10 +1080,10 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             projectInventory.ApplyActualExport(item.Quantity);
             await AdjustWarehouseQtyAsync(factoryId, item.MaterialCode, item.Quantity, ct);
 
-            var wac3 = await GetFactoryWac3LotsAsync(item.MaterialCode, ct);
-            if (wac3 > 0)
+            var latestPrice = await GetFactoryLatestImportPriceAsync(item.MaterialCode, ct);
+            if (latestPrice > 0)
             {
-                item.UnitPrice = wac3;
+                item.UnitPrice = latestPrice;
             }
             else
             {
@@ -1013,7 +1119,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             factoryId,
             transaction.Items.Select(i => (i.MaterialCode, i.Quantity)),
             transaction.TicketCode,
-            "kho Nhà máy",
+            "Kho vật tư phụ",
             ct);
 
         foreach (var item in transaction.Items)
@@ -1201,8 +1307,8 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         {
             Id = targetId,
             Code = targetId,
-            Name = "Kho trung tâm",
-            Group = "Kho trung tâm",
+            Name = "Kho tồn",
+            Group = "Kho tồn",
             Address = "",
             Branch = "",
             Manager = "",
@@ -1242,8 +1348,8 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         {
             Id = targetId,
             Code = code,
-            Name = "Kho Nhà máy (Vật tư phụ)",
-            Group = "Kho nhà máy",
+            Name = "Kho vật tư phụ",
+            Group = "Kho vật tư phụ",
             Address = "",
             Branch = "",
             Manager = "",
@@ -1252,17 +1358,17 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<decimal> GetFactoryWac3LotsAsync(string materialCode, CancellationToken ct = default)
+    public async Task<decimal> GetFactoryLatestImportPriceAsync(string materialCode, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(materialCode))
             return 0m;
 
         var trimmed = materialCode.Trim();
-        var map = await GetFactoryWac3LotsBatchAsync([trimmed], ct);
-        return map.TryGetValue(trimmed, out var wac) ? wac : 0m;
+        var map = await GetFactoryLatestImportPricesBatchAsync([trimmed], ct);
+        return map.TryGetValue(trimmed, out var price) ? price : 0m;
     }
 
-    public async Task<IReadOnlyDictionary<string, decimal>> GetFactoryWac3LotsBatchAsync(
+    public async Task<IReadOnlyDictionary<string, decimal>> GetFactoryLatestImportPricesBatchAsync(
         IEnumerable<string> materialCodes, CancellationToken ct = default)
     {
         var codes = materialCodes
@@ -1288,10 +1394,9 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             .Select(i => new
             {
                 i.MaterialCode,
-                i.TicketCode,
+                LineId = i.Id,
                 TransactionId = i.Transaction.Id,
                 EffectiveAt = i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt,
-                i.Quantity,
                 i.UnitPrice,
                 i.KgPerUnit,
             })
@@ -1300,24 +1405,96 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         var result = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
         foreach (var byMaterial in rows.GroupBy(r => r.MaterialCode.Trim(), StringComparer.OrdinalIgnoreCase))
         {
-            var top3Lots = byMaterial
-                .GroupBy(r => r.TicketCode, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new
-                {
-                    TicketCode = g.Key,
-                    EffectiveAt = g.Max(x => x.EffectiveAt),
-                    TransactionId = g.First().TransactionId,
-                    TotalQty = g.Sum(x => x.Quantity),
-                    TotalCost = g.Sum(x => x.Quantity * (x.KgPerUnit != null && x.KgPerUnit > 0 ? x.KgPerUnit.Value : 1m) * x.UnitPrice),
-                })
+            var latest = byMaterial
                 .OrderByDescending(x => x.EffectiveAt)
                 .ThenByDescending(x => x.TransactionId)
-                .Take(3)
-                .ToList();
+                .ThenByDescending(x => x.LineId)
+                .First();
 
-            var totalQty = top3Lots.Sum(x => x.TotalQty);
-            var totalCost = top3Lots.Sum(x => x.TotalCost);
-            result[byMaterial.Key] = totalQty > 0 ? totalCost / totalQty : 0m;
+            var kgFactor = latest.KgPerUnit is > 0m ? latest.KgPerUnit.Value : 1m;
+            result[byMaterial.Key] = latest.UnitPrice * kgFactor;
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyDictionary<string, decimal>> GetGeneralTransferUnitPricesBatchAsync(
+        IEnumerable<string> materialCodes, CancellationToken ct = default)
+    {
+        var codes = materialCodes
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (codes.Count == 0)
+            return new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+
+        var factoryId = await GetFactoryWarehouseIdAsync(ct);
+        var wacFrom = DateTime.UtcNow.AddYears(-1);
+        var wacRows = await db.WarehouseTransactionItems
+            .AsNoTracking()
+            .Where(i =>
+                i.Transaction.TransactionType == TransactionType.Import
+                && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
+                && i.Transaction.WarehouseId != factoryId
+                && i.Transaction.ApprovedAt != null
+                && i.Transaction.ApprovedAt >= wacFrom
+                && i.UnitPrice > 0
+                && i.Quantity > 0
+                && codes.Contains(i.MaterialCode))
+            .Select(i => new
+            {
+                i.MaterialCode,
+                i.Quantity,
+                i.UnitPrice,
+                i.KgPerUnit,
+            })
+            .ToListAsync(ct);
+
+        var result = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var byMaterial in wacRows.GroupBy(r => r.MaterialCode.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            var totalQty = byMaterial.Sum(x => x.Quantity);
+            var totalCost = byMaterial.Sum(x => x.Quantity * (x.KgPerUnit is > 0m ? x.KgPerUnit.Value : 1m) * x.UnitPrice);
+            if (totalQty > 0 && totalCost > 0)
+                result[byMaterial.Key] = Math.Round(totalCost / totalQty, 2, MidpointRounding.AwayFromZero);
+        }
+
+        var missingCodes = codes
+            .Where(c => !result.TryGetValue(c, out var p) || p <= 0)
+            .ToList();
+        if (missingCodes.Count > 0)
+        {
+            var latestRows = await db.WarehouseTransactionItems
+                .AsNoTracking()
+                .Where(i =>
+                    i.Transaction.TransactionType == TransactionType.Import
+                    && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
+                    && i.Transaction.WarehouseId != factoryId
+                    && i.UnitPrice > 0
+                    && i.Quantity > 0
+                    && missingCodes.Contains(i.MaterialCode))
+                .Select(i => new
+                {
+                    i.MaterialCode,
+                    LineId = i.Id,
+                    TransactionId = i.Transaction.Id,
+                    EffectiveAt = i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt,
+                    i.UnitPrice,
+                    i.KgPerUnit,
+                })
+                .ToListAsync(ct);
+
+            foreach (var byMaterial in latestRows.GroupBy(r => r.MaterialCode.Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                var latest = byMaterial
+                    .OrderByDescending(x => x.EffectiveAt)
+                    .ThenByDescending(x => x.TransactionId)
+                    .ThenByDescending(x => x.LineId)
+                    .First();
+                var kgFactor = latest.KgPerUnit is > 0m ? latest.KgPerUnit.Value : 1m;
+                result[byMaterial.Key] = Math.Round(latest.UnitPrice * kgFactor, 2, MidpointRounding.AwayFromZero);
+            }
         }
 
         return result;
@@ -1389,7 +1566,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             var available = await GetAvailableQtyAsync(warehouseId, item.MaterialCode, ct);
             if (item.Quantity > available)
                 throw new DomainRuleException(
-                    $"Kho trung tâm không đủ '{item.MaterialCode}' (khả dụng {available:0.##}, cần {item.Quantity:0.##}).");
+                    $"Kho tồn không đủ '{item.MaterialCode}' (khả dụng {available:0.##}, cần {item.Quantity:0.##}).");
 
             await AdjustWarehouseQtyAsync(warehouseId, item.MaterialCode, -item.Quantity, ct);
         }

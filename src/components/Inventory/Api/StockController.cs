@@ -114,7 +114,7 @@ public class StockController(
             .GroupBy(wi => wi.MaterialCode, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Sum(x => x.Qty), StringComparer.OrdinalIgnoreCase);
 
-        var factoryWac3ByMaterial = await inventory.GetFactoryWac3LotsBatchAsync(
+        var factoryLatestByMaterial = await inventory.GetFactoryLatestImportPricesBatchAsync(
             materials.Select(m => m.MaterialCode), ct);
 
         // WAC (Weighted Average Cost) — IAS 2: phiếu nhập đã duyệt trong 12 tháng theo ngày duyệt
@@ -162,9 +162,9 @@ public class StockController(
             }).ToList();
 
             var factoryQty = factoryInventoryLookup.GetValueOrDefault(material.MaterialCode);
-            var rawFactoryWac3 = factoryWac3ByMaterial.GetValueOrDefault(material.MaterialCode);
-            var maskedFactoryWac3 = PriceVisibility.Mask(canViewPrices, rawFactoryWac3);
-            var factoryValue = PriceVisibility.Mask(canViewPrices, Math.Round(factoryQty * rawFactoryWac3, 2));
+            var rawFactoryLatestPrice = factoryLatestByMaterial.GetValueOrDefault(material.MaterialCode);
+            var maskedFactoryLatestPrice = PriceVisibility.Mask(canViewPrices, rawFactoryLatestPrice);
+            var factoryValue = PriceVisibility.Mask(canViewPrices, Math.Round(factoryQty * rawFactoryLatestPrice, 2));
 
             rows.Add(new StockMatrixRowDto(
                 material.MaterialCode,
@@ -178,7 +178,7 @@ public class StockController(
                 defectedByMaterial.GetValueOrDefault(material.MaterialCode),
                 projectColumns,
                 factoryQty,
-                maskedFactoryWac3,
+                maskedFactoryLatestPrice,
                 factoryValue));
         }
 
@@ -202,6 +202,79 @@ public class StockController(
         ).ToListAsync(ct);
 
         return Ok(items);
+    }
+
+    [HttpGet("/api/warehouse/stock/company-availability")]
+    [RequireAnyPermission(
+        "wms.stock.view:all",
+        "wms.transfers.create",
+        "purchasing.plans.view",
+        "purchasing.plans.create",
+        "purchasing.plans.update",
+        "purchasing.orders.create",
+        "purchasing.estimates.view",
+        "purchasing.factory.view")]
+    public async Task<ActionResult<List<CompanyStockAvailabilityDto>>> CompanyAvailability(CancellationToken ct)
+    {
+        var generalId = await inventory.GetGeneralWarehouseIdAsync(ct);
+        var factoryId = await inventory.GetFactoryWarehouseIdAsync(ct);
+
+        var stockRows = await db.WarehouseInventories
+            .AsNoTracking()
+            .Where(i => i.WarehouseId == generalId || i.WarehouseId == factoryId)
+            .Select(i => new { i.WarehouseId, i.MaterialCode, i.Qty })
+            .ToListAsync(ct);
+
+        if (stockRows.Count == 0)
+            return Ok(new List<CompanyStockAvailabilityDto>());
+
+        var holdingRows = await db.InventoryReservations
+            .AsNoTracking()
+            .Where(r => r.Status == ReservationStatus.Holding
+                        && (r.WarehouseId == generalId || r.WarehouseId == factoryId))
+            .GroupBy(r => new { r.WarehouseId, r.MaterialCode })
+            .Select(g => new { g.Key.WarehouseId, g.Key.MaterialCode, Qty = g.Sum(x => x.ReservedQty) })
+            .ToListAsync(ct);
+
+        var holdingLookup = holdingRows.ToDictionary(
+            x => (x.WarehouseId.Trim().ToUpperInvariant(), x.MaterialCode.Trim().ToUpperInvariant()),
+            x => x.Qty);
+
+        var byMaterial = new Dictionary<string, (string Code, decimal GeneralQty, decimal FactoryQty)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in stockRows)
+        {
+            if (string.IsNullOrWhiteSpace(row.MaterialCode)) continue;
+            var matCode = row.MaterialCode.Trim();
+            byMaterial.TryGetValue(matCode, out var cur);
+            if (string.IsNullOrWhiteSpace(cur.Code))
+                cur.Code = matCode;
+
+            if (string.Equals(row.WarehouseId, generalId, StringComparison.OrdinalIgnoreCase))
+                cur.GeneralQty += row.Qty;
+            else if (string.Equals(row.WarehouseId, factoryId, StringComparison.OrdinalIgnoreCase))
+                cur.FactoryQty += row.Qty;
+
+            byMaterial[matCode] = cur;
+        }
+
+        var generalKey = generalId.Trim().ToUpperInvariant();
+        var factoryKey = factoryId.Trim().ToUpperInvariant();
+
+        var result = byMaterial.Values
+            .Select(x =>
+            {
+                var matKey = x.Code.ToUpperInvariant();
+                var genHold = holdingLookup.GetValueOrDefault((generalKey, matKey));
+                var facHold = holdingLookup.GetValueOrDefault((factoryKey, matKey));
+                return new CompanyStockAvailabilityDto(
+                    x.Code,
+                    Math.Max(0m, x.GeneralQty - genHold),
+                    Math.Max(0m, x.FactoryQty - facHold));
+            })
+            .OrderBy(x => x.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return Ok(result);
     }
 
     [HttpGet("admin/opening-balance/template")]

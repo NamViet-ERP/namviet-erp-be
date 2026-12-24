@@ -70,7 +70,7 @@ public class WarehouseAccountingAndFifoTests : IDisposable
             new Material { MaterialCode = "VT-002", MaterialName = "Van bi DN50", Unit = "cái", IsActive = true });
 
         _db.WmsWarehouses.AddRange(
-            new WmsWarehouse { Id = WmsWarehouseIds.General, Code = WmsWarehouseIds.General, Name = "Vật tư chính", Group = "Kho công ty", Status = "active" },
+            new WmsWarehouse { Id = WmsWarehouseIds.General, Code = WmsWarehouseIds.General, Name = "Kho tồn", Group = "Kho công ty", Status = "active" },
             new WmsWarehouse { Id = WmsWarehouseIds.Factory, Code = WmsWarehouseIds.Factory, Name = "Kho vật tư phụ", Group = "Kho công ty", Status = "active" });
 
         _db.SaveChanges();
@@ -231,7 +231,7 @@ public class WarehouseAccountingAndFifoTests : IDisposable
         Assert.Equal(2, result.Rows.Count);
 
         var generalRow = Assert.Single(result.Rows, r => r.WarehouseId == WmsWarehouseIds.General);
-        Assert.Equal("Vật tư chính", generalRow.WarehouseName);
+        Assert.Equal("Kho tồn", generalRow.WarehouseName);
         Assert.Equal(10m, generalRow.OpeningQty);
         Assert.Equal(1_000_000m, generalRow.OpeningValue);
         Assert.Equal(10m, generalRow.ImportQty);
@@ -399,7 +399,7 @@ public class WarehouseAccountingAndFifoTests : IDisposable
             CreatedBy: "Kế toán Test",
             Status: "pending",
             WarehouseId: WmsWarehouseIds.General,
-            WarehouseName: "Vật tư chính",
+            WarehouseName: "Kho tồn",
             Condition: "counting",
             IsFrozen: false,
             Note: "Kiểm kê định kỳ kho chính",
@@ -524,7 +524,7 @@ public class WarehouseAccountingAndFifoTests : IDisposable
             CreatedByName = "Kế toán Test",
             Status = "pending",
             WarehouseId = WmsWarehouseIds.General,
-            WarehouseName = "Vật tư chính",
+            WarehouseName = "Kho tồn",
             Condition = "counting",
             IsFrozen = false,
             Note = "Kiểm kê kho chính",
@@ -909,7 +909,7 @@ public class WarehouseAccountingAndFifoTests : IDisposable
                 CreatedByName = "Tester",
                 Status = "pending",
                 WarehouseId = WmsWarehouseIds.General,
-                WarehouseName = "Vật tư chính",
+                WarehouseName = "Kho tồn",
                 UpdatedAt = new DateTime(2026, 3, 10, 8, 0, 0, DateTimeKind.Utc),
                 Items = [new StocktakeItem { StocktakeId = "st-s1-pend", MaterialCode = "VT-001", Sku = "VT-001", Name = "Ống thép D50", SystemQty = 10m, ActualQty = 60m, Diff = 50m }]
             },
@@ -922,7 +922,7 @@ public class WarehouseAccountingAndFifoTests : IDisposable
                 CreatedByName = "Tester",
                 Status = "cancelled",
                 WarehouseId = WmsWarehouseIds.General,
-                WarehouseName = "Vật tư chính",
+                WarehouseName = "Kho tồn",
                 UpdatedAt = new DateTime(2026, 3, 10, 8, 0, 0, DateTimeKind.Utc),
                 Items = [new StocktakeItem { StocktakeId = "st-s1-canc", MaterialCode = "VT-001", Sku = "VT-001", Name = "Ống thép D50", SystemQty = 10m, ActualQty = 0m, Diff = -10m }]
             },
@@ -935,7 +935,7 @@ public class WarehouseAccountingAndFifoTests : IDisposable
                 CreatedByName = "Tester",
                 Status = "approved",
                 WarehouseId = WmsWarehouseIds.General,
-                WarehouseName = "Vật tư chính",
+                WarehouseName = "Kho tồn",
                 UpdatedAt = new DateTime(2026, 3, 10, 8, 0, 0, DateTimeKind.Utc),
                 DeletedAt = new DateTime(2026, 3, 11, 8, 0, 0, DateTimeKind.Utc),
                 Items = [new StocktakeItem { StocktakeId = "st-s1-del", MaterialCode = "VT-001", Sku = "VT-001", Name = "Ống thép D50", SystemQty = 10m, ActualQty = 109m, Diff = 99m }]

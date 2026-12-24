@@ -1,4 +1,5 @@
 using NamViet.ERP.Api.Application.Dtos.Wms;
+using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
@@ -150,7 +151,11 @@ public static class WmsMapper
             t.ShortageReport,
             t.LinkedDefectTicketCode,
             t.LinkedTicketCode,
-            t.IsDirectProcurement && !string.IsNullOrWhiteSpace(t.WarehouseId));
+            t.IsDirectProcurement && !string.IsNullOrWhiteSpace(t.WarehouseId),
+            t.InvoiceNumber,
+            t.IsInvoiced,
+            t.InvoicedByName,
+            FormatApprovedAt(t.InvoicedAt));
     }
 
     public static ExportDto ToExport(
@@ -177,7 +182,7 @@ public static class WmsMapper
         string? projectName = null,
         string? toProjectName = null)
     {
-        var hasTargetProject = IsCrossProjectTransferEntity(t) || IsFactoryToProjectEntity(t);
+        var hasTargetProject = IsCrossProjectTransferEntity(t) || IsCompanyWarehouseToProjectEntity(t);
         var items = t.Items.Select(i => new TransferItemDto(
             i.MaterialCode,
             i.MaterialCode,
@@ -189,6 +194,8 @@ public static class WmsMapper
             ComputeTransactionLineAmount(i.Quantity, i.UnitPrice, i.KgPerUnit),
             i.PurchasePlanLineId)).ToList();
         var totalAmount = t.Items.Sum(i => ComputeTransactionLineAmount(i.Quantity, i.UnitPrice, i.KgPerUnit));
+        var exportPurpose = FactoryExportPurposes.Normalize(t.ExportPurpose);
+        var exportPurposeLabel = FactoryExportPurposes.DisplayLabel(exportPurpose);
 
         return new(
             t.Id.ToString(),
@@ -210,7 +217,9 @@ public static class WmsMapper
             hasTargetProject ? toProjectName : null,
             FormatCreatedAt(t.CreatedAt),
             t.IsFactoryDirectIssue,
-            totalAmount);
+            totalAmount,
+            exportPurpose,
+            exportPurposeLabel);
     }
 
     public static ExportReturnDto ToExportReturn(
@@ -237,7 +246,7 @@ public static class WmsMapper
         && !string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode)
         && !string.Equals(t.ProjectCode, t.BeneficiaryProjectCode, StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsFactoryToProjectEntity(WarehouseTransaction t) =>
+    private static bool IsCompanyWarehouseToProjectEntity(WarehouseTransaction t) =>
         string.IsNullOrWhiteSpace(t.ProjectCode)
         && !string.IsNullOrWhiteSpace(t.FromWarehouseId)
         && !string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode);

@@ -138,7 +138,7 @@ internal static class ArrivalPlanQueryHelper
                     var projectCode = rawProjectCode ?? "KHO-NHA-MAY";
                     var projectName = t.Project?.ProjectName
                                       ?? po.Project?.ProjectName
-                                      ?? (rawProjectCode ?? "Kho Nhà máy (Vật tư phụ)");
+                                      ?? (rawProjectCode ?? "Kho vật tư phụ");
                     var expectedDate = poItem.ExpectedDeliveryDate ?? poItem.PlanLine?.ExpectedDeliveryDate;
 
                     rows.Add(new ArrivalPlanCandidateRow(
@@ -173,7 +173,7 @@ internal static class ArrivalPlanQueryHelper
                     }
 
                     var projectCode = tRawProjectCode ?? "KHO-NHA-MAY";
-                    var projectName = t.Project?.ProjectName ?? (tRawProjectCode ?? "Kho Nhà máy (Vật tư phụ)");
+                    var projectName = t.Project?.ProjectName ?? (tRawProjectCode ?? "Kho vật tư phụ");
 
                     rows.Add(new ArrivalPlanCandidateRow(
                         LineId: item.Id,
@@ -223,7 +223,7 @@ internal static class ArrivalPlanQueryHelper
 
                 var rawProjectCode = po.ProjectCode;
                 var projectCode = rawProjectCode ?? "KHO-NHA-MAY";
-                var projectName = po.Project?.ProjectName ?? (rawProjectCode ?? "Kho Nhà máy (Vật tư phụ)");
+                var projectName = po.Project?.ProjectName ?? (rawProjectCode ?? "Kho vật tư phụ");
                 var expectedDate = poItem.ExpectedDeliveryDate ?? poItem.PlanLine?.ExpectedDeliveryDate;
 
                 rows.Add(new ArrivalPlanCandidateRow(
@@ -268,7 +268,7 @@ internal static class ArrivalPlanQueryHelper
 
             var rawProjectCode = l.Plan!.ProjectCode;
             var projectCode = rawProjectCode ?? "KHO-NHA-MAY";
-            var projectName = l.Plan.Project?.ProjectName ?? (rawProjectCode ?? "Kho Nhà máy (Vật tư phụ)");
+            var projectName = l.Plan.Project?.ProjectName ?? (rawProjectCode ?? "Kho vật tư phụ");
 
             rows.Add(new ArrivalPlanCandidateRow(
                 LineId: l.Id,

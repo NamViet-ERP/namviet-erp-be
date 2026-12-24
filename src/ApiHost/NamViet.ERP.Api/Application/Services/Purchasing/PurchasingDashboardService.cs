@@ -1,12 +1,15 @@
+using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Modules.Identity.Infrastructure.Persistence;
+using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
 using NamViet.ERP.SharedKernel.Authorization;
+using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
@@ -37,6 +40,22 @@ public interface IPurchasingDashboardService
 
     Task<IReadOnlyList<FactoryProjectPlanLineDto>> GetFactoryProjectPlanLinesAsync(
         string projectCode, bool canViewPrices, CancellationToken ct = default);
+
+    Task<IReadOnlyList<FactoryProjectPlanLineDto>> GetFactoryProjectPlanLinesAsync(
+        string projectCode, bool canViewPrices, string warehouseScope, CancellationToken ct = default);
+
+    Task<FactoryProjectExportsReportDto> GetFactoryProjectExportsAsync(
+        string? projectCode,
+        string? exportPurpose,
+        DateOnly? dateFrom,
+        DateOnly? dateTo,
+        string? search,
+        bool canViewPrices,
+        CancellationToken ct = default);
+
+    byte[] BuildFactoryProjectExportsWorkbook(
+        FactoryProjectExportsReportDto report,
+        bool includePrices);
 }
 
 public sealed class PurchasingDashboardService(
@@ -261,10 +280,10 @@ public sealed class PurchasingDashboardService(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var wacMap = await Inventory.GetFactoryWac3LotsBatchAsync(allMaterialCodes, ct);
+        var latestPricesMap = await Inventory.GetFactoryLatestImportPricesBatchAsync(allMaterialCodes, ct);
 
         var currentStockValue = Math.Round(
-            stockRows.Sum(r => r.Qty * wacMap.GetValueOrDefault(r.MaterialCode)),
+            stockRows.Sum(r => r.Qty * latestPricesMap.GetValueOrDefault(r.MaterialCode)),
             2);
 
         decimal allocatedOutbound = 0m;
@@ -279,7 +298,7 @@ public sealed class PurchasingDashboardService(
             {
                 var unitPrice = i.UnitPrice > 0
                     ? i.UnitPrice
-                    : wacMap.GetValueOrDefault(i.MaterialCode);
+                    : latestPricesMap.GetValueOrDefault(i.MaterialCode);
                 return i.Quantity * (i.KgPerUnit is > 0m ? i.KgPerUnit.Value : 1m) * unitPrice;
             });
 
@@ -330,47 +349,55 @@ public sealed class PurchasingDashboardService(
             .ToListAsync(ct))
             .ToDictionary(x => x.MaterialCode, x => x.Qty, StringComparer.OrdinalIgnoreCase);
 
-        var wacMap = await Inventory.GetFactoryWac3LotsBatchAsync(codes, ct);
+        var latestPricesMap = await Inventory.GetFactoryLatestImportPricesBatchAsync(codes, ct);
 
         return stockRows.Select(r =>
         {
             var holding = holdingByCode.GetValueOrDefault(r.MaterialCode);
             var available = Math.Max(0m, r.Qty - holding);
-            var rawWac = wacMap.GetValueOrDefault(r.MaterialCode);
-            var maskedWac = PriceVisibility.Mask(canViewPrices, rawWac);
-            var totalVal = PriceVisibility.Mask(canViewPrices, Math.Round(r.Qty * rawWac, 2));
+            var rawLatestPrice = latestPricesMap.GetValueOrDefault(r.MaterialCode);
+            var maskedLatestPrice = PriceVisibility.Mask(canViewPrices, rawLatestPrice);
+            var totalVal = PriceVisibility.Mask(canViewPrices, Math.Round(r.Qty * rawLatestPrice, 2));
             return new FactoryStockItemDto(
                 r.MaterialCode,
                 r.MaterialName,
                 r.Unit,
                 r.Qty,
                 available,
-                maskedWac,
+                maskedLatestPrice,
                 totalVal);
         }).ToList();
     }
 
+    public Task<IReadOnlyList<FactoryProjectPlanLineDto>> GetFactoryProjectPlanLinesAsync(
+        string projectCode, bool canViewPrices, CancellationToken ct = default) =>
+        GetFactoryProjectPlanLinesAsync(projectCode, canViewPrices, "factory", ct);
+
     public async Task<IReadOnlyList<FactoryProjectPlanLineDto>> GetFactoryProjectPlanLinesAsync(
-        string projectCode, bool canViewPrices, CancellationToken ct = default)
+        string projectCode, bool canViewPrices, string warehouseScope, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(projectCode))
             return [];
 
         var normalizedProject = projectCode.Trim();
+        var isGeneralScope = string.Equals(warehouseScope?.Trim(), "general", StringComparison.OrdinalIgnoreCase);
         var factoryWarehouseId = await Inventory.GetFactoryWarehouseIdAsync(ct);
+        var generalWarehouseId = await Inventory.GetGeneralWarehouseIdAsync(ct);
+        var targetWarehouseId = isGeneralScope ? generalWarehouseId : factoryWarehouseId;
 
         var lines = await db.PurchasePlanLines.AsNoTracking()
             .Include(l => l.Plan)
             .Where(l =>
                 l.Plan.ProjectCode == normalizedProject
                 && l.Plan.TargetScope == PurchaseTargetScopes.Project
+                && (l.Plan.Kind == PurchasePlanKinds.Plan || l.Plan.Kind == PurchasePlanKinds.Adhoc)
                 && (l.Plan.Status == PurchasePlanStatuses.Approved
                     || l.Plan.Status == PurchasePlanStatuses.ActiveLegacy)
                 && l.Plan.IsLatestRevision
                 && l.LineType == PurchasePlanLineTypes.Material
                 && l.MaterialCode != null
                 && l.MaterialCode != ""
-                && l.Quantity - l.OrderedQty - l.FactoryIssuedQty > 0)
+                && l.Quantity - l.OrderedQty - l.FactoryIssuedQty - l.GeneralIssuedQty > 0)
             .OrderBy(l => l.PlanCode)
             .ThenBy(l => l.LineNo)
             .ToListAsync(ct);
@@ -383,29 +410,45 @@ public sealed class PurchasingDashboardService(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var actualByCode = (await db.WarehouseInventories.AsNoTracking()
-            .Where(i => i.WarehouseId == factoryWarehouseId && codes.Contains(i.MaterialCode))
-            .Select(i => new { i.MaterialCode, i.Qty })
-            .ToListAsync(ct))
-            .GroupBy(x => x.MaterialCode, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Sum(x => x.Qty), StringComparer.OrdinalIgnoreCase);
+        var actualRows = await db.WarehouseInventories.AsNoTracking()
+            .Where(i => (i.WarehouseId == factoryWarehouseId || i.WarehouseId == generalWarehouseId)
+                        && codes.Contains(i.MaterialCode))
+            .Select(i => new { i.WarehouseId, i.MaterialCode, i.Qty })
+            .ToListAsync(ct);
 
-        var holdingByCode = (await db.InventoryReservations.AsNoTracking()
-            .Where(r => r.WarehouseId == factoryWarehouseId
+        var holdingRows = await db.InventoryReservations.AsNoTracking()
+            .Where(r => (r.WarehouseId == factoryWarehouseId || r.WarehouseId == generalWarehouseId)
                         && r.Status == ReservationStatus.Holding
                         && codes.Contains(r.MaterialCode))
-            .GroupBy(r => r.MaterialCode)
-            .Select(g => new { MaterialCode = g.Key, Qty = g.Sum(x => x.ReservedQty) })
-            .ToListAsync(ct))
-            .ToDictionary(x => x.MaterialCode, x => x.Qty, StringComparer.OrdinalIgnoreCase);
+            .GroupBy(r => new { r.WarehouseId, r.MaterialCode })
+            .Select(g => new { g.Key.WarehouseId, g.Key.MaterialCode, Qty = g.Sum(x => x.ReservedQty) })
+            .ToListAsync(ct);
 
-        var wacMap = await Inventory.GetFactoryWac3LotsBatchAsync(codes, ct);
+        decimal GetAvailable(string warehouseId, string matCode)
+        {
+            var actual = actualRows
+                .Where(x => string.Equals(x.WarehouseId, warehouseId, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(x.MaterialCode.Trim(), matCode, StringComparison.OrdinalIgnoreCase))
+                .Sum(x => x.Qty);
+            var holding = holdingRows
+                .Where(x => string.Equals(x.WarehouseId, warehouseId, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(x.MaterialCode.Trim(), matCode, StringComparison.OrdinalIgnoreCase))
+                .Sum(x => x.Qty);
+            return Math.Max(0m, actual - holding);
+        }
+
+        var factoryPrices = await Inventory.GetFactoryLatestImportPricesBatchAsync(codes, ct);
+        var scopePrices = isGeneralScope
+            ? await Inventory.GetGeneralTransferUnitPricesBatchAsync(codes, ct)
+            : factoryPrices;
 
         return lines.Select(l =>
         {
             var matCode = l.MaterialCode!.Trim();
-            var available = Math.Max(0m, actualByCode.GetValueOrDefault(matCode) - holdingByCode.GetValueOrDefault(matCode));
-            var rawWac = wacMap.GetValueOrDefault(matCode);
+            var factoryAvailable = GetAvailable(factoryWarehouseId, matCode);
+            var scopeAvailable = isGeneralScope ? GetAvailable(generalWarehouseId, matCode) : factoryAvailable;
+            var maskedFactoryPrice = PriceVisibility.Mask(canViewPrices, factoryPrices.GetValueOrDefault(matCode));
+            var maskedScopePrice = PriceVisibility.Mask(canViewPrices, scopePrices.GetValueOrDefault(matCode));
             return new FactoryProjectPlanLineDto(
                 l.Id,
                 l.PlanCode,
@@ -417,9 +460,269 @@ public sealed class PurchasingDashboardService(
                 l.OrderedQty,
                 l.FactoryIssuedQty,
                 l.RemainingOrderableQty,
-                available,
-                PriceVisibility.Mask(canViewPrices, rawWac));
+                factoryAvailable,
+                maskedFactoryPrice,
+                l.Plan.Kind ?? PurchasePlanKinds.Plan,
+                l.GeneralIssuedQty,
+                scopeAvailable,
+                maskedScopePrice);
         }).ToList();
+    }
+
+    public async Task<FactoryProjectExportsReportDto> GetFactoryProjectExportsAsync(
+        string? projectCode,
+        string? exportPurpose,
+        DateOnly? dateFrom,
+        DateOnly? dateTo,
+        string? search,
+        bool canViewPrices,
+        CancellationToken ct = default)
+    {
+        var factoryWarehouseId = await Inventory.GetFactoryWarehouseIdAsync(ct);
+        var fromUtc = UtcDateRange.Start(dateFrom);
+        var toUtc = UtcDateRange.ExclusiveEnd(dateTo);
+        var normalizedPurposeFilter = string.IsNullOrWhiteSpace(exportPurpose)
+            ? null
+            : FactoryExportPurposes.Normalize(exportPurpose);
+        var trimmedProject = string.IsNullOrWhiteSpace(projectCode) ? null : projectCode.Trim();
+
+        var query = db.WarehouseTransactions
+            .AsNoTracking()
+            .Include(t => t.Items)
+                .ThenInclude(i => i.Material)
+            .Where(t =>
+                t.TransactionType == TransactionType.Transfer
+                && t.ApprovalStatus == ApprovalStatus.Approved
+                && t.FromWarehouseId == factoryWarehouseId
+                && t.BeneficiaryProjectCode != null
+                && t.BeneficiaryProjectCode != "");
+
+        if (fromUtc.HasValue)
+            query = query.Where(t => (t.ApprovedAt ?? t.CreatedAt) >= fromUtc.Value);
+        if (toUtc.HasValue)
+            query = query.Where(t => (t.ApprovedAt ?? t.CreatedAt) < toUtc.Value);
+        if (trimmedProject is not null)
+            query = query.Where(t => t.BeneficiaryProjectCode == trimmedProject);
+
+        var txs = await query.ToListAsync(ct);
+
+        if (!string.IsNullOrWhiteSpace(exportPurpose) && normalizedPurposeFilter is null)
+            return new FactoryProjectExportsReportDto([], [], 0m, 0m);
+
+        var projectCodes = txs
+            .Select(t => t.BeneficiaryProjectCode!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var projectNames = projectCodes.Count == 0
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : await db.Projects.AsNoTracking()
+                .Where(p => projectCodes.Contains(p.ProjectCode))
+                .ToDictionaryAsync(p => p.ProjectCode, p => p.ProjectName, StringComparer.OrdinalIgnoreCase, ct);
+
+        var needle = VietnameseTextSearch.Fold(search);
+
+        var rowBuckets = new Dictionary<(string ProjectCode, string MaterialCode, string Purpose), FactoryExportRowAccumulator>();
+        var projectBuckets = new Dictionary<string, FactoryExportProjectAccumulator>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var t in txs)
+        {
+            var purpose = FactoryExportPurposes.Normalize(t.ExportPurpose) ?? "";
+            if (normalizedPurposeFilter is not null
+                && !string.Equals(purpose, normalizedPurposeFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var pCode = t.BeneficiaryProjectCode!.Trim();
+            var pName = projectNames.GetValueOrDefault(pCode) ?? pCode;
+
+            foreach (var item in t.Items)
+            {
+                if (item.Quantity <= 0m || string.IsNullOrWhiteSpace(item.MaterialCode))
+                    continue;
+
+                var mCode = item.MaterialCode.Trim();
+                var mName = item.MaterialNameSnapshot ?? item.Material?.MaterialName ?? mCode;
+                var mUnit = item.UnitSnapshot ?? item.Material?.Unit ?? "";
+
+                if (needle.Length > 0)
+                {
+                    var match = VietnameseTextSearch.Fold(pCode).Contains(needle, StringComparison.Ordinal)
+                        || VietnameseTextSearch.Fold(pName).Contains(needle, StringComparison.Ordinal)
+                        || VietnameseTextSearch.Fold(mCode).Contains(needle, StringComparison.Ordinal)
+                        || VietnameseTextSearch.Fold(mName).Contains(needle, StringComparison.Ordinal)
+                        || VietnameseTextSearch.Fold(t.TicketCode).Contains(needle, StringComparison.Ordinal);
+                    if (!match)
+                        continue;
+                }
+
+                var lineValue = item.Quantity * (item.KgPerUnit is > 0m ? item.KgPerUnit.Value : 1m) * item.UnitPrice;
+
+                var rowKey = (pCode.ToUpperInvariant(), mCode.ToUpperInvariant(), purpose);
+                if (!rowBuckets.TryGetValue(rowKey, out var rowAcc))
+                {
+                    rowAcc = new FactoryExportRowAccumulator(
+                        pCode,
+                        pName,
+                        mCode,
+                        mName,
+                        mUnit,
+                        string.IsNullOrEmpty(purpose) ? null : purpose,
+                        FactoryExportPurposes.DisplayLabel(purpose));
+                    rowBuckets[rowKey] = rowAcc;
+                }
+                rowAcc.TotalQty += item.Quantity;
+                rowAcc.TotalValue += lineValue;
+                rowAcc.Tickets.Add(t.TicketCode);
+
+                if (!projectBuckets.TryGetValue(pCode, out var projAcc))
+                {
+                    projAcc = new FactoryExportProjectAccumulator(pCode, pName);
+                    projectBuckets[pCode] = projAcc;
+                }
+                projAcc.TotalQty += item.Quantity;
+                if (string.Equals(purpose, FactoryExportPurposes.Manufacture, StringComparison.OrdinalIgnoreCase))
+                    projAcc.ManufactureQty += item.Quantity;
+                else if (string.Equals(purpose, FactoryExportPurposes.Installation, StringComparison.OrdinalIgnoreCase))
+                    projAcc.InstallationQty += item.Quantity;
+                projAcc.TotalValue += lineValue;
+                projAcc.Tickets.Add(t.TicketCode);
+            }
+        }
+
+        var rows = rowBuckets.Values
+            .Select(acc =>
+            {
+                var rawVal = Math.Round(acc.TotalValue, 2, MidpointRounding.AwayFromZero);
+                var rawUnit = acc.TotalQty > 0m ? Math.Round(rawVal / acc.TotalQty, 2, MidpointRounding.AwayFromZero) : 0m;
+                return new FactoryProjectExportRowDto(
+                    acc.ProjectCode,
+                    acc.ProjectName,
+                    acc.MaterialCode,
+                    acc.MaterialName,
+                    acc.Unit,
+                    acc.ExportPurpose,
+                    acc.ExportPurposeLabel,
+                    acc.TotalQty,
+                    PriceVisibility.Mask(canViewPrices, rawUnit),
+                    PriceVisibility.Mask(canViewPrices, rawVal),
+                    acc.Tickets.Count);
+            })
+            .OrderBy(r => r.ProjectCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.ExportPurpose ?? "", StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var projects = projectBuckets.Values
+            .Select(acc => new FactoryProjectExportProjectSummaryDto(
+                acc.ProjectCode,
+                acc.ProjectName,
+                acc.TotalQty,
+                acc.ManufactureQty,
+                acc.InstallationQty,
+                PriceVisibility.Mask(canViewPrices, Math.Round(acc.TotalValue, 2, MidpointRounding.AwayFromZero)),
+                acc.Tickets.Count))
+            .OrderBy(p => p.ProjectCode, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var grandQty = rows.Sum(r => r.TotalQty);
+        var grandVal = PriceVisibility.Mask(canViewPrices, Math.Round(rows.Sum(r => r.TotalValue), 2, MidpointRounding.AwayFromZero));
+
+        return new FactoryProjectExportsReportDto(rows, projects, grandQty, grandVal);
+    }
+
+    public byte[] BuildFactoryProjectExportsWorkbook(
+        FactoryProjectExportsReportDto report,
+        bool includePrices)
+    {
+        using var workbook = new XLWorkbook();
+
+        var summarySheet = workbook.Worksheets.Add("Tong hop theo du an");
+        var summaryHeaders = includePrices
+            ? new[] { "Mã dự án", "Tên dự án", "SL Chế tạo", "SL Lắp đặt", "Tổng SL", "Tổng giá trị", "Số phiếu" }
+            : new[] { "Mã dự án", "Tên dự án", "SL Chế tạo", "SL Lắp đặt", "Tổng SL", "Số phiếu" };
+
+        WriteExportTable(summarySheet, summaryHeaders, report.Projects.Select(p => includePrices
+            ? new object?[] { p.ProjectCode, p.ProjectName, p.ManufactureQty, p.InstallationQty, p.TotalQty, p.TotalValue, p.VoucherCount }
+            : new object?[] { p.ProjectCode, p.ProjectName, p.ManufactureQty, p.InstallationQty, p.TotalQty, p.VoucherCount }));
+
+        var detailSheet = workbook.Worksheets.Add("Chi tiet xuat du an");
+        var detailHeaders = includePrices
+            ? new[] { "Mã dự án", "Tên dự án", "Mã vật tư", "Tên vật tư", "ĐVT", "Mục đích xuất", "Tổng SL", "Đơn giá", "Thành tiền", "Số phiếu" }
+            : new[] { "Mã dự án", "Tên dự án", "Mã vật tư", "Tên vật tư", "ĐVT", "Mục đích xuất", "Tổng SL", "Số phiếu" };
+
+        WriteExportTable(detailSheet, detailHeaders, report.Rows.Select(r => includePrices
+            ? new object?[] { r.ProjectCode, r.ProjectName, r.MaterialCode, r.MaterialName, r.Unit, r.ExportPurposeLabel ?? "", r.TotalQty, r.UnitPrice, r.TotalValue, r.VoucherCount }
+            : new object?[] { r.ProjectCode, r.ProjectName, r.MaterialCode, r.MaterialName, r.Unit, r.ExportPurposeLabel ?? "", r.TotalQty, r.VoucherCount }));
+
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        return stream.ToArray();
+    }
+
+    private static void WriteExportTable(IXLWorksheet sheet, string[] headers, IEnumerable<object?[]> rows)
+    {
+        for (var col = 0; col < headers.Length; col++)
+        {
+            var cell = sheet.Cell(1, col + 1);
+            cell.Value = headers[col];
+            cell.Style.Font.Bold = true;
+            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#EEF2FF");
+            cell.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
+        }
+
+        var r = 2;
+        foreach (var row in rows)
+        {
+            for (var col = 0; col < row.Length; col++)
+            {
+                var value = row[col];
+                if (value is decimal or double or float or int or long)
+                {
+                    sheet.Cell(r, col + 1).Value = Convert.ToDecimal(value);
+                    sheet.Cell(r, col + 1).Style.NumberFormat.Format = "#,##0.##";
+                }
+                else
+                {
+                    sheet.Cell(r, col + 1).Value = value?.ToString() ?? "";
+                }
+            }
+            r++;
+        }
+
+        sheet.Columns().AdjustToContents();
+    }
+
+    private sealed class FactoryExportRowAccumulator(
+        string projectCode,
+        string projectName,
+        string materialCode,
+        string materialName,
+        string unit,
+        string? exportPurpose,
+        string? exportPurposeLabel)
+    {
+        public string ProjectCode { get; } = projectCode;
+        public string ProjectName { get; } = projectName;
+        public string MaterialCode { get; } = materialCode;
+        public string MaterialName { get; } = materialName;
+        public string Unit { get; } = unit;
+        public string? ExportPurpose { get; } = exportPurpose;
+        public string? ExportPurposeLabel { get; } = exportPurposeLabel;
+        public decimal TotalQty { get; set; }
+        public decimal TotalValue { get; set; }
+        public HashSet<string> Tickets { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class FactoryExportProjectAccumulator(string projectCode, string projectName)
+    {
+        public string ProjectCode { get; } = projectCode;
+        public string ProjectName { get; } = projectName;
+        public decimal TotalQty { get; set; }
+        public decimal ManufactureQty { get; set; }
+        public decimal InstallationQty { get; set; }
+        public decimal TotalValue { get; set; }
+        public HashSet<string> Tickets { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>

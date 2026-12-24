@@ -300,12 +300,14 @@ public static class RolePermissionTemplates
         "purchasing.supplier_price_book.approve",
     ];
 
-    /** Kế toán: chỉ xem mua hàng + kho (có giá). */
+    /** Kế toán: chỉ xem mua hàng + kho (có giá), xuất báo cáo kho và cập nhật hóa đơn nhập kho. */
     private static readonly string[] AccountantPermissions =
     [
         ..CorePermissions,
         ..PurchasingViewOnlyPermissions,
         ..WmsViewOnlyPermissions,
+        "wms.imports.invoice",
+        "wms.reports.export",
     ];
 
     /** Cung ứng: toàn quyền mua hàng; tạo/sửa/chốt phiếu nhập trên PO (có giá); không duyệt thực tế. */

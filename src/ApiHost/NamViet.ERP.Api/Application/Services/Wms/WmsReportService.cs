@@ -28,6 +28,9 @@ public interface IWmsReportService
     Task<IReadOnlyList<WmsProjectXntDetailRowDto>> GetProjectXntDetailAsync(
         DateOnly? dateFrom, DateOnly? dateTo, string? projectCode, string? sourceType, CancellationToken ct = default);
 
+    Task<IReadOnlyList<WmsCompanyTotalRowDto>> GetCompanyTotalAsync(
+        DateOnly? dateFrom, DateOnly? dateTo, CancellationToken ct = default);
+
     byte[] BuildMovementSummaryWorkbook(WmsMovementSummaryDto summary, bool includeValues = true);
     byte[] BuildStockReportWorkbook(IReadOnlyList<WmsStockReportRowDto> rows);
     byte[] BuildPendingReportWorkbook(WmsPendingReportDto report);
@@ -35,7 +38,8 @@ public interface IWmsReportService
         WmsAccountingSummaryReportDto summary,
         IReadOnlyList<WmsProjectXntSummaryRowDto> projectSummary,
         IReadOnlyList<WmsProjectXntDetailRowDto> projectDetail,
-        bool includeValues = true);
+        bool includeValues = true,
+        IReadOnlyList<WmsCompanyTotalRowDto>? companyTotal = null);
 }
 
 public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
@@ -282,6 +286,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
 
         var txs = await db.WarehouseTransactions
             .AsNoTracking()
+            .Include(t => t.Supplier)
             .Include(t => t.Items)
             .ThenInclude(i => i.Material)
             .Where(t => t.ApprovalStatus == ApprovalStatus.Approved
@@ -311,7 +316,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 materials.TryGetValue(materialCode, out var mat);
                 acc = new CompanyStockAccumulator(
                     canonicalWh,
-                    canonicalWh == generalId ? "Vật tư chính" : "Kho vật tư phụ",
+                    canonicalWh == generalId ? "Kho tồn" : "Kho vật tư phụ",
                     mat?.MaterialCode ?? materialCode,
                     !string.IsNullOrWhiteSpace(preferredName) ? preferredName : mat?.MaterialName ?? materialCode,
                     !string.IsNullOrWhiteSpace(preferredUnit) ? preferredUnit : mat?.Unit ?? "");
@@ -479,8 +484,82 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                     m.IsImport ? m.Amount : 0m,
                     m.IsExport ? m.Qty : 0m,
                     m.IsExport ? unitPrice : 0m,
-                    m.IsExport ? m.Amount : 0m);
+                    m.IsExport ? m.Amount : 0m,
+                    m.SupplierName,
+                    m.InvoiceNumber,
+                    m.ExportPurpose,
+                    m.ExportPurposeLabel);
             })
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<WmsCompanyTotalRowDto>> GetCompanyTotalAsync(
+        DateOnly? dateFrom, DateOnly? dateTo, CancellationToken ct = default)
+    {
+        var (generalId, factoryId) = await ResolveCompanyWarehouseIdsAsync(ct);
+        var accounting = await GetAccountingSummaryAsync(dateFrom, dateTo, ct);
+        var projectSummary = await GetProjectXntSummaryAsync(dateFrom, dateTo, null, null, ct);
+        return BuildCompanyTotalRows(accounting, projectSummary, generalId, factoryId);
+    }
+
+    private static List<WmsCompanyTotalRowDto> BuildCompanyTotalRows(
+        WmsAccountingSummaryReportDto summary,
+        IReadOnlyList<WmsProjectXntSummaryRowDto> projectSummary,
+        string generalId,
+        string factoryId)
+    {
+        var buckets = new Dictionary<string, CompanyTotalAccumulator>(StringComparer.OrdinalIgnoreCase);
+
+        CompanyTotalAccumulator GetOrCreate(string materialCode, string materialName, string unit)
+        {
+            var key = materialCode.Trim();
+            if (!buckets.TryGetValue(key, out var acc))
+            {
+                acc = new CompanyTotalAccumulator(key, materialName, unit);
+                buckets[key] = acc;
+            }
+            else
+            {
+                acc.FillMetadataIfMissing(materialName, unit);
+            }
+            return acc;
+        }
+
+        foreach (var row in summary.Rows)
+        {
+            if (string.IsNullOrWhiteSpace(row.MaterialCode)) continue;
+            var acc = GetOrCreate(row.MaterialCode, row.MaterialName, row.Unit);
+            var isGeneral = string.Equals(row.WarehouseId, generalId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row.WarehouseId, WmsWarehouseIds.General, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row.WarehouseName, "Kho tồn", StringComparison.OrdinalIgnoreCase);
+            var isFactory = string.Equals(row.WarehouseId, factoryId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row.WarehouseId, WmsWarehouseIds.Factory, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row.WarehouseName, "Kho vật tư phụ", StringComparison.OrdinalIgnoreCase);
+
+            if (isGeneral)
+            {
+                acc.GeneralQty += row.ClosingQty;
+                acc.GeneralValue += row.ClosingValue;
+            }
+            else if (isFactory)
+            {
+                acc.FactoryQty += row.ClosingQty;
+                acc.FactoryValue += row.ClosingValue;
+            }
+        }
+
+        foreach (var row in projectSummary)
+        {
+            if (string.IsNullOrWhiteSpace(row.MaterialCode)) continue;
+            var acc = GetOrCreate(row.MaterialCode, row.MaterialName, row.Unit);
+            acc.ProjectQty += row.ClosingQty;
+            acc.ProjectValue += row.ClosingValue;
+        }
+
+        return buckets.Values
+            .Select(b => b.ToRow())
+            .Where(r => r.GeneralQty != 0m || r.ProjectQty != 0m || r.FactoryQty != 0m || r.TotalQty != 0m)
+            .OrderBy(r => r.MaterialCode, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
@@ -488,7 +567,8 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         WmsAccountingSummaryReportDto summary,
         IReadOnlyList<WmsProjectXntSummaryRowDto> projectSummary,
         IReadOnlyList<WmsProjectXntDetailRowDto> projectDetail,
-        bool includeValues = true)
+        bool includeValues = true,
+        IReadOnlyList<WmsCompanyTotalRowDto>? companyTotal = null)
     {
         using var workbook = new XLWorkbook();
 
@@ -570,15 +650,15 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         var s3Headers = includeValues
             ? new[]
             {
-                "Mã dự án", "Tên dự án", "Ngày duyệt", "Số chứng từ", "Mã vật tư", "Tên vật tư", "ĐVT",
-                "Kho", "Nguồn",
+                "Mã dự án", "Tên dự án", "Ngày duyệt", "Số chứng từ", "NCC", "Số hóa đơn", "Mục đích xuất",
+                "Mã vật tư", "Tên vật tư", "ĐVT", "Kho", "Nguồn",
                 "SL nhập", "Đơn giá nhập", "Thành tiền nhập",
                 "SL xuất", "Đơn giá xuất", "Thành tiền xuất"
             }
             : new[]
             {
-                "Mã dự án", "Tên dự án", "Ngày duyệt", "Số chứng từ", "Mã vật tư", "Tên vật tư", "ĐVT",
-                "Kho", "Nguồn", "SL nhập", "SL xuất"
+                "Mã dự án", "Tên dự án", "Ngày duyệt", "Số chứng từ", "NCC", "Số hóa đơn", "Mục đích xuất",
+                "Mã vật tư", "Tên vật tư", "ĐVT", "Kho", "Nguồn", "SL nhập", "SL xuất"
             };
         WriteStyledHeaders(s3, s3Headers);
         var r3 = 2;
@@ -589,6 +669,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
             {
                 WriteTypedRow(s3, r3++,
                     row.ProjectCode, row.ProjectName, row.ApprovedDate, row.TicketCode,
+                    row.SupplierName ?? "", row.InvoiceNumber ?? "", row.ExportPurposeLabel ?? "",
                     row.MaterialCode, row.MaterialName, row.Unit, row.WarehouseName, sourceLabel,
                     row.ImportQty, row.ImportUnitPrice, row.ImportAmount,
                     row.ExportQty, row.ExportUnitPrice, row.ExportAmount);
@@ -597,11 +678,52 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
             {
                 WriteTypedRow(s3, r3++,
                     row.ProjectCode, row.ProjectName, row.ApprovedDate, row.TicketCode,
+                    row.SupplierName ?? "", row.InvoiceNumber ?? "", row.ExportPurposeLabel ?? "",
                     row.MaterialCode, row.MaterialName, row.Unit, row.WarehouseName, sourceLabel,
                     row.ImportQty, row.ExportQty);
             }
         }
         s3.Columns().AdjustToContents();
+
+        // Sheet 4: Tong hop Kho tong
+        var companyTotalRows = companyTotal
+            ?? BuildCompanyTotalRows(summary, projectSummary, WmsWarehouseIds.General, WmsWarehouseIds.Factory);
+        var s4 = workbook.Worksheets.Add("Tong hop Kho tong");
+        var s4Headers = includeValues
+            ? new[]
+            {
+                "Mã vật tư", "Tên vật tư", "ĐVT",
+                "SL Kho tồn", "GT Kho tồn",
+                "SL Kho dự án", "GT Kho dự án",
+                "SL Kho vật tư phụ", "GT Kho vật tư phụ",
+                "Tổng SL Kho tổng", "Tổng GT Kho tổng"
+            }
+            : new[]
+            {
+                "Mã vật tư", "Tên vật tư", "ĐVT",
+                "SL Kho tồn", "SL Kho dự án", "SL Kho vật tư phụ", "Tổng SL Kho tổng"
+            };
+        WriteStyledHeaders(s4, s4Headers);
+        var r4 = 2;
+        foreach (var row in companyTotalRows)
+        {
+            if (includeValues)
+            {
+                WriteTypedRow(s4, r4++,
+                    row.MaterialCode, row.MaterialName, row.Unit,
+                    row.GeneralQty, row.GeneralValue,
+                    row.ProjectQty, row.ProjectValue,
+                    row.FactoryQty, row.FactoryValue,
+                    row.TotalQty, row.TotalValue);
+            }
+            else
+            {
+                WriteTypedRow(s4, r4++,
+                    row.MaterialCode, row.MaterialName, row.Unit,
+                    row.GeneralQty, row.ProjectQty, row.FactoryQty, row.TotalQty);
+            }
+        }
+        s4.Columns().AdjustToContents();
 
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
@@ -637,6 +759,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
 
         var txs = await db.WarehouseTransactions
             .AsNoTracking()
+            .Include(t => t.Supplier)
             .Include(t => t.Items)
             .ThenInclude(i => i.Material)
             .Where(t => t.ApprovalStatus == ApprovalStatus.Approved
@@ -666,7 +789,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         {
             if (string.IsNullOrWhiteSpace(id)) return "";
             var trimmed = id.Trim();
-            if (string.Equals(trimmed, generalId, StringComparison.OrdinalIgnoreCase)) return "Vật tư chính";
+            if (string.Equals(trimmed, generalId, StringComparison.OrdinalIgnoreCase)) return "Kho tồn";
             if (string.Equals(trimmed, factoryId, StringComparison.OrdinalIgnoreCase)) return "Kho vật tư phụ";
             return projects.TryGetValue(trimmed, out var pName) ? pName : trimmed;
         }
@@ -698,6 +821,14 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
 
             projects.TryGetValue(trimmedProj, out var projName);
             materials.TryGetValue(item.MaterialCode, out var mat);
+            var supplierName = !string.IsNullOrWhiteSpace(item.SupplierName)
+                ? item.SupplierName.Trim()
+                : (!string.IsNullOrWhiteSpace(t.SupplierName)
+                    ? t.SupplierName.Trim()
+                    : t.Supplier?.SupplierName?.Trim());
+            var invoiceNumber = string.IsNullOrWhiteSpace(t.InvoiceNumber) ? null : t.InvoiceNumber.Trim();
+            var exportPurpose = FactoryExportPurposes.Normalize(t.ExportPurpose);
+            var exportPurposeLabel = FactoryExportPurposes.DisplayLabel(exportPurpose);
 
             result.Add(new ProjectMovementLine(
                 trimmedProj,
@@ -714,7 +845,11 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 isImport,
                 isExport,
                 item.Quantity,
-                item.TotalAmount));
+                item.TotalAmount,
+                supplierName,
+                invoiceNumber,
+                exportPurpose,
+                exportPurposeLabel));
         }
 
         foreach (var t in txs)
@@ -889,7 +1024,53 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         bool IsImport,
         bool IsExport,
         decimal Qty,
-        decimal Amount);
+        decimal Amount,
+        string? SupplierName,
+        string? InvoiceNumber,
+        string? ExportPurpose,
+        string? ExportPurposeLabel);
+
+    private sealed class CompanyTotalAccumulator(
+        string materialCode,
+        string materialName,
+        string unit)
+    {
+        public string MaterialName { get; private set; } = materialName;
+        public string Unit { get; private set; } = unit;
+        public decimal GeneralQty { get; set; }
+        public decimal GeneralValue { get; set; }
+        public decimal ProjectQty { get; set; }
+        public decimal ProjectValue { get; set; }
+        public decimal FactoryQty { get; set; }
+        public decimal FactoryValue { get; set; }
+
+        public void FillMetadataIfMissing(string name, string unit)
+        {
+            if (string.IsNullOrWhiteSpace(MaterialName) && !string.IsNullOrWhiteSpace(name))
+                MaterialName = name;
+            if (string.IsNullOrWhiteSpace(Unit) && !string.IsNullOrWhiteSpace(unit))
+                Unit = unit;
+        }
+
+        public WmsCompanyTotalRowDto ToRow()
+        {
+            var gVal = Math.Round(GeneralValue, 2, MidpointRounding.AwayFromZero);
+            var pVal = Math.Round(ProjectValue, 2, MidpointRounding.AwayFromZero);
+            var fVal = Math.Round(FactoryValue, 2, MidpointRounding.AwayFromZero);
+            return new WmsCompanyTotalRowDto(
+                materialCode,
+                MaterialName,
+                Unit,
+                GeneralQty,
+                gVal,
+                ProjectQty,
+                pVal,
+                FactoryQty,
+                fVal,
+                GeneralQty + ProjectQty + FactoryQty,
+                Math.Round(gVal + pVal + fVal, 2, MidpointRounding.AwayFromZero));
+        }
+    }
 
     private sealed class ProjectSummaryAccumulator(
         string projectCode,

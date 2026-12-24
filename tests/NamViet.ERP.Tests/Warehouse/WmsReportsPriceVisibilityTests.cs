@@ -51,11 +51,16 @@ public class WmsReportsPriceVisibilityTests
             DateOnly? dateFrom, DateOnly? dateTo, string? projectCode, string? sourceType, CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<WmsProjectXntDetailRowDto>>([]);
 
+        public Task<IReadOnlyList<WmsCompanyTotalRowDto>> GetCompanyTotalAsync(
+            DateOnly? dateFrom, DateOnly? dateTo, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<WmsCompanyTotalRowDto>>([]);
+
         public byte[] BuildAccountingWorkbook(
             WmsAccountingSummaryReportDto summary,
             IReadOnlyList<WmsProjectXntSummaryRowDto> projectSummary,
             IReadOnlyList<WmsProjectXntDetailRowDto> projectDetail,
-            bool includeValues = true) => [];
+            bool includeValues = true,
+            IReadOnlyList<WmsCompanyTotalRowDto>? companyTotal = null) => [];
     }
 
     private static ClaimsPrincipal BuildPrincipal(bool canViewPrices)

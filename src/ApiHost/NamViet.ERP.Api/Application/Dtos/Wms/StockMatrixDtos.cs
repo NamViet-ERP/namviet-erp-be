@@ -24,5 +24,5 @@ public record StockMatrixRowDto(
     decimal DefectedQty,
     IReadOnlyList<StockMatrixProjectColumnDto> Projects,
     decimal FactoryQty = 0m,
-    decimal FactoryWac3Price = 0m,
+    decimal FactoryLatestPrice = 0m,
     decimal FactoryValue = 0m);

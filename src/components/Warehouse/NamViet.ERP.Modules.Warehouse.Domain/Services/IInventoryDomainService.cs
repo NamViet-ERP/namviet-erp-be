@@ -73,10 +73,13 @@ public interface IInventoryDomainService
     /// <summary>Hoàn trả từ kho dự án về kho tổng khi duyệt phiếu chuyển.</summary>
     Task ApplyReturnToGeneralAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     Task ReverseReturnToGeneralAsync(WarehouseTransaction transaction, CancellationToken ct = default);
-    /// <summary>Xuất vật tư từ kho nhà máy cho dự án (nhập kho dự án hoặc xuất thẳng công trình).</summary>
+    /// <summary>Xuất vật tư từ Kho vật tư phụ cho dự án (nhập kho dự án).</summary>
     Task ApplyFactoryToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     Task ReverseFactoryToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default);
-    /// <summary>Hoàn trả vật tư từ kho dự án về kho nhà máy khi duyệt phiếu chuyển.</summary>
+    /// <summary>Xuất vật tư từ Kho tồn cho dự án (nhập kho dự án).</summary>
+    Task ApplyGeneralToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    Task ReverseGeneralToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default);
+    /// <summary>Hoàn trả vật tư từ kho dự án về Kho vật tư phụ khi duyệt phiếu chuyển.</summary>
     Task ApplyReturnToFactoryAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     Task ReverseReturnToFactoryAsync(WarehouseTransaction transaction, CancellationToken ct = default);
     Task ApplyCrossProjectTransferAsync(WarehouseTransaction transaction, CancellationToken ct = default);
@@ -92,8 +95,11 @@ public interface IInventoryDomainService
     Task EnsureGeneralWarehouseAsync(string? warehouseId = null, CancellationToken ct = default);
     Task<string> GetFactoryWarehouseIdAsync(CancellationToken ct = default);
     Task EnsureFactoryWarehouseAsync(string? warehouseId = null, CancellationToken ct = default);
-    Task<decimal> GetFactoryWac3LotsAsync(string materialCode, CancellationToken ct = default);
-    Task<IReadOnlyDictionary<string, decimal>> GetFactoryWac3LotsBatchAsync(
+    Task<decimal> GetFactoryLatestImportPriceAsync(string materialCode, CancellationToken ct = default);
+    Task<IReadOnlyDictionary<string, decimal>> GetFactoryLatestImportPricesBatchAsync(
+        IEnumerable<string> materialCodes,
+        CancellationToken ct = default);
+    Task<IReadOnlyDictionary<string, decimal>> GetGeneralTransferUnitPricesBatchAsync(
         IEnumerable<string> materialCodes,
         CancellationToken ct = default);
 

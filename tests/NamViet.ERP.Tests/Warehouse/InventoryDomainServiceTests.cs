@@ -147,7 +147,7 @@ public class InventoryDomainServiceTests : IDisposable
 
         var ex = await Assert.ThrowsAsync<DomainRuleException>(
             () => _service.ApplyApprovedImportAsync(import));
-        Assert.Contains("không cộng tồn kho trung tâm", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("không cộng tồn Kho tồn", ex.Message, StringComparison.OrdinalIgnoreCase);
 
         var generalQty = await _db.WarehouseInventories
             .Where(i => i.WarehouseId == WmsWarehouseIds.General && i.MaterialCode == "MAT-001")
@@ -433,13 +433,13 @@ public class InventoryDomainServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task EnsureGeneralWarehouseAsync_CreatesWarehouseNamedKhoTrungTam()
+    public async Task EnsureGeneralWarehouseAsync_CreatesWarehouseNamedKhoTon()
     {
         await _service.EnsureGeneralWarehouseAsync("KHO-NEW-01");
 
         var warehouse = await _db.WmsWarehouses.SingleAsync(w => w.Id == "KHO-NEW-01");
-        Assert.Equal("Kho trung tâm", warehouse.Name);
-        Assert.Equal("Kho trung tâm", warehouse.Group);
+        Assert.Equal("Kho tồn", warehouse.Name);
+        Assert.Equal("Kho tồn", warehouse.Group);
     }
 
     [Fact]

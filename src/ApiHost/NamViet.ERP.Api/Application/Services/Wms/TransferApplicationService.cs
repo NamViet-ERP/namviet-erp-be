@@ -3,6 +3,7 @@ using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
@@ -111,16 +112,19 @@ public sealed class TransferApplicationService(
 
         var generalWarehouseId = await inventory.GetGeneralWarehouseIdAsync(ct);
         var factoryWarehouseId = await inventory.GetFactoryWarehouseIdAsync(ct);
-        var isFromFactory = IsFromFactoryWarehouse(dto.FromWarehouseId, factoryWarehouseId);
-        var isCrossProject = !isFromFactory && !string.IsNullOrWhiteSpace(dto.ToProject?.Trim());
+        var (isFromFactory, isFromGeneral) = ResolveCompanySourceFlags(
+            dto, factoryWarehouseId, generalWarehouseId);
+        var isCompanyToProject = isFromFactory || isFromGeneral;
+        var isCrossProject = !isCompanyToProject && !string.IsNullOrWhiteSpace(dto.ToProject?.Trim());
 
-        t.FromWarehouseId = isFromFactory ? factoryWarehouseId : dto.FromWarehouseId;
-        t.ToWarehouseId = (isFromFactory || isCrossProject)
+        t.FromWarehouseId = isFromFactory ? factoryWarehouseId : (isFromGeneral ? generalWarehouseId : dto.FromWarehouseId);
+        t.ToWarehouseId = (isCompanyToProject || isCrossProject)
             ? null
             : string.IsNullOrWhiteSpace(dto.ToWarehouseId) ? generalWarehouseId : dto.ToWarehouseId.Trim();
-        t.ProjectCode = isFromFactory ? null : dto.Project?.Trim();
+        t.ProjectCode = isCompanyToProject ? null : dto.Project?.Trim();
         t.BeneficiaryProjectCode = ResolveBeneficiaryProjectCode(dto);
-        t.IsFactoryDirectIssue = isFromFactory && dto.IsFactoryDirectIssue;
+        t.IsFactoryDirectIssue = false;
+        t.ExportPurpose = isFromFactory ? FactoryExportPurposes.Normalize(dto.ExportPurpose) : null;
         t.Notes = dto.Note;
         var nextStatus = WmsMapper.FromClientApprovalStatus(dto.Status);
         if (nextStatus == ApprovalStatus.Approved)
@@ -132,7 +136,7 @@ public sealed class TransferApplicationService(
         t.Items = MapItems(dto.Items, t.TicketCode);
         await ValidateAndSnapshotItemsAsync(t.Items, ct);
 
-        if (!isFromFactory && IsProjectOutbound(t) && HasPlannedInventory(t.ApprovalStatus))
+        if (!isCompanyToProject && IsProjectOutbound(t) && HasPlannedInventory(t.ApprovalStatus))
             await inventory.CreateProjectExportPlannedAsync(t, ct);
 
         await stocktakeFreeze.EnsureProjectsNotFrozenAsync(
@@ -153,6 +157,16 @@ public sealed class TransferApplicationService(
             throw new DomainRuleException("Chỉ phiếu đã chốt dự kiến (Pending) mới được duyệt kho.");
 
         await stocktakeFreeze.EnsureProjectsNotFrozenAsync([t.ProjectCode, t.BeneficiaryProjectCode], ct);
+
+        var factoryId = await inventory.GetFactoryWarehouseIdAsync(ct);
+        if (IsFactoryToProject(t, factoryId))
+        {
+            var normalizedPurpose = FactoryExportPurposes.Normalize(t.ExportPurpose);
+            if (normalizedPurpose is null)
+                throw new DomainRuleException(
+                    "Phiếu chuyển từ Kho vật tư phụ bắt buộc có mục đích xuất (CHẾ TẠO hoặc LẮP ĐẶT).");
+            t.ExportPurpose = normalizedPurpose;
+        }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         t.ApprovalStatus = ApprovalStatus.Approved;
@@ -251,13 +265,18 @@ public sealed class TransferApplicationService(
     private static bool IsProjectReturn(WarehouseTransaction t) =>
         IsProjectOutbound(t) && !IsCrossProjectTransfer(t);
 
-    private static bool IsFromFactoryWarehouse(string? fromWarehouseId, string factoryId) =>
+    private static bool IsFromWarehouse(string? fromWarehouseId, string targetId) =>
         !string.IsNullOrWhiteSpace(fromWarehouseId)
-        && string.Equals(fromWarehouseId.Trim(), factoryId, StringComparison.OrdinalIgnoreCase);
+        && string.Equals(fromWarehouseId.Trim(), targetId, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsFactoryToProject(WarehouseTransaction t, string factoryId) =>
         string.IsNullOrWhiteSpace(t.ProjectCode)
-        && IsFromFactoryWarehouse(t.FromWarehouseId, factoryId)
+        && IsFromWarehouse(t.FromWarehouseId, factoryId)
+        && !string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode);
+
+    private static bool IsGeneralToProject(WarehouseTransaction t, string generalId) =>
+        string.IsNullOrWhiteSpace(t.ProjectCode)
+        && IsFromWarehouse(t.FromWarehouseId, generalId)
         && !string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode);
 
     private static bool IsReturnToFactory(WarehouseTransaction t, string factoryId) =>
@@ -271,23 +290,44 @@ public sealed class TransferApplicationService(
         return string.IsNullOrWhiteSpace(toProject) ? null : toProject;
     }
 
+    private static (bool IsFromFactory, bool IsFromGeneral) ResolveCompanySourceFlags(
+        CreateTransferDto dto, string factoryId, string generalId)
+    {
+        var hasSourceProject = !string.IsNullOrWhiteSpace(dto.Project);
+        var hasTargetProject = !string.IsNullOrWhiteSpace(dto.ToProject);
+        var isFromFactory = IsFromWarehouse(dto.FromWarehouseId, factoryId)
+            && (!hasSourceProject || hasTargetProject);
+        // Legacy project-return payloads sometimes pass FromWarehouseId="wh-general" alongside Project="DA-xxx";
+        // a Kho tồn -> Kho dự án transfer never carries a source ProjectCode.
+        var isFromGeneral = IsFromWarehouse(dto.FromWarehouseId, generalId) && !hasSourceProject;
+        return (isFromFactory, isFromGeneral);
+    }
+
     private async Task<string?> ValidateTransferRequestAsync(CreateTransferDto dto, CancellationToken ct)
     {
+        if (dto.IsFactoryDirectIssue)
+            return "Không cho phép xuất thẳng công trường từ Kho vật tư phụ. Vui lòng chuyển vào Kho dự án rồi lập phiếu Xuất kho dự án.";
+
         var factoryId = await inventory.GetFactoryWarehouseIdAsync(ct);
-        var isFromFactory = IsFromFactoryWarehouse(dto.FromWarehouseId, factoryId);
+        var generalId = await inventory.GetGeneralWarehouseIdAsync(ct);
+        var (isFromFactory, isFromGeneral) = ResolveCompanySourceFlags(dto, factoryId, generalId);
         var toProject = dto.ToProject?.Trim();
 
-        if (isFromFactory)
+        if (isFromFactory || isFromGeneral)
         {
+            var warehouseLabel = isFromFactory ? "Kho vật tư phụ" : "Kho tồn";
             if (!string.IsNullOrWhiteSpace(dto.Project))
-                return "Phiếu xuất từ kho Nhà máy không được gắn kho dự án nguồn.";
+                return $"Phiếu chuyển từ {warehouseLabel} không được gắn kho dự án nguồn.";
             if (string.IsNullOrWhiteSpace(toProject))
                 return "Vui lòng chọn kho dự án đích.";
 
-            var factoryTarget = await db.Projects.FirstOrDefaultAsync(p => p.ProjectCode == toProject, ct);
-            if (factoryTarget is null)
+            if (isFromFactory && FactoryExportPurposes.Normalize(dto.ExportPurpose) is null)
+                return "Vui lòng chọn mục đích xuất hợp lệ cho Kho vật tư phụ (CHẾ TẠO hoặc LẮP ĐẶT).";
+
+            var companyTarget = await db.Projects.FirstOrDefaultAsync(p => p.ProjectCode == toProject, ct);
+            if (companyTarget is null)
                 return $"Không tìm thấy kho dự án đích '{toProject}'.";
-            if (factoryTarget.Status != ProjectStatus.Active)
+            if (companyTarget.Status != ProjectStatus.Active)
                 return $"Kho dự án đích '{toProject}' không ở trạng thái Active.";
 
             return null;
@@ -315,10 +355,11 @@ public sealed class TransferApplicationService(
         WarehouseTransaction transaction, ApprovalStatus approvalStatus, CancellationToken ct)
     {
         var factoryId = await inventory.GetFactoryWarehouseIdAsync(ct);
-        if (IsFactoryToProject(transaction, factoryId))
+        var generalId = await inventory.GetGeneralWarehouseIdAsync(ct);
+        if (IsFactoryToProject(transaction, factoryId) || IsGeneralToProject(transaction, generalId))
         {
             if (approvalStatus == ApprovalStatus.Approved)
-                await inventory.ApplyFactoryToProjectAsync(transaction, ct);
+                await ApplyApprovedTransferAsync(transaction, ct);
             return;
         }
 
@@ -338,8 +379,11 @@ public sealed class TransferApplicationService(
     private async Task ApplyApprovedTransferAsync(WarehouseTransaction transaction, CancellationToken ct)
     {
         var factoryId = await inventory.GetFactoryWarehouseIdAsync(ct);
+        var generalId = await inventory.GetGeneralWarehouseIdAsync(ct);
         if (IsFactoryToProject(transaction, factoryId))
             await inventory.ApplyFactoryToProjectAsync(transaction, ct);
+        else if (IsGeneralToProject(transaction, generalId))
+            await inventory.ApplyGeneralToProjectAsync(transaction, ct);
         else if (IsCrossProjectTransfer(transaction))
             await inventory.ApplyCrossProjectTransferAsync(transaction, ct);
         else if (IsReturnToFactory(transaction, factoryId))
@@ -353,8 +397,11 @@ public sealed class TransferApplicationService(
     private async Task ReverseApprovedTransferAsync(WarehouseTransaction transaction, CancellationToken ct)
     {
         var factoryId = await inventory.GetFactoryWarehouseIdAsync(ct);
+        var generalId = await inventory.GetGeneralWarehouseIdAsync(ct);
         if (IsFactoryToProject(transaction, factoryId))
             await inventory.ReverseFactoryToProjectAsync(transaction, ct);
+        else if (IsGeneralToProject(transaction, generalId))
+            await inventory.ReverseGeneralToProjectAsync(transaction, ct);
         else if (IsCrossProjectTransfer(transaction))
             await inventory.ReverseCrossProjectTransferAsync(transaction, ct);
         else if (IsReturnToFactory(transaction, factoryId))
@@ -370,21 +417,23 @@ public sealed class TransferApplicationService(
     {
         var generalWarehouseId = await inventory.GetGeneralWarehouseIdAsync(ct);
         var factoryWarehouseId = await inventory.GetFactoryWarehouseIdAsync(ct);
-        var isFromFactory = IsFromFactoryWarehouse(dto.FromWarehouseId, factoryWarehouseId);
-        var isCrossProject = !isFromFactory && !string.IsNullOrWhiteSpace(dto.ToProject?.Trim());
+        var (isFromFactory, isFromGeneral) = ResolveCompanySourceFlags(dto, factoryWarehouseId, generalWarehouseId);
+        var isCompanyToProject = isFromFactory || isFromGeneral;
+        var isCrossProject = !isCompanyToProject && !string.IsNullOrWhiteSpace(dto.ToProject?.Trim());
 
         return new WarehouseTransaction
         {
             Id = Guid.NewGuid(),
             TicketCode = ticketCode,
             TransactionType = TransactionType.Transfer,
-            FromWarehouseId = isFromFactory ? factoryWarehouseId : dto.FromWarehouseId,
-            ToWarehouseId = (isFromFactory || isCrossProject)
+            FromWarehouseId = isFromFactory ? factoryWarehouseId : (isFromGeneral ? generalWarehouseId : dto.FromWarehouseId),
+            ToWarehouseId = (isCompanyToProject || isCrossProject)
                 ? null
                 : string.IsNullOrWhiteSpace(dto.ToWarehouseId) ? generalWarehouseId : dto.ToWarehouseId.Trim(),
-            ProjectCode = isFromFactory ? null : dto.Project?.Trim(),
+            ProjectCode = isCompanyToProject ? null : dto.Project?.Trim(),
             BeneficiaryProjectCode = ResolveBeneficiaryProjectCode(dto),
-            IsFactoryDirectIssue = isFromFactory && dto.IsFactoryDirectIssue,
+            IsFactoryDirectIssue = false,
+            ExportPurpose = isFromFactory ? FactoryExportPurposes.Normalize(dto.ExportPurpose) : null,
             Notes = dto.Note,
             CreatedById = currentUser.Id,
             CreatedByName = string.IsNullOrEmpty(dto.CreatedBy) ? currentUser.Name : dto.CreatedBy,
@@ -407,16 +456,24 @@ public sealed class TransferApplicationService(
     private async Task<TransferDto> MapTransferResponseAsync(WarehouseTransaction t, CancellationToken ct)
     {
         var factoryId = await inventory.GetFactoryWarehouseIdAsync(ct);
+        var generalId = await inventory.GetGeneralWarehouseIdAsync(ct);
         var projectName = await ResolveProjectNameAsync(t.ProjectCode, ct);
 
         if (IsFactoryToProject(t, factoryId))
         {
-            var fromFactoryName = await ResolveWarehouseNameAsync(factoryId, ct) ?? "Kho Nhà máy (Vật tư phụ)";
+            var fromFactoryName = await ResolveWarehouseNameAsync(factoryId, ct) ?? "Kho vật tư phụ";
             var toProjectName = await ResolveProjectNameAsync(t.BeneficiaryProjectCode, ct);
             var toLabel = t.IsFactoryDirectIssue
                 ? $"{toProjectName ?? t.BeneficiaryProjectCode} (Xuất thẳng)"
                 : (toProjectName ?? t.BeneficiaryProjectCode);
             return WmsMapper.ToTransfer(t, fromName: fromFactoryName, toName: toLabel, toProjectName: toProjectName);
+        }
+
+        if (IsGeneralToProject(t, generalId))
+        {
+            var fromGeneralName = await ResolveWarehouseNameAsync(generalId, ct) ?? "Kho tồn";
+            var toProjectName = await ResolveProjectNameAsync(t.BeneficiaryProjectCode, ct);
+            return WmsMapper.ToTransfer(t, fromName: fromGeneralName, toName: toProjectName ?? t.BeneficiaryProjectCode, toProjectName: toProjectName);
         }
 
         if (IsCrossProjectTransfer(t))
@@ -427,11 +484,11 @@ public sealed class TransferApplicationService(
 
         if (IsReturnToFactory(t, factoryId))
         {
-            var factoryName = await ResolveWarehouseNameAsync(factoryId, ct) ?? "Kho Nhà máy (Vật tư phụ)";
+            var factoryName = await ResolveWarehouseNameAsync(factoryId, ct) ?? "Kho vật tư phụ";
             return WmsMapper.ToTransfer(t, toName: factoryName, projectName: projectName);
         }
 
-        var generalName = await ResolveGeneralWarehouseNameAsync(ct);
+        var generalName = await ResolveGeneralWarehouseNameAsync(ct) ?? "Kho tồn";
         return WmsMapper.ToTransfer(t, toName: generalName, projectName: projectName);
     }
 

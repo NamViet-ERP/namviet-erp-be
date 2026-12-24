@@ -46,7 +46,13 @@ public record ImportDto(
     string? ShortageReport = null,
     string? LinkedDefectTicketCode = null,
     string? LinkedTicketCode = null,
-    bool IssueFromGeneralWarehouse = false);
+    bool IssueFromGeneralWarehouse = false,
+    string? InvoiceNumber = null,
+    bool IsInvoiced = false,
+    string? InvoicedBy = null,
+    string? InvoicedAt = null);
+
+public record UpdateImportInvoiceRequest(string? InvoiceNumber, bool IsInvoiced);
 
 public record ApproveImportLineSettlementRequest(
     int LineId,
@@ -136,12 +142,20 @@ public record TransferDto(
     string? Project, string? ProjectName, string? ToProject, string? ToProjectName,
     string CreatedAt,
     bool IsFactoryDirectIssue = false,
-    decimal TotalAmount = 0m);
+    decimal TotalAmount = 0m,
+    string? ExportPurpose = null,
+    string? ExportPurposeLabel = null);
 public record CreateTransferDto(
     string VoucherCode, string Date, string FromWarehouseId, string ToWarehouseId,
     List<TransferItemDto> Items, string Status, string? CreatedBy, string Note,
     string? Project, string? ToProject,
-    bool IsFactoryDirectIssue = false);
+    bool IsFactoryDirectIssue = false,
+    string? ExportPurpose = null);
+
+public record CompanyStockAvailabilityDto(
+    string MaterialCode,
+    decimal GeneralAvailableQty,
+    decimal FactoryAvailableQty);
 
 public record ExportReturnItemDto(
     string ProductId, string Sku, string Name, decimal Qty, string Unit);

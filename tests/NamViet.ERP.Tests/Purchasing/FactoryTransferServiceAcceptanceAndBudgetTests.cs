@@ -173,10 +173,10 @@ public class FactoryTransferServiceAcceptanceAndBudgetTests : IDisposable
     }
 
     [Fact]
-    public async Task ModeA_FactoryToProjectWarehouse_MovesStock_SnapshotsWac3_UpdatesPlanLineAndQuota()
+    public async Task ModeA_FactoryToProjectWarehouse_MovesStock_SnapshotsLatestPrice_UpdatesPlanLineAndQuota()
     {
         await SeedFactoryStockWithWac3Async("VT-OCVIT", qty: 100m, lot1Price: 2000m, lot2Price: 4000m);
-        // WAC3 = (50*2000 + 50*4000) / 100 = 3000
+        // Latest approved import price = 4000 (lot2)
 
         var planLine = await SeedApprovedProjectPlanLineAsync("DA-P2", "VT-OCVIT", qty: 60m);
         _db.ConsumableQuotas.Add(new ConsumableQuota
@@ -203,18 +203,20 @@ public class FactoryTransferServiceAcceptanceAndBudgetTests : IDisposable
             Note: "Cấp về kho dự án",
             Project: null,
             ToProject: "DA-P2",
-            IsFactoryDirectIssue: false));
+            IsFactoryDirectIssue: false,
+            ExportPurpose: FactoryExportPurposes.Manufacture));
 
         Assert.Equal("pending", created.Status);
         Assert.Equal("DA-P2", created.ToProject);
         Assert.False(created.IsFactoryDirectIssue);
+        Assert.Equal(FactoryExportPurposes.Manufacture, created.ExportPurpose);
 
         var approved = await _transfers.ApproveAsync(created.Id);
         Assert.NotNull(approved);
         Assert.Equal("approved", approved!.Status);
-        Assert.Equal(3000m, approved.Items[0].UnitPrice);
-        Assert.Equal(120_000m, approved.Items[0].TotalAmount);
-        Assert.Equal(120_000m, approved.TotalAmount);
+        Assert.Equal(4000m, approved.Items[0].UnitPrice);
+        Assert.Equal(160_000m, approved.Items[0].TotalAmount);
+        Assert.Equal(160_000m, approved.TotalAmount);
         Assert.Equal(planLine.Id, approved.Items[0].PurchasePlanLineId);
 
         // wh-factory reduced 100 -> 60; ProjectInventories increased 0 -> 40
@@ -240,7 +242,7 @@ public class FactoryTransferServiceAcceptanceAndBudgetTests : IDisposable
         var created2 = await _transfers.CreateAsync(new CreateTransferDto(
             "", "02/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-OCVIT", "VT-OCVIT", "Ốc vít M8 Inox", 20m, "Cái", PurchasePlanLineId: planLine.Id)],
-            "approved", "Admin", "Cấp phần còn lại", null, "DA-P2", IsFactoryDirectIssue: false));
+            "approved", "Admin", "Cấp phần còn lại", null, "DA-P2", IsFactoryDirectIssue: false, ExportPurpose: FactoryExportPurposes.Manufacture));
         Assert.Equal("approved", created2.Status);
 
         refreshedLine = await _db.PurchasePlanLines.SingleAsync(l => l.Id == planLine.Id);
@@ -250,13 +252,13 @@ public class FactoryTransferServiceAcceptanceAndBudgetTests : IDisposable
     }
 
     [Fact]
-    public async Task ModeA_BlocksInsufficientFactoryStock_ZeroWac_FrozenProject_AndOverPlanLineRemaining()
+    public async Task ModeA_BlocksInsufficientFactoryStock_ZeroLatestPrice_FrozenProject_AndOverPlanLineRemaining()
     {
         await _inventory.EnsureFactoryWarehouseAsync();
         _db.WarehouseInventories.AddRange(
             new WarehouseInventory { WarehouseId = WmsWarehouseIds.Factory, MaterialCode = "VT-OCVIT", Qty = 10m },
             new WarehouseInventory { WarehouseId = WmsWarehouseIds.Factory, MaterialCode = "VT-SON", Qty = 50m });
-        // VT-OCVIT has WAC3 > 0; VT-SON has NO import lot (WAC3 = 0)
+        // VT-OCVIT has latest import price > 0; VT-SON has NO import lot (price = 0)
         _db.WarehouseTransactions.Add(new WarehouseTransaction
         {
             Id = Guid.NewGuid(),
@@ -273,23 +275,23 @@ public class FactoryTransferServiceAcceptanceAndBudgetTests : IDisposable
         var pendingTooMuch = await _transfers.CreateAsync(new CreateTransferDto(
             "", "02/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-OCVIT", "VT-OCVIT", "Ốc vít", 15m, "Cái")],
-            "pending", "Admin", "", null, "DA-P2"));
+            "pending", "Admin", "", null, "DA-P2", ExportPurpose: FactoryExportPurposes.Manufacture));
         await Assert.ThrowsAsync<DomainRuleException>(() => _transfers.ApproveAsync(pendingTooMuch.Id));
 
-        // 2. Zero WAC3 on VT-SON
+        // 2. Zero price on VT-SON
         var pendingNoWac = await _transfers.CreateAsync(new CreateTransferDto(
             "", "02/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-SON", "VT-SON", "Sơn", 5m, "Kg")],
-            "pending", "Admin", "", null, "DA-P2"));
+            "pending", "Admin", "", null, "DA-P2", ExportPurpose: FactoryExportPurposes.Manufacture));
         var wacEx = await Assert.ThrowsAsync<DomainRuleException>(() => _transfers.ApproveAsync(pendingNoWac.Id));
-        Assert.Contains("chưa có đơn giá nhập kho Nhà máy", wacEx.Message);
+        Assert.Contains("chưa có đơn giá nhập Kho vật tư phụ", wacEx.Message);
 
         // 3. Over plan line remaining
         var planLine = await SeedApprovedProjectPlanLineAsync("DA-P2", "VT-OCVIT", qty: 4m);
         var pendingOverLine = await _transfers.CreateAsync(new CreateTransferDto(
             "", "02/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-OCVIT", "VT-OCVIT", "Ốc vít", 6m, "Cái", PurchasePlanLineId: planLine.Id)],
-            "pending", "Admin", "", null, "DA-P2"));
+            "pending", "Admin", "", null, "DA-P2", ExportPurpose: FactoryExportPurposes.Manufacture));
         await Assert.ThrowsAsync<DomainRuleException>(() => _transfers.ApproveAsync(pendingOverLine.Id));
 
         // 4. Stocktake freeze on target project
@@ -307,35 +309,38 @@ public class FactoryTransferServiceAcceptanceAndBudgetTests : IDisposable
         await Assert.ThrowsAsync<StocktakeFreezeConflictException>(() => _transfers.CreateAsync(new CreateTransferDto(
             "", "02/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-OCVIT", "VT-OCVIT", "Ốc vít", 2m, "Cái")],
-            "pending", "Admin", "", null, "DA-P2")));
+            "pending", "Admin", "", null, "DA-P2", ExportPurpose: FactoryExportPurposes.Manufacture)));
     }
 
     [Fact]
-    public async Task ModeB_FactoryDirectIssue_DeductsFactory_SkipsProjectInventory_AddsProjectCost()
+    public async Task ModeB_FactoryDirectIssue_RejectsNewCreates_WhilePreservingHistoricalBudgetCalculation()
     {
         await SeedFactoryStockWithWac3Async("VT-SON", qty: 50m, lot1Price: 80_000m, lot2Price: 100_000m);
-        // WAC3 = (25*80000 + 25*100000)/50 = 90,000
 
-        var created = await _transfers.CreateAsync(new CreateTransferDto(
+        // New direct issue from factory MUST be rejected
+        await Assert.ThrowsAsync<DomainRuleException>(() => _transfers.CreateAsync(new CreateTransferDto(
             "", "02/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-SON", "VT-SON", "Sơn chống rỉ", 10m, "Kg")],
             "pending", "Admin", "Xuất thẳng công trường", null, "DA-P2",
-            IsFactoryDirectIssue: true));
+            IsFactoryDirectIssue: true, ExportPurpose: FactoryExportPurposes.Installation)));
 
-        var approved = await _transfers.ApproveAsync(created.Id);
-        Assert.NotNull(approved);
-        Assert.True(approved!.IsFactoryDirectIssue);
-        Assert.Equal(90_000m, approved.Items[0].UnitPrice);
-        Assert.Equal(900_000m, approved.TotalAmount);
+        // Historical IsFactoryDirectIssue = true approved row remains supported in ProjectBudget
+        _db.WarehouseTransactions.Add(new WarehouseTransaction
+        {
+            Id = Guid.NewGuid(),
+            TicketCode = "KC-HIST-DIR-1",
+            TransactionType = TransactionType.Transfer,
+            FromWarehouseId = WmsWarehouseIds.Factory,
+            ToWarehouseId = "DA-P2",
+            BeneficiaryProjectCode = "DA-P2",
+            IsFactoryDirectIssue = true,
+            ApprovalStatus = ApprovalStatus.Approved,
+            ApprovedAt = DateTime.UtcNow,
+            CreatedAt = DateTime.UtcNow,
+            Items = [new WarehouseTransactionItem { TicketCode = "KC-HIST-DIR-1", MaterialCode = "VT-SON", Quantity = 10m, UnitPrice = 90_000m }],
+        });
+        await _db.SaveChangesAsync();
 
-        var factoryInv = await _db.WarehouseInventories
-            .SingleAsync(i => i.WarehouseId == WmsWarehouseIds.Factory && i.MaterialCode == "VT-SON");
-        Assert.Equal(40m, factoryInv.Qty);
-
-        // Must NOT create ProjectInventory row
-        Assert.Empty(await _db.ProjectInventories.Where(pi => pi.ProjectCode == "DA-P2" && pi.MaterialCode == "VT-SON").ToListAsync());
-
-        // Must be included in ProjectCostBreakdown.FactoryIssuedValue
         var breakdown = await _budget.GetProjectCostBreakdownAsync("DA-P2");
         Assert.Equal(900_000m, breakdown.FactoryIssuedValue);
         Assert.Equal(900_000m, breakdown.TotalActualCost);
@@ -350,7 +355,7 @@ public class FactoryTransferServiceAcceptanceAndBudgetTests : IDisposable
         await _transfers.CreateAsync(new CreateTransferDto(
             "", "02/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-OCVIT", "VT-OCVIT", "Ốc vít M8 Inox", 40m, "Cái")],
-            "approved", "Admin", "Xuất kho DA", null, "DA-P2", IsFactoryDirectIssue: false));
+            "approved", "Admin", "Xuất kho DA", null, "DA-P2", IsFactoryDirectIssue: false, ExportPurpose: FactoryExportPurposes.Manufacture));
 
         // Now return 15 from DA-P2 to wh-factory (Mode C)
         var returnPending = await _transfers.CreateAsync(new CreateTransferDto(
@@ -387,7 +392,7 @@ public class FactoryTransferServiceAcceptanceAndBudgetTests : IDisposable
     [Fact]
     public async Task FactoryEndpoints_StockAndProjectPlanLines_ReturnEnrichedDataAndRespectPriceMasking()
     {
-        await SeedFactoryStockWithWac3Async("VT-OCVIT", qty: 50m, lot1Price: 2000m, lot2Price: 4000m); // wac3 = 3000
+        await SeedFactoryStockWithWac3Async("VT-OCVIT", qty: 50m, lot1Price: 2000m, lot2Price: 4000m); // latest = 4000
         var planLine = await SeedApprovedProjectPlanLineAsync("DA-P2", "VT-OCVIT", qty: 30m);
 
         var adminCtrl = CreateFactoryController(canViewPrices: true);
@@ -396,21 +401,21 @@ public class FactoryTransferServiceAcceptanceAndBudgetTests : IDisposable
         var ocVit = Assert.Single(stockItems);
         Assert.Equal(50m, ocVit.ActualQty);
         Assert.Equal(50m, ocVit.AvailableQty);
-        Assert.Equal(3000m, ocVit.Wac3Price);
-        Assert.Equal(150_000m, ocVit.TotalValue);
+        Assert.Equal(4000m, ocVit.LatestPrice);
+        Assert.Equal(200_000m, ocVit.TotalValue);
 
-        var linesOk = Assert.IsType<OkObjectResult>((await adminCtrl.ProjectPlanLines("DA-P2", CancellationToken.None)).Result);
+        var linesOk = Assert.IsType<OkObjectResult>((await adminCtrl.ProjectPlanLines("DA-P2", ct: CancellationToken.None)).Result);
         var planLines = Assert.IsType<List<FactoryProjectPlanLineDto>>(linesOk.Value);
         var lineDto = Assert.Single(planLines);
         Assert.Equal(planLine.Id, lineDto.PlanLineId);
         Assert.Equal(30m, lineDto.RemainingOrderableQty);
         Assert.Equal(50m, lineDto.FactoryAvailableQty);
-        Assert.Equal(3000m, lineDto.FactoryWac3Price);
+        Assert.Equal(4000m, lineDto.FactoryLatestPrice);
 
         var keeperCtrl = CreateFactoryController(canViewPrices: false);
         var maskedStockOk = Assert.IsType<OkObjectResult>((await keeperCtrl.Stock(CancellationToken.None)).Result);
         var maskedStock = Assert.IsType<List<FactoryStockItemDto>>(maskedStockOk.Value);
-        Assert.Equal(0m, maskedStock.Single().Wac3Price);
+        Assert.Equal(0m, maskedStock.Single().LatestPrice);
         Assert.Equal(0m, maskedStock.Single().TotalValue);
     }
 
@@ -521,10 +526,7 @@ public class FactoryTransferServiceAcceptanceAndBudgetTests : IDisposable
         await _transfers.CreateAsync(new CreateTransferDto(
             "", "02/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-OCVIT", "VT-OCVIT", "Ốc vít", 40m, "Cái")],
-            "approved", "Admin", "", null, "DA-P2", IsFactoryDirectIssue: true));
-        // Add project inventory so return succeeds
-        _db.ProjectInventories.Add(new ProjectInventory { ProjectCode = "DA-P2", MaterialCode = "VT-OCVIT", ActualImportQty = 20m });
-        await _db.SaveChangesAsync();
+            "approved", "Admin", "", null, "DA-P2", IsFactoryDirectIssue: false, ExportPurpose: FactoryExportPurposes.Manufacture));
         await _transfers.CreateAsync(new CreateTransferDto(
             "", "02/12/2026", "DA-P2", WmsWarehouseIds.Factory,
             [new TransferItemDto("VT-OCVIT", "VT-OCVIT", "Ốc vít", 10m, "Cái")],

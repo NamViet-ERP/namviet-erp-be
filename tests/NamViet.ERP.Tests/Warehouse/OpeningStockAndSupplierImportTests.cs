@@ -600,6 +600,8 @@ public class OpeningStockAndSupplierImportTests : IDisposable
         public Task ReverseReturnToGeneralAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyFactoryToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ReverseFactoryToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ApplyGeneralToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ReverseGeneralToProjectAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyReturnToFactoryAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ReverseReturnToFactoryAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
         public Task ApplyCrossProjectTransferAsync(WarehouseTransaction transaction, CancellationToken ct = default) => Task.CompletedTask;
@@ -610,8 +612,13 @@ public class OpeningStockAndSupplierImportTests : IDisposable
         public Task EnsureGeneralWarehouseAsync(string? warehouseId = null, CancellationToken ct = default) => Task.CompletedTask;
         public Task<string> GetFactoryWarehouseIdAsync(CancellationToken ct = default) => Task.FromResult("wh-factory");
         public Task EnsureFactoryWarehouseAsync(string? warehouseId = null, CancellationToken ct = default) => Task.CompletedTask;
-        public Task<decimal> GetFactoryWac3LotsAsync(string materialCode, CancellationToken ct = default) => Task.FromResult(0m);
-        public Task<IReadOnlyDictionary<string, decimal>> GetFactoryWac3LotsBatchAsync(
+        public Task<decimal> GetFactoryLatestImportPriceAsync(string materialCode, CancellationToken ct = default) => Task.FromResult(0m);
+        public Task<IReadOnlyDictionary<string, decimal>> GetFactoryLatestImportPricesBatchAsync(
+            IEnumerable<string> materialCodes,
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, decimal>>(
+                new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase));
+        public Task<IReadOnlyDictionary<string, decimal>> GetGeneralTransferUnitPricesBatchAsync(
             IEnumerable<string> materialCodes,
             CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyDictionary<string, decimal>>(

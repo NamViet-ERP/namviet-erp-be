@@ -24,6 +24,52 @@ public static class WmsWarehouseIds
     public const string Factory = "wh-factory";
 }
 
+public static class FactoryExportPurposes
+{
+    public const string Manufacture = "che_tao";
+    public const string Installation = "lap_dat";
+
+    public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
+    {
+        Manufacture,
+        Installation,
+    };
+
+    public static string? Normalize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var trimmed = value.Trim();
+        if (string.Equals(trimmed, Manufacture, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "CHẾ TẠO", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "CHE TAO", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "che tao", StringComparison.OrdinalIgnoreCase))
+            return Manufacture;
+
+        if (string.Equals(trimmed, Installation, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "LẮP ĐẶT", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "LAP DAT", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "lap dat", StringComparison.OrdinalIgnoreCase))
+            return Installation;
+
+        return null;
+    }
+
+    public static bool TryNormalize(string? value, out string? normalized)
+    {
+        normalized = Normalize(value);
+        return normalized is not null;
+    }
+
+    public static string? DisplayLabel(string? value) => Normalize(value) switch
+    {
+        Manufacture => "CHẾ TẠO",
+        Installation => "LẮP ĐẶT",
+        _ => null,
+    };
+}
+
 public static class MaterialCategoryCodes
 {
     public const string Uncategorized = "UNCATEGORIZED";

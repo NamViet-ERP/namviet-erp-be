@@ -123,7 +123,8 @@ public record PurchasePlanRevisionLineDto(
     decimal? SelectedKgPerUnit = null,
     decimal? SelectedAmount = null,
     string? SelectedSupplierName = null,
-    string? SelectionReason = null);
+    string? SelectionReason = null,
+    decimal GeneralIssuedQty = 0m);
 
 public record PurchasePlanRevisionLineDiffDto(
     string ChangeType,
@@ -205,7 +206,8 @@ public record UpdatePurchasePlanRevisionLineRequest(
     decimal? SelectedKgPerUnit = null,
     decimal? SelectedAmount = null,
     string? SelectedSupplierName = null,
-    string? SelectionReason = null);
+    string? SelectionReason = null,
+    decimal GeneralIssuedQty = 0m);
 
 public record UpdatePurchasePlanRevisionRequest(
     string? Reason,
@@ -276,7 +278,8 @@ public record PurchasePlanLineDto(
     string? Description = null,
     int? SourcePlanLineId = null,
     decimal? SelectedKgPerUnit = null,
-    decimal FactoryIssuedQty = 0m);
+    decimal FactoryIssuedQty = 0m,
+    decimal GeneralIssuedQty = 0m);
 
 public record PurchasePlanLineQuoteDto(
     int Id,

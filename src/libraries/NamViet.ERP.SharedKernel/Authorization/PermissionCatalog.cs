@@ -70,6 +70,7 @@ public static class PermissionCatalog
         new("wms.imports.approve", "WMS", "Imports", "Duyệt phiếu nhập kho"),
         new("wms.imports.approve_without_evidence", "WMS", "Imports", "Duyệt nhập kho không cần chứng từ (*)"),
         new("wms.imports.unapprove", "WMS", "Imports", "Hủy duyệt phiếu nhập kho"),
+        new("wms.imports.invoice", "WMS", "Imports", "Nhập số hóa đơn và xác nhận đã xuất hóa đơn"),
         new("wms.exports.view:all", "WMS", "Exports", "Xem phiếu xuất kho"),
         new("wms.exports.create", "WMS", "Exports", "Tạo phiếu xuất kho"),
         new("wms.exports.update", "WMS", "Exports", "Sửa phiếu xuất kho"),

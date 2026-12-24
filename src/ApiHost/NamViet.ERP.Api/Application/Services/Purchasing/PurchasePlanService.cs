@@ -137,11 +137,11 @@ public sealed partial class PurchasePlanService(
                 (p.Project != null && VietnameseTextSearch.Fold(p.Project.ProjectName).Contains(s)));
         }
 
-        // Chỉ phiếu đã duyệt còn ít nhất 1 dòng Quantity > OrderedQty + FactoryIssuedQty (còn đặt được).
+        // Chỉ phiếu đã duyệt còn ít nhất 1 dòng Quantity > OrderedQty + FactoryIssuedQty + GeneralIssuedQty (còn đặt được).
         if (orderableOnly)
             q = q.Where(p =>
                 (p.Status == PurchasePlanStatuses.Approved || p.Status == PurchasePlanStatuses.ActiveLegacy)
-                && p.Lines.Any(l => l.Quantity > l.OrderedQty + l.FactoryIssuedQty));
+                && p.Lines.Any(l => l.Quantity > l.OrderedQty + l.FactoryIssuedQty + l.GeneralIssuedQty));
 
         if (groupByRoot && string.IsNullOrWhiteSpace(status) && !orderableOnly)
         {
@@ -342,7 +342,7 @@ public sealed partial class PurchasePlanService(
             .ToListAsync(ct);
 
         var isUsed = relatedOrders.Count > 0
-            || plan.Lines.Any(l => l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0)
+            || plan.Lines.Any(l => l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0 || l.GeneralIssuedQty > 0)
             || !string.IsNullOrWhiteSpace(plan.SupersededByPlanCode)
             || !string.IsNullOrWhiteSpace(plan.RemadeToCode)
             || await db.WarehouseTransactions.AsNoTracking().AnyAsync(t => t.PurchasePlanCode == code, ct)
@@ -519,17 +519,18 @@ public sealed partial class PurchasePlanService(
                 foreach (var (sourceLineId, existing) in existingBySourceId)
                 {
                     var matched = request.Lines.FirstOrDefault(l => l.SourcePlanLineId == sourceLineId);
-                    var liveOrderedQty = sourceLinesById.TryGetValue(sourceLineId, out var liveLine)
-                        ? liveLine.OrderedQty
-                        : existing.OrderedQty;
-                    if (liveOrderedQty > 0)
+                    var liveLineResolved = sourceLinesById.TryGetValue(sourceLineId, out var liveLine)
+                        ? liveLine
+                        : existing;
+                    var liveCommittedQty = liveLineResolved.OrderedQty + liveLineResolved.FactoryIssuedQty + liveLineResolved.GeneralIssuedQty;
+                    if (liveCommittedQty > 0)
                     {
                         if (matched is null)
                             throw new PurchasingConflictException(
-                                $"Dòng '{existing.ProductName}' đã đặt mua ({liveOrderedQty:G29} {existing.Unit}), không thể xóa khỏi phiên bản điều chỉnh.");
-                        if (matched.Quantity < liveOrderedQty)
+                                $"Dòng '{existing.ProductName}' đã đặt mua hoặc cấp kho ({liveCommittedQty:G29} {existing.Unit}), không thể xóa khỏi phiên bản điều chỉnh.");
+                        if (matched.Quantity < liveCommittedQty)
                             throw new PurchasingConflictException(
-                                $"Dòng '{existing.ProductName}' đã đặt mua {liveOrderedQty:G29} {existing.Unit}, số lượng mới ({matched.Quantity:G29}) không được nhỏ hơn số lượng đã đặt.");
+                                $"Dòng '{existing.ProductName}' đã đặt mua hoặc cấp kho {liveCommittedQty:G29} {existing.Unit}, số lượng mới ({matched.Quantity:G29}) không được nhỏ hơn số lượng đã sử dụng.");
                     }
                 }
             }
@@ -650,7 +651,7 @@ public sealed partial class PurchasePlanService(
         if (hasOrders)
             throw new PurchasingConflictException("Không thể xóa kế hoạch đã có đơn mua hàng.");
 
-        if (plan.Lines.Any(l => l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0))
+        if (plan.Lines.Any(l => l.OrderedQty > 0 || l.ReceivedQty > 0 || l.DefectQty > 0 || l.FactoryIssuedQty > 0 || l.GeneralIssuedQty > 0))
             throw new PurchasingConflictException("Không thể xóa kế hoạch đã phát sinh đặt hàng, nhận hàng hoặc cấp vật tư.");
 
         var hasWarehouseTx = await db.WarehouseTransactions.AnyAsync(t => t.PurchasePlanCode == code, ct);

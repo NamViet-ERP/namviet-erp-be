@@ -99,6 +99,7 @@ public class ImportsController(
         [FromQuery] DateOnly? dateTo,
         [FromQuery] string? status = null,
         [FromQuery] string? search = null,
+        [FromQuery] bool? isInvoiced = null,
         CancellationToken ct = default)
     {
         var items = WmsVoucherExportFilters.FilterRows(
@@ -109,7 +110,11 @@ public class ImportsController(
             row => row.VoucherCode,
             row => row.Supplier,
             row => row.ReferenceCode,
+            row => row.InvoiceNumber,
             row => row.Project);
+
+        if (isInvoiced.HasValue)
+            items = items.Where(r => r.IsInvoiced == isInvoiced.Value).ToList();
 
         var bytes = voucherExport.BuildImportWorkbook(items, includePrices: CanViewPrices);
         var fileName = $"phieu-nhap-{DateTime.UtcNow:yyyyMMdd-HHmm}.xlsx";
@@ -178,7 +183,47 @@ public class ImportsController(
         }
     }
 
-    private bool CanViewPrices => PriceVisibility.CanViewPrices(User);
+    private bool CanViewPrices => User is not null
+        ? PriceVisibility.CanViewPrices(User)
+        : (currentUser is not null && PriceVisibility.CanViewPrices(currentUser));
+
+    private bool HasCallerIdentity() =>
+        currentUser is not null || User is not null;
+
+    private bool HasPermissionOrAdmin(string permission) =>
+        AdminRoleCheck.IsAdmin(currentUser, User)
+        || (currentUser?.HasPermission(permission) ?? false)
+        || (User?.HasClaim(PermissionCatalog.ClaimType, permission) ?? false);
+
+    private Task<ActionResult?> EnsureDirectProcurementOrImportPermissionAsync(
+        string id,
+        string importPermission,
+        string exportPermission,
+        CancellationToken ct) =>
+        EnsureDirectProcurementOrImportPermissionsAsync(
+            id, [importPermission], [exportPermission], ct);
+
+    private async Task<ActionResult?> EnsureDirectProcurementOrImportPermissionsAsync(
+        string id,
+        IReadOnlyList<string> importPermissions,
+        IReadOnlyList<string> exportPermissions,
+        CancellationToken ct)
+    {
+        if (!HasCallerIdentity())
+            return null;
+
+        if (importPermissions.Any(HasPermissionOrAdmin))
+            return null;
+
+        if (!exportPermissions.Any(HasPermissionOrAdmin))
+            return Forbid();
+
+        var existing = await imports.GetByIdAsync(id, ct);
+        if (existing is null || existing.IsDirectProcurement != true)
+            return Forbid();
+
+        return null;
+    }
 
     private PoImportPreviewDto MaskPoImportPrices(PoImportPreviewDto preview)
     {
@@ -210,7 +255,7 @@ public class ImportsController(
     }
 
     [HttpPost("{id}/approve")]
-    [RequirePermission("wms.imports.approve")]
+    [RequireAnyPermission("wms.imports.approve", "wms.exports.approve")]
     [ProducesResponseType(typeof(ImportDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ImportBudgetExceededDto), StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ImportDto>> Approve(
@@ -218,6 +263,11 @@ public class ImportsController(
         [FromBody] ApproveImportRequest? request,
         CancellationToken ct)
     {
+        var authResult = await EnsureDirectProcurementOrImportPermissionAsync(
+            id, "wms.imports.approve", "wms.exports.approve", ct);
+        if (authResult is not null)
+            return authResult;
+
         try
         {
             var item = await imports.ApproveAsync(id, request, ct);
@@ -256,13 +306,28 @@ public class ImportsController(
         }
     }
 
+    [HttpPut("{id}/invoice")]
+    [RequirePermission("wms.imports.invoice")]
+    public Task<ActionResult<ImportDto>> UpdateInvoice(
+        string id,
+        [FromBody] UpdateImportInvoiceRequest request,
+        CancellationToken ct) =>
+        WmsVoucherControllerResponses.ExecuteAsync(
+            async () =>
+            {
+                var updated = await imports.UpdateInvoiceAsync(id, request, ct);
+                return updated is null ? null : MaskImportPrices(updated);
+            },
+            ct);
+
     [HttpPost("{id}/unapprove")]
-    [RequireAnyPermission("wms.imports.unapprove", "wms.imports.approve")]
+    [RequireAnyPermission("wms.imports.unapprove", "wms.imports.approve", "wms.exports.unapprove", "wms.exports.approve")]
     public async Task<ActionResult<ImportDto>> Unapprove(string id, CancellationToken ct)
     {
-        if (!AdminRoleCheck.IsAdmin(currentUser, User)
-            && !currentUser.HasPermission("wms.imports.unapprove"))
-            return Forbid();
+        var authResult = await EnsureDirectProcurementOrImportPermissionAsync(
+            id, "wms.imports.unapprove", "wms.exports.unapprove", ct);
+        if (authResult is not null)
+            return authResult;
 
         try
         {
@@ -284,12 +349,17 @@ public class ImportsController(
     }
 
     [HttpPut("{id}/receipt-evaluation")]
-    [RequirePermission("wms.imports.update")]
+    [RequireAnyPermission("wms.imports.update", "wms.imports.approve", "wms.exports.update", "wms.exports.approve")]
     public async Task<ActionResult<ImportDto>> UpdateReceiptEvaluation(
         string id,
         [FromBody] UpdateImportReceiptEvaluationRequest request,
         CancellationToken ct)
     {
+        var authResult = await EnsureDirectProcurementOrImportPermissionsAsync(
+            id, ["wms.imports.update", "wms.imports.approve"], ["wms.exports.update", "wms.exports.approve"], ct);
+        if (authResult is not null)
+            return authResult;
+
         try
         {
             var item = await imports.UpdateReceiptEvaluationAsync(id, request.Evaluation, ct);
@@ -302,7 +372,7 @@ public class ImportsController(
     }
 
     [HttpPost("{id}/attachments")]
-    [RequirePermission("wms.imports.update")]
+    [RequireAnyPermission("wms.imports.update", "wms.imports.approve", "wms.exports.update", "wms.exports.approve")]
     [RequestSizeLimit(10 * 1024 * 1024 + 1024)]
     public async Task<ActionResult<ImportAttachmentDto>> UploadAttachment(
         string id,
@@ -314,6 +384,11 @@ public class ImportsController(
             return BadRequest("Vui lòng chọn file.");
         if (file.Length > 10 * 1024 * 1024)
             return BadRequest("File vượt quá 10MB.");
+
+        var authResult = await EnsureDirectProcurementOrImportPermissionsAsync(
+            id, ["wms.imports.update", "wms.imports.approve"], ["wms.exports.update", "wms.exports.approve"], ct);
+        if (authResult is not null)
+            return authResult;
 
         try
         {
@@ -334,12 +409,17 @@ public class ImportsController(
     }
 
     [HttpDelete("{id}/attachments/{attachmentId:guid}")]
-    [RequirePermission("wms.imports.update")]
+    [RequireAnyPermission("wms.imports.update", "wms.imports.approve", "wms.exports.update", "wms.exports.approve")]
     public async Task<IActionResult> DeleteAttachment(
         string id,
         Guid attachmentId,
         CancellationToken ct)
     {
+        var authResult = await EnsureDirectProcurementOrImportPermissionsAsync(
+            id, ["wms.imports.update", "wms.imports.approve"], ["wms.exports.update", "wms.exports.approve"], ct);
+        if (authResult is not null)
+            return authResult;
+
         try
         {
             var ok = await imports.DeleteAttachmentAsync(id, attachmentId, ct);

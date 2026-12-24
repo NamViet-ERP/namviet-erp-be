@@ -82,7 +82,24 @@ public record WmsProjectXntDetailRowDto(
     decimal ImportAmount,
     decimal ExportQty,
     decimal ExportUnitPrice,
-    decimal ExportAmount);
+    decimal ExportAmount,
+    string? SupplierName = null,
+    string? InvoiceNumber = null,
+    string? ExportPurpose = null,
+    string? ExportPurposeLabel = null);
+
+public record WmsCompanyTotalRowDto(
+    string MaterialCode,
+    string MaterialName,
+    string Unit,
+    decimal GeneralQty,
+    decimal GeneralValue,
+    decimal ProjectQty,
+    decimal ProjectValue,
+    decimal FactoryQty,
+    decimal FactoryValue,
+    decimal TotalQty,
+    decimal TotalValue);
 
 public record WarehouseStockItemDto(
     string MaterialCode,

@@ -356,7 +356,8 @@ public sealed partial class PurchasePlanService
             SelectedKgPerUnit: l.SelectedKgPerUnit,
             SelectedAmount: l.SelectedAmount,
             SelectedSupplierName: l.SelectedSupplierName,
-            SelectionReason: l.SelectionReason)).ToList();
+            SelectionReason: l.SelectionReason,
+            GeneralIssuedQty: l.GeneralIssuedQty)).ToList();
 
         var validatedLines = await ValidateAndBuildPlanRevisionLinesAsync(plan, reqLines, ct);
 
@@ -522,6 +523,7 @@ public sealed partial class PurchasePlanService
                     ReceivedQty = 0m,
                     DefectQty = 0m,
                     FactoryIssuedQty = 0m,
+                    GeneralIssuedQty = 0m,
                 };
                 plan.Lines.Add(newLine);
                 addedLineMap.Add((idx, newLine));
@@ -733,7 +735,7 @@ public sealed partial class PurchasePlanService
         {
             foreach (var dl in deletedLines)
             {
-                if (dl.OrderedQty > 0 || dl.ReceivedQty > 0 || dl.DefectQty > 0 || dl.FactoryIssuedQty > 0)
+                if (dl.OrderedQty > 0 || dl.ReceivedQty > 0 || dl.DefectQty > 0 || dl.FactoryIssuedQty > 0 || dl.GeneralIssuedQty > 0)
                     throw new PurchasingConflictException(
                         $"Không thể xóa dòng '{dl.ProductName}' vì đã phát sinh đặt hàng, nhận hàng, hàng lỗi hoặc cấp vật tư.");
             }
@@ -789,7 +791,7 @@ public sealed partial class PurchasePlanService
             if (rawCode is not null && lineType == PurchasePlanLineTypes.Material && materialsByCode.TryGetValue(rawCode, out var mat))
                 material = mat;
 
-            decimal orderedQty = 0m, receivedQty = 0m, defectQty = 0m, factoryIssuedQty = 0m;
+            decimal orderedQty = 0m, receivedQty = 0m, defectQty = 0m, factoryIssuedQty = 0m, generalIssuedQty = 0m;
             PurchasePlanLine? liveLine = null;
             if (req.PlanLineId is int eid && existingById.TryGetValue(eid, out var live))
             {
@@ -798,8 +800,9 @@ public sealed partial class PurchasePlanService
                 receivedQty = live.ReceivedQty;
                 defectQty = live.DefectQty;
                 factoryIssuedQty = live.FactoryIssuedQty;
+                generalIssuedQty = live.GeneralIssuedQty;
 
-                var hasExecution = orderedQty > 0 || receivedQty > 0 || defectQty > 0 || factoryIssuedQty > 0;
+                var hasExecution = orderedQty > 0 || receivedQty > 0 || defectQty > 0 || factoryIssuedQty > 0 || generalIssuedQty > 0;
                 if (hasExecution)
                 {
                     var liveMat = string.IsNullOrWhiteSpace(live.MaterialCode) ? null : live.MaterialCode.Trim();
@@ -813,10 +816,10 @@ public sealed partial class PurchasePlanService
                             $"Không thể đổi loại dòng của '{live.ProductName}' vì đã phát sinh đặt hàng, nhận hàng, hàng lỗi hoặc cấp vật tư.");
                 }
 
-                var minByOrderAndIssue = orderedQty + factoryIssuedQty;
+                var minByOrderAndIssue = orderedQty + factoryIssuedQty + generalIssuedQty;
                 if (qty < minByOrderAndIssue)
                     throw new PurchasingConflictException(
-                        $"Dòng '{live.ProductName}': số lượng điều chỉnh ({qty:G29}) không được nhỏ hơn SL đã đặt + đã cấp nhà máy ({minByOrderAndIssue:G29}).");
+                        $"Dòng '{live.ProductName}': số lượng điều chỉnh ({qty:G29}) không được nhỏ hơn SL đã đặt + đã cấp kho ({minByOrderAndIssue:G29}).");
 
                 var minByReceiveAndDefect = receivedQty + defectQty;
                 if (qty < minByReceiveAndDefect)
@@ -927,7 +930,8 @@ public sealed partial class PurchasePlanService
                 SelectedKgPerUnit: req.SelectedKgPerUnit,
                 SelectedAmount: selectedAmount,
                 SelectedSupplierName: TrimOrNull(req.SelectedSupplierName),
-                SelectionReason: TrimOrNull(req.SelectionReason)));
+                SelectionReason: TrimOrNull(req.SelectionReason),
+                GeneralIssuedQty: generalIssuedQty));
         }
 
         return result;
@@ -995,7 +999,8 @@ public sealed partial class PurchasePlanService
             SelectedKgPerUnit: l.SelectedKgPerUnit,
             SelectedAmount: l.SelectedAmount,
             SelectedSupplierName: l.SelectedSupplierName,
-            SelectionReason: l.SelectionReason)).ToList();
+            SelectionReason: l.SelectionReason,
+            GeneralIssuedQty: l.GeneralIssuedQty)).ToList();
 
     private static List<PurchasePlanRevisionLineDto> DeserializePlanRevisionLines(string json)
     {
@@ -1125,6 +1130,7 @@ public sealed partial class PurchasePlanService
                     ReceivedQty = live.ReceivedQty,
                     DefectQty = live.DefectQty,
                     FactoryIssuedQty = live.FactoryIssuedQty,
+                    GeneralIssuedQty = live.GeneralIssuedQty,
                 };
             }
             return l;
