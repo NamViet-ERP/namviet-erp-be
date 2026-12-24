@@ -48,18 +48,28 @@ public class PurchasePlanInPlaceRevisionTests : IDisposable
     private void SeedMasterData()
     {
         _db.Projects.Add(new Project { ProjectCode = "DA-IP-01", ProjectName = "Dự án In-Place Revision" });
-        _db.MaterialCategories.Add(new MaterialCategory
-        {
-            Id = 1,
-            Name = "Thép kết cấu",
-            Code = "CAT-THEP",
-            IsActive = true,
-            Level = 1,
-        });
+        _db.MaterialCategories.AddRange(
+            new MaterialCategory
+            {
+                Id = 1,
+                Name = "Thép kết cấu",
+                Code = "CAT-THEP",
+                IsActive = true,
+                Level = 1,
+            },
+            new MaterialCategory
+            {
+                Id = 2,
+                Name = "Thép hình",
+                Code = "GRP-THEP-HINH",
+                ParentId = 1,
+                IsActive = true,
+                Level = 2,
+            });
         _db.Materials.AddRange(
             new Material { MaterialCode = "MAT-A", MaterialName = "Thép H200", Unit = "cây", CategoryId = 1, IsActive = true },
             new Material { MaterialCode = "MAT-B", MaterialName = "Bulong neo M20", Unit = "bộ", CategoryId = 1, IsActive = true },
-            new Material { MaterialCode = "MAT-C", MaterialName = "Bản mã thép 10mm", Unit = "tấm", CategoryId = 1, IsActive = true });
+            new Material { MaterialCode = "MAT-C", MaterialName = "Bản mã thép 10mm", Unit = "tấm", CategoryId = 2, IsActive = true });
         _db.Suppliers.Add(new Supplier
         {
             Id = 1,
@@ -795,6 +805,93 @@ public class PurchasePlanInPlaceRevisionTests : IDisposable
                 Lines: [stageLine])))!;
             Assert.Equal(PurchasePlanRevisionChangeTypes.Modified, Assert.Single(modified.DiffLines).ChangeType);
         }
+    }
+
+    [Fact]
+    public async Task Revision_TracksMaterialGroupInDiff_AndResolvesLevel1CategoryLevel2MaterialGroupOnApprove()
+    {
+        var plan = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+        [
+            new CreatePurchasePlanLineRequest(
+                "MAT-A", "Thép H200", "cây", 10m,
+                BudgetUnitPrice: 100000m,
+                BudgetAmount: 1000000m,
+                MaterialGroup: "Nhóm ban đầu"),
+        ]);
+        var lineA = plan.Lines[0];
+        Assert.Equal("Thép kết cấu", lineA.Category);
+        Assert.Equal("Nhóm ban đầu", lineA.MaterialGroup);
+
+        var rev = (await _planService.CreateRevisionAsync(plan.Code, new CreatePurchasePlanRevisionRequest("Cập nhật nhóm vật tư")))!;
+
+        // 1) Unchanged MaterialGroup -> Unchanged
+        var unchanged = (await _planService.UpdateRevisionAsync(plan.Code, rev.Id, new UpdatePurchasePlanRevisionRequest(
+            Reason: "Giữ nguyên nhóm",
+            Note: null,
+            Lines:
+            [
+                new UpdatePurchasePlanRevisionLineRequest(
+                    PlanLineId: lineA.Id,
+                    MaterialCode: "MAT-A",
+                    ProductName: "Thép H200",
+                    Unit: "cây",
+                    Quantity: 10m,
+                    Category: "Thép kết cấu",
+                    BudgetUnitPrice: 100000m,
+                    BudgetAmount: 1000000m,
+                    MaterialGroup: "Nhóm ban đầu"),
+            ])))!;
+        var unchangedDiff = Assert.Single(unchanged.DiffLines);
+        Assert.Equal(PurchasePlanRevisionChangeTypes.Unchanged, unchangedDiff.ChangeType);
+        Assert.Equal("Nhóm ban đầu", unchangedDiff.BeforeMaterialGroup);
+        Assert.Equal("Nhóm ban đầu", unchangedDiff.AfterMaterialGroup);
+
+        // 2) Only MaterialGroup changed + new Level-2 material added -> Modified + Added with Before/AfterMaterialGroup
+        var updated = (await _planService.UpdateRevisionAsync(plan.Code, rev.Id, new UpdatePurchasePlanRevisionRequest(
+            Reason: "Đổi nhóm vật tư & thêm MAT-C",
+            Note: null,
+            Lines:
+            [
+                new UpdatePurchasePlanRevisionLineRequest(
+                    PlanLineId: lineA.Id,
+                    MaterialCode: "MAT-A",
+                    ProductName: "Thép H200",
+                    Unit: "cây",
+                    Quantity: 10m,
+                    Category: "Thép kết cấu",
+                    BudgetUnitPrice: 100000m,
+                    MaterialGroup: "Nhóm đã sửa"),
+                new UpdatePurchasePlanRevisionLineRequest(
+                    PlanLineId: null,
+                    MaterialCode: "MAT-C",
+                    ProductName: "Bản mã thép 10mm",
+                    Unit: "tấm",
+                    Quantity: 4m,
+                    BudgetUnitPrice: 80000m),
+            ])))!;
+
+        var modDiff = Assert.Single(updated.DiffLines, d => d.PlanLineId == lineA.Id);
+        Assert.Equal(PurchasePlanRevisionChangeTypes.Modified, modDiff.ChangeType);
+        Assert.Equal("Nhóm ban đầu", modDiff.BeforeMaterialGroup);
+        Assert.Equal("Nhóm đã sửa", modDiff.AfterMaterialGroup);
+
+        var addDiff = Assert.Single(updated.DiffLines, d => d.PlanLineId is null);
+        Assert.Equal(PurchasePlanRevisionChangeTypes.Added, addDiff.ChangeType);
+        Assert.Null(addDiff.BeforeMaterialGroup);
+        Assert.Equal("Thép hình", addDiff.AfterMaterialGroup);
+
+        await _planService.SubmitRevisionAsync(plan.Code, rev.Id);
+        await _planService.ApproveRevisionL1Async(plan.Code, rev.Id);
+        await _planService.ApproveRevisionL2Async(plan.Code, rev.Id);
+
+        var reloaded = (await _planService.GetByCodeAsync(plan.Code))!;
+        var reloadedA = reloaded.Lines.Single(l => l.Id == lineA.Id);
+        Assert.Equal("Thép kết cấu", reloadedA.Category);
+        Assert.Equal("Nhóm đã sửa", reloadedA.MaterialGroup);
+
+        var reloadedC = reloaded.Lines.Single(l => l.MaterialCode == "MAT-C");
+        Assert.Equal("Thép kết cấu", reloadedC.Category);
+        Assert.Equal("Thép hình", reloadedC.MaterialGroup);
     }
 
     public void Dispose() => _db.Dispose();

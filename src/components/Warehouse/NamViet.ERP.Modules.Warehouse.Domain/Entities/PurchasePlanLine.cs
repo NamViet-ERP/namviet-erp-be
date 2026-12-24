@@ -10,6 +10,7 @@ public class PurchasePlanLine
 
     public string? SystemName { get; set; }
     public string? Category { get; set; }
+    public string? MaterialGroup { get; set; }
     /// <summary>Mã vật tư danh mục kho — bắt buộc khi tạo/import dòng mới nếu là material.</summary>
     public string? MaterialCode { get; set; }
     public string ProductName { get; set; } = string.Empty;

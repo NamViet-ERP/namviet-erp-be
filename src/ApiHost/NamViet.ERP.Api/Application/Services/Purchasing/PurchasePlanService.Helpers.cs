@@ -21,6 +21,7 @@ public sealed partial class PurchasePlanService
             LineType = src.LineType ?? PurchasePlanLineTypes.Material,
             SystemName = src.SystemName,
             Category = src.Category,
+            MaterialGroup = src.MaterialGroup,
             MaterialCode = src.MaterialCode,
             ProductName = src.ProductName,
             Spec = src.Spec,
@@ -366,30 +367,53 @@ public sealed partial class PurchasePlanService
         if (material is not null && categoriesById is not null && categoriesById.TryGetValue(material.CategoryId, out var leaf))
         {
             var path = MaterialCategoryHelper.BuildPath(leaf, categoriesById);
-            return path.NhomVatTu ?? path.DanhMuc ?? leaf.Name;
+            return !string.IsNullOrWhiteSpace(path.DanhMuc)
+                ? path.DanhMuc
+                : (leaf.Level == 1 ? leaf.Name.Trim() : null);
         }
 
         return null;
     }
 
-    private static string? ResolveCatalogSpec(Material? material)
+    private static string? ResolveCatalogMaterialGroup(
+        Material? material,
+        IReadOnlyDictionary<int, MaterialCategory>? categoriesById)
     {
-        if (material is null) return null;
-        if (!string.IsNullOrWhiteSpace(material.TechnicalSpec))
-            return material.TechnicalSpec.Trim();
-        if (!string.IsNullOrWhiteSpace(material.GeneralTechnicalSpec))
-            return material.GeneralTechnicalSpec.Trim();
+        if (material is not null && categoriesById is not null && categoriesById.TryGetValue(material.CategoryId, out var leaf))
+        {
+            var path = MaterialCategoryHelper.BuildPath(leaf, categoriesById);
+            return !string.IsNullOrWhiteSpace(path.NhomVatTu)
+                ? path.NhomVatTu
+                : (leaf.Level == 2 ? leaf.Name.Trim() : null);
+        }
+
         return null;
     }
+
+    private static string? ResolveCatalogSpec(Material? material) =>
+        !string.IsNullOrWhiteSpace(material?.TechnicalSpec)
+            ? material.TechnicalSpec.Trim()
+            : null;
 
     private static string? ResolveCatalogDescription(Material? material, ServiceExpenseItem? serviceItem)
     {
         if (material is not null)
         {
-            return !string.IsNullOrWhiteSpace(material.TechnicalSpec)
-                && !string.IsNullOrWhiteSpace(material.GeneralTechnicalSpec)
-                ? material.GeneralTechnicalSpec.Trim()
-                : null;
+            var gen = string.IsNullOrWhiteSpace(material.GeneralTechnicalSpec)
+                ? null
+                : material.GeneralTechnicalSpec.Trim();
+            var quality = string.IsNullOrWhiteSpace(material.QualityStandard)
+                ? null
+                : material.QualityStandard.Trim();
+
+            if (gen is not null && quality is not null)
+            {
+                return gen.Contains(quality, StringComparison.OrdinalIgnoreCase)
+                    ? gen
+                    : $"{gen} · {quality}";
+            }
+
+            return gen ?? quality;
         }
 
         if (serviceItem is not null && !string.IsNullOrWhiteSpace(serviceItem.Description))
@@ -507,6 +531,9 @@ public sealed partial class PurchasePlanService
             Category = !string.IsNullOrWhiteSpace(src.Category)
                 ? src.Category.Trim()
                 : (applyCatalogFallback ? ResolveCatalogCategory(material, categoriesById) : null),
+            MaterialGroup = !string.IsNullOrWhiteSpace(src.MaterialGroup)
+                ? src.MaterialGroup.Trim()
+                : (applyCatalogFallback ? ResolveCatalogMaterialGroup(material, categoriesById) : null),
             MaterialCode = materialCode,
             ProductName = productName,
             Spec = !string.IsNullOrWhiteSpace(src.Spec)
@@ -618,6 +645,9 @@ public sealed partial class PurchasePlanService
             Category = !string.IsNullOrWhiteSpace(src.Category)
                 ? src.Category.Trim()
                 : ResolveCatalogCategory(material, categoriesById),
+            MaterialGroup = !string.IsNullOrWhiteSpace(src.MaterialGroup)
+                ? src.MaterialGroup.Trim()
+                : ResolveCatalogMaterialGroup(material, categoriesById),
             MaterialCode = materialCode,
             ProductName = productName ?? string.Empty,
             Spec = !string.IsNullOrWhiteSpace(src.Spec)

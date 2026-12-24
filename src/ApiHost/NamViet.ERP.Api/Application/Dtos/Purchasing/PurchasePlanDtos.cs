@@ -124,7 +124,8 @@ public record PurchasePlanRevisionLineDto(
     decimal? SelectedAmount = null,
     string? SelectedSupplierName = null,
     string? SelectionReason = null,
-    decimal GeneralIssuedQty = 0m);
+    decimal GeneralIssuedQty = 0m,
+    string? MaterialGroup = null);
 
 public record PurchasePlanRevisionLineDiffDto(
     string ChangeType,
@@ -141,7 +142,9 @@ public record PurchasePlanRevisionLineDiffDto(
     string? BeforeLineType,
     string? AfterLineType,
     string? BeforeLineNote,
-    string? AfterLineNote);
+    string? AfterLineNote,
+    string? BeforeMaterialGroup = null,
+    string? AfterMaterialGroup = null);
 
 public record PurchasePlanRevisionDto(
     int Id,
@@ -207,7 +210,8 @@ public record UpdatePurchasePlanRevisionLineRequest(
     decimal? SelectedAmount = null,
     string? SelectedSupplierName = null,
     string? SelectionReason = null,
-    decimal GeneralIssuedQty = 0m);
+    decimal GeneralIssuedQty = 0m,
+    string? MaterialGroup = null);
 
 public record UpdatePurchasePlanRevisionRequest(
     string? Reason,
@@ -279,7 +283,8 @@ public record PurchasePlanLineDto(
     int? SourcePlanLineId = null,
     decimal? SelectedKgPerUnit = null,
     decimal FactoryIssuedQty = 0m,
-    decimal GeneralIssuedQty = 0m);
+    decimal GeneralIssuedQty = 0m,
+    string? MaterialGroup = null);
 
 public record PurchasePlanLineQuoteDto(
     int Id,
@@ -345,7 +350,8 @@ public record CreatePurchasePlanLineRequest(
     List<CreatePurchasePlanLineQuoteRequest>? Quotes = null,
     string? Description = null,
     int? SourcePlanLineId = null,
-    decimal? SelectedKgPerUnit = null);
+    decimal? SelectedKgPerUnit = null,
+    string? MaterialGroup = null);
 
 public record CreatePurchasePlanRequest(
     string? ProjectCode,
@@ -413,7 +419,8 @@ public record PurchasePlanImportLinePreviewDto(
     bool IsValid,
     string LineType = PurchasePlanLineTypes.Material,
     string? Description = null,
-    decimal? SelectedKgPerUnit = null);
+    decimal? SelectedKgPerUnit = null,
+    string? MaterialGroup = null);
 
 public record PurchasePlanImportQuotePreviewDto(
     int SortOrder,

@@ -51,6 +51,8 @@ public class PurchasePlanImportServiceTests
         Assert.Equal(0, preview.ErrorRowCount);
         Assert.Equal(0, preview.ValidRowCount);
         Assert.Empty(preview.Lines);
+        Assert.Contains(preview.MappedColumns, c => c.Field == "Category");
+        Assert.Contains(preview.MappedColumns, c => c.Field == "MaterialGroup");
         Assert.Contains(preview.MappedColumns, c => c.Field == "MaterialCode");
         Assert.Contains(preview.MappedColumns, c => c.Field == "ProductName");
         Assert.Contains(preview.MappedColumns, c => c.Field == "Quantity");
@@ -68,13 +70,14 @@ public class PurchasePlanImportServiceTests
         var sheet = wb.Worksheet("KHMH");
         sheet.Cell(3, 1).Value = 1;
         sheet.Cell(3, 2).Value = "Hệ ống";
-        sheet.Cell(3, 3).Value = "Ống thép";
-        sheet.Cell(3, 4).Value = "VT-TEST-01";
-        sheet.Cell(3, 5).Value = "Ống thép đúc DN100";
-        sheet.Cell(3, 8).Value = "Cây";
-        sheet.Cell(3, 9).Value = 10;
-        sheet.Cell(3, 11).Value = 500_000;
-        sheet.Cell(3, 12).Value = 5_000_000;
+        sheet.Cell(3, 3).Value = "Vật tư cơ khí";
+        sheet.Cell(3, 4).Value = "Ống thép";
+        sheet.Cell(3, 5).Value = "VT-TEST-01";
+        sheet.Cell(3, 6).Value = "Ống thép đúc DN100";
+        sheet.Cell(3, 9).Value = "Cây";
+        sheet.Cell(3, 10).Value = 10;
+        sheet.Cell(3, 12).Value = 500_000;
+        sheet.Cell(3, 13).Value = 5_000_000;
 
         using var populated = new MemoryStream();
         wb.SaveAs(populated);
@@ -84,11 +87,52 @@ public class PurchasePlanImportServiceTests
         Assert.Equal(0, populatedPreview.ErrorRowCount);
         Assert.Equal(1, populatedPreview.ValidRowCount);
         var line = Assert.Single(populatedPreview.Lines);
+        Assert.Equal("Vật tư cơ khí", line.Category);
+        Assert.Equal("Ống thép", line.MaterialGroup);
         Assert.Equal("VT-TEST-01", line.MaterialCode);
         Assert.Equal("Ống thép đúc DN100", line.ProductName);
         Assert.Equal(10m, line.Quantity);
         Assert.Equal("Cây", line.Unit);
         Assert.Equal(500_000m, line.BudgetUnitPrice);
+    }
+
+    [Fact]
+    public void Preview_MapsSeparateCategoryAndMaterialGroupColumns()
+    {
+        using var wb = new XLWorkbook();
+        var ws = wb.AddWorksheet("KHMH");
+        ws.Cell(1, 1).Value = "STT";
+        ws.Cell(1, 2).Value = "DANH MỤC";
+        ws.Cell(1, 3).Value = "NHÓM VẬT TƯ";
+        ws.Cell(1, 4).Value = "MÃ VẬT TƯ";
+        ws.Cell(1, 5).Value = "TÊN SẢN PHẨM";
+        ws.Cell(1, 6).Value = "ĐVT";
+        ws.Cell(1, 7).Value = "SỐ LƯỢNG";
+
+        ws.Cell(2, 1).Value = 1;
+        ws.Cell(2, 2).Value = "Vật tư cơ khí";
+        ws.Cell(2, 3).Value = "Thép hình & tấm";
+        ws.Cell(2, 4).Value = "VT-THEP-01";
+        ws.Cell(2, 5).Value = "Thép tấm A515";
+        ws.Cell(2, 6).Value = "Tấm";
+        ws.Cell(2, 7).Value = 5;
+
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        ms.Position = 0;
+
+        var service = new PurchasePlanImportService();
+        var preview = service.Preview(ms, "DA-CAT-GRP");
+
+        Assert.Equal(0, preview.ErrorRowCount);
+        Assert.Equal(1, preview.ValidRowCount);
+        Assert.Contains(preview.MappedColumns, c => c.Field == "Category" && c.ColumnIndex == 2);
+        Assert.Contains(preview.MappedColumns, c => c.Field == "MaterialGroup" && c.ColumnIndex == 3);
+
+        var line = Assert.Single(preview.Lines);
+        Assert.Equal("Vật tư cơ khí", line.Category);
+        Assert.Equal("Thép hình & tấm", line.MaterialGroup);
+        Assert.Equal("VT-THEP-01", line.MaterialCode);
     }
 
     [Theory]

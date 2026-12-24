@@ -144,7 +144,8 @@ public static class PurchasingMapper
         line.SourcePlanLineId,
         line.SelectedKgPerUnit,
         line.FactoryIssuedQty,
-        line.GeneralIssuedQty);
+        line.GeneralIssuedQty,
+        line.MaterialGroup);
 
     public static PurchaseOrderDto ToOrderDto(PurchaseOrder order)
     {

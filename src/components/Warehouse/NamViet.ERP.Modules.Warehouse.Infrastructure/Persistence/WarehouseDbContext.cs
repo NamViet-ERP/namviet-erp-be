@@ -674,6 +674,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(l => l.LineType).HasMaxLength(50).HasDefaultValue(PurchasePlanLineTypes.Material);
             e.Property(l => l.SystemName).HasMaxLength(200);
             e.Property(l => l.Category).HasMaxLength(200);
+            e.Property(l => l.MaterialGroup).HasMaxLength(200);
             e.Property(l => l.MaterialCode).HasMaxLength(100);
             e.Property(l => l.ProductName).HasMaxLength(500).IsRequired();
             e.Property(l => l.Spec).HasMaxLength(1000);

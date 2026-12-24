@@ -357,7 +357,8 @@ public sealed partial class PurchasePlanService
             SelectedAmount: l.SelectedAmount,
             SelectedSupplierName: l.SelectedSupplierName,
             SelectionReason: l.SelectionReason,
-            GeneralIssuedQty: l.GeneralIssuedQty)).ToList();
+            GeneralIssuedQty: l.GeneralIssuedQty,
+            MaterialGroup: l.MaterialGroup)).ToList();
 
         var validatedLines = await ValidateAndBuildPlanRevisionLinesAsync(plan, reqLines, ct);
 
@@ -448,6 +449,7 @@ public sealed partial class PurchasePlanService
                 existing.LineType = revLine.LineType;
                 existing.SystemName = revLine.SystemName;
                 existing.Category = revLine.Category;
+                existing.MaterialGroup = revLine.MaterialGroup;
                 existing.MaterialCode = revLine.MaterialCode;
                 existing.ProductName = revLine.ProductName;
                 existing.Spec = revLine.Spec;
@@ -490,6 +492,7 @@ public sealed partial class PurchasePlanService
                     LineType = revLine.LineType,
                     SystemName = revLine.SystemName,
                     Category = revLine.Category,
+                    MaterialGroup = revLine.MaterialGroup,
                     MaterialCode = revLine.MaterialCode,
                     ProductName = revLine.ProductName,
                     Spec = revLine.Spec,
@@ -886,6 +889,9 @@ public sealed partial class PurchasePlanService
             var category = !string.IsNullOrWhiteSpace(req.Category)
                 ? req.Category.Trim()
                 : (shouldApplyCatalogFallback ? ResolveCatalogCategory(material, categoriesById) : null);
+            var materialGroup = !string.IsNullOrWhiteSpace(req.MaterialGroup)
+                ? req.MaterialGroup.Trim()
+                : (shouldApplyCatalogFallback ? ResolveCatalogMaterialGroup(material, categoriesById) : null);
             var spec = !string.IsNullOrWhiteSpace(req.Spec)
                 ? req.Spec.Trim()
                 : (shouldApplyCatalogFallback ? ResolveCatalogSpec(material) : null);
@@ -931,7 +937,8 @@ public sealed partial class PurchasePlanService
                 SelectedAmount: selectedAmount,
                 SelectedSupplierName: TrimOrNull(req.SelectedSupplierName),
                 SelectionReason: TrimOrNull(req.SelectionReason),
-                GeneralIssuedQty: generalIssuedQty));
+                GeneralIssuedQty: generalIssuedQty,
+                MaterialGroup: materialGroup));
         }
 
         return result;
@@ -1000,7 +1007,8 @@ public sealed partial class PurchasePlanService
             SelectedAmount: l.SelectedAmount,
             SelectedSupplierName: l.SelectedSupplierName,
             SelectionReason: l.SelectionReason,
-            GeneralIssuedQty: l.GeneralIssuedQty)).ToList();
+            GeneralIssuedQty: l.GeneralIssuedQty,
+            MaterialGroup: l.MaterialGroup)).ToList();
 
     private static List<PurchasePlanRevisionLineDto> DeserializePlanRevisionLines(string json)
     {
@@ -1046,6 +1054,7 @@ public sealed partial class PurchasePlanService
                     || !string.Equals(prev.LineType ?? string.Empty, line.LineType ?? string.Empty, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(prev.ProductName ?? string.Empty, line.ProductName ?? string.Empty, StringComparison.Ordinal)
                     || !string.Equals(prev.LineNote ?? string.Empty, line.LineNote ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(prev.MaterialGroup ?? string.Empty, line.MaterialGroup ?? string.Empty, StringComparison.Ordinal)
                     || !string.Equals(prev.ProposalSupplierName ?? string.Empty, line.ProposalSupplierName ?? string.Empty, StringComparison.Ordinal)
                     || !string.Equals(prev.SelectedSupplierName ?? string.Empty, line.SelectedSupplierName ?? string.Empty, StringComparison.Ordinal)
                     || !string.Equals(prev.PurchaseSupplierName ?? string.Empty, line.PurchaseSupplierName ?? string.Empty, StringComparison.Ordinal);
@@ -1065,7 +1074,9 @@ public sealed partial class PurchasePlanService
                     BeforeLineType: prev.LineType,
                     AfterLineType: line.LineType,
                     BeforeLineNote: prev.LineNote,
-                    AfterLineNote: line.LineNote));
+                    AfterLineNote: line.LineNote,
+                    BeforeMaterialGroup: prev.MaterialGroup,
+                    AfterMaterialGroup: line.MaterialGroup));
             }
             else
             {
@@ -1084,7 +1095,9 @@ public sealed partial class PurchasePlanService
                     BeforeLineType: null,
                     AfterLineType: line.LineType,
                     BeforeLineNote: null,
-                    AfterLineNote: line.LineNote));
+                    AfterLineNote: line.LineNote,
+                    BeforeMaterialGroup: null,
+                    AfterMaterialGroup: line.MaterialGroup));
             }
         }
 
@@ -1107,7 +1120,9 @@ public sealed partial class PurchasePlanService
                     BeforeLineType: prev.LineType,
                     AfterLineType: null,
                     BeforeLineNote: prev.LineNote,
-                    AfterLineNote: null));
+                    AfterLineNote: null,
+                    BeforeMaterialGroup: prev.MaterialGroup,
+                    AfterMaterialGroup: null));
             }
         }
 

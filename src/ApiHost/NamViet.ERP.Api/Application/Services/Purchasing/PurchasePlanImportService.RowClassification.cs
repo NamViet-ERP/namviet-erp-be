@@ -332,6 +332,7 @@ public sealed partial class PurchasePlanImportService
             || quotes.Any(q => q.UnitPrice != null || q.Amount != null);
 
         var category = NullIfEmpty(Get("Category"));
+        var materialGroup = NullIfEmpty(Get("MaterialGroup"));
         var systemName = NullIfEmpty(Get("SystemName"));
 
         var lineType = ClassifyLineType(materialCode, productName, category, systemName, unit, hasPriceOrMoney, qty, activeServiceItemTypes);
@@ -441,7 +442,8 @@ public sealed partial class PurchasePlanImportService
             isValid,
             lineType,
             NullIfEmpty(Get("Description")),
-            selectedKgPerUnit);
+            selectedKgPerUnit,
+            materialGroup);
     }
 
     private static bool IsBlankRow(

@@ -265,6 +265,7 @@ public sealed partial class PurchasePlanImportService
         {
             if (MatchAny(headerNorm, ["stt", "so thu tu", "số thứ tự", "no", "item no", "line no"])) return "LineNo";
             if (MatchAny(headerNorm, ["hệ", "he", "system"])) return "SystemName";
+            if (MatchAny(headerNorm, ["nhóm vật tư", "nhom vat tu", "nhóm", "nhom", "material group"])) return "MaterialGroup";
             if (MatchAny(headerNorm, ["danh mục", "danh muc", "category"])) return "Category";
             if (MatchAny(headerNorm, ["mã vật tư", "ma vat tu", "materialcode", "material code", "mã vt", "ma vt", "sku"])) return "MaterialCode";
             if (MatchAny(headerNorm, ["tên sản phẩm", "ten san pham", "tên hàng", "product"])) return "ProductName";

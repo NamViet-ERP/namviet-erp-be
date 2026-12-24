@@ -23,7 +23,8 @@ public sealed partial class PurchasePlanImportService(WarehouseDbContext? db = n
     [
         ("LineNo", ["stt", "số thứ tự", "so thu tu", "no.", "no", "item no", "line no", "lineno"]),
         ("SystemName", ["hệ", "he", "system", "systemname"]),
-        ("Category", ["danh mục", "danh muc", "nhóm", "nhom", "loại", "loai", "category", "itemtype"]),
+        ("Category", ["danh mục", "danh muc", "loại", "loai", "category", "itemtype"]),
+        ("MaterialGroup", ["nhóm vật tư", "nhom vat tu", "nhóm", "nhom", "material group", "materialgroup"]),
         ("MaterialCode", ["mã vật tư", "ma vat tu", "materialcode", "material code", "mã vt", "ma vt", "sku"]),
         ("ProductName", ["tên sản phẩm", "ten san pham", "tên hàng", "ten hang", "tên vật tư", "sản phẩm", "san pham", "productname", "item", "hàng hóa"]),
         ("Spec", ["quy cách", "quy cach", "spec", "specification"]),
@@ -68,6 +69,7 @@ public sealed partial class PurchasePlanImportService(WarehouseDbContext? db = n
         ("", "STT", "LineNo"),
         ("", "HỆ", "SystemName"),
         ("", "DANH MỤC", "Category"),
+        ("", "NHÓM VẬT TƯ", "MaterialGroup"),
         ("", "MÃ VẬT TƯ", "MaterialCode"),
         ("", "TÊN SẢN PHẨM", "ProductName"),
         ("", "QUY CÁCH", "Spec"),
