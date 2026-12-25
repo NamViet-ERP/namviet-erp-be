@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.Text;
 using ClosedXML.Excel;
+using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 
 namespace NamViet.ERP.Api.Application.Services.Wms;
@@ -113,14 +113,22 @@ public sealed partial class MaterialImportExcelService
 
     private sealed record RawExcelRow(int RowNumber, string[] Cells);
 
+    private static bool OriginContainsBrand(string originRaw, string brand) =>
+        string.Equals(originRaw, brand, StringComparison.OrdinalIgnoreCase)
+        || originRaw.StartsWith($"{brand} •", StringComparison.OrdinalIgnoreCase)
+        || originRaw.StartsWith($"{brand} -", StringComparison.OrdinalIgnoreCase)
+        || originRaw.StartsWith($"{brand} |", StringComparison.OrdinalIgnoreCase)
+        || originRaw.StartsWith($"{brand}(", StringComparison.OrdinalIgnoreCase)
+        || originRaw.Split(['•', '-', '|']).Any(p => string.Equals(p.Trim(), brand, StringComparison.OrdinalIgnoreCase));
+
     private static int FindHeaderRowIndex(List<RawExcelRow> rows)
     {
         for (var i = 0; i < Math.Min(10, rows.Count); i++)
         {
             var row = rows[i].Cells;
-            var normalized = row.Select(NormalizeHeader).ToArray();
-            var hasCode = FindColumn(normalized, "mavattu", "mavat tu", "ma", "sku", "materialcode", "mahanghoa", "mahang") >= 0;
-            var hasName = FindColumn(normalized, "tenvattu", "tenvat tu", "ten", "materialname", "tenhanghoa", "tenhang", "diengiai", "tengoi") >= 0;
+            var normalized = row.Select(CatalogExcelHelper.NormalizeHeader).ToArray();
+            var hasCode = CatalogExcelHelper.FindColumn(normalized, "mavattu", "mavat tu", "ma", "sku", "materialcode", "mahanghoa", "mahang") >= 0;
+            var hasName = CatalogExcelHelper.FindColumn(normalized, "tenvattu", "tenvat tu", "ten", "materialname", "tenhanghoa", "tenhang", "diengiai", "tengoi") >= 0;
             if (hasCode || (hasName && row.Length >= 3))
                 return i;
         }
@@ -158,8 +166,24 @@ public sealed partial class MaterialImportExcelService
 
     private static MaterialColumnMap MapColumns(List<RawExcelRow> rows, int headerIndex)
     {
+        var headerRowNormalized = rows[headerIndex].Cells.Select(CatalogExcelHelper.NormalizeHeader).ToArray();
+        var codeColHint = CatalogExcelHelper.FindColumn(
+            headerRowNormalized, "mavattu", "mavat tu", "mahanghoa", "materialcode", "mahang", "f1f2", "sku", "ma");
+
+        var headerBlockEnd = headerIndex + 1;
+        for (var r = headerIndex + 1; r < Math.Min(headerIndex + 4, rows.Count); r++)
+        {
+            if (codeColHint >= 0
+                && !string.IsNullOrWhiteSpace(GetCell(rows[r].Cells, codeColHint))
+                && !IsSubHeaderOrFormulaRow(rows[r].Cells, codeColHint))
+            {
+                break;
+            }
+            headerBlockEnd = r + 1;
+        }
+
         var maxCols = rows[headerIndex].Cells.Length;
-        for (var r = headerIndex; r < Math.Min(headerIndex + 4, rows.Count); r++)
+        for (var r = headerIndex; r < headerBlockEnd; r++)
         {
             if (rows[r].Cells.Length > maxCols) maxCols = rows[r].Cells.Length;
         }
@@ -168,73 +192,55 @@ public sealed partial class MaterialImportExcelService
         for (var c = 0; c < maxCols; c++)
         {
             var tokens = new List<string>();
-            for (var r = headerIndex; r < Math.Min(headerIndex + 4, rows.Count); r++)
+            for (var r = headerIndex; r < headerBlockEnd; r++)
             {
                 if (c < rows[r].Cells.Length && !string.IsNullOrWhiteSpace(rows[r].Cells[c]))
                 {
-                    tokens.Add(NormalizeHeader(rows[r].Cells[c]));
+                    tokens.Add(CatalogExcelHelper.NormalizeHeader(rows[r].Cells[c]));
                 }
             }
             combinedHeaders[c] = string.Join(" ", tokens);
         }
 
+        var nhanHieuIdx = CatalogExcelHelper.FindColumn(
+            combinedHeaders, "nhanhieu", "thuonghieu", "hangsx", "hangsanxuat", "brand", "maker");
+        if (nhanHieuIdx < 0)
+            nhanHieuIdx = CatalogExcelHelper.FindExactTokenColumn(headerRowNormalized, "hang");
+        if (nhanHieuIdx < 0)
+            nhanHieuIdx = CatalogExcelHelper.FindExactTokenColumn(combinedHeaders, "hang");
+
         return new MaterialColumnMap(
-            FindColumn(combinedHeaders, "mavattu", "mavat tu", "mahanghoa", "materialcode", "mahang", "f1f2", "sku", "ma"),
-            FindColumn(combinedHeaders, "tenvattu", "tenvat tu", "tenhanghoa", "materialname", "tenhang", "ten"),
-            FindColumn(combinedHeaders, "donvitinh", "dvt", "unit", "donvi"),
-            FindColumn(combinedHeaders, "danhmuc", "danhmucvattu", "category", "f0", "cap1"),
-            FindColumn(combinedHeaders, "nhomvattu", "nhomhang", "hangmuc", "nhom", "subcategory", "f1", "cap2"),
-            FindColumn(combinedHeaders, "loaivattu", "loai", "f2", "cap3"),
-            FindColumn(combinedHeaders, "phanloai", "f3", "cap4"),
-            FindColumn(combinedHeaders, "kieu", "f4", "f8", "cap5"),
-            FindColumn(combinedHeaders, "xuatxu", "origin"),
-            FindColumn(combinedHeaders, "quycach", "technicalspec", "thongsokythuat", "spec"),
-            FindColumn(combinedHeaders, "thongsokythuatchung", "thongsochung", "generalspec", "thongso"),
-            FindColumn(combinedHeaders, "tieuchuanchatluong", "tieuchuan", "qualitystandard", "chungloai", "tengoi"),
-            FindColumn(combinedHeaders, "giatran", "ceilingprice", "dongia", "gia", "price"),
-            FindColumn(combinedHeaders, "abc", "phanloaiabc", "abcclass"),
-            FindColumn(combinedHeaders, "tieuhao", "vattutieuhao", "isconsumable", "consumable"),
-            FindColumn(combinedHeaders, "nhanhieu", "thuonghieu", "hangsx", "hangsanxuat", "brand", "maker"),
-            FindColumn(combinedHeaders, "nuocsanxuat", "nuocsx", "country"),
-            FindColumn(combinedHeaders, "nhomnuoc", "nhomnuocg7", "nhomxuatxu", "region"),
-            FindColumn(combinedHeaders, "phichieurong", "chieurong", "phi"),
-            FindColumn(combinedHeaders, "doday", "thickness"),
-            FindColumn(combinedHeaders, "chieudai", "length"),
-            FindColumn(combinedHeaders, "congsuat", "power", "kw"),
-            FindColumn(combinedHeaders, "luuluong", "flow", "m3h"),
-            FindColumn(combinedHeaders, "cotap", "cotappa", "cotaph20", "pressure", "pa"),
-            FindColumn(combinedHeaders, "dienap", "voltage"),
-            FindColumn(combinedHeaders, "mota", "description"),
-            FindColumn(combinedHeaders, "diengiai")
+            CatalogExcelHelper.FindColumn(combinedHeaders, "mavattu", "mavat tu", "mahanghoa", "materialcode", "mahang", "f1f2", "sku", "ma"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "tenvattu", "tenvat tu", "tenhanghoa", "materialname", "tenhang", "ten"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "donvitinh", "dvt", "unit", "donvi"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "danhmuc", "danhmucvattu", "category", "f0", "cap1"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "nhomvattu", "nhomhang", "hangmuc", "nhom", "subcategory", "f1", "cap2"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "loaivattu", "loai", "f2", "cap3"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "phanloai", "f3", "cap4"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "kieu", "f4", "f8", "cap5"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "xuatxu", "origin"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "quycach", "technicalspec", "thongsokythuat", "spec"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "thongsokythuatchung", "thongsochung", "generalspec", "thongso"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "tieuchuanchatluong", "tieuchuan", "qualitystandard", "chungloai", "tengoi"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "giatran", "ceilingprice", "dongia", "gia", "price"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "abc", "phanloaiabc", "abcclass"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "tieuhao", "vattutieuhao", "isconsumable", "consumable"),
+            nhanHieuIdx,
+            CatalogExcelHelper.FindColumn(combinedHeaders, "nuocsanxuat", "nuocsx", "country"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "nhomnuoc", "nhomnuocg7", "nhomxuatxu", "region"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "phichieurong", "chieurong", "phi"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "doday", "thickness"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "chieudai", "length"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "congsuat", "power", "kw"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "luuluong", "flow", "m3h"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "cotap", "cotappa", "cotaph20", "pressure", "pa"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "dienap", "voltage"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "mota", "description"),
+            CatalogExcelHelper.FindColumn(combinedHeaders, "diengiai")
         );
     }
 
-    private static int FindColumn(string[] headers, params string[] aliases)
-    {
-        for (var i = 0; i < headers.Length; i++)
-        {
-            var h = headers[i];
-            if (aliases.Any(a => h.Contains(a, StringComparison.OrdinalIgnoreCase)))
-                return i;
-        }
-        return -1;
-    }
-
-    private static string NormalizeHeader(string value)
-    {
-        var formD = value.Trim().ToLowerInvariant()
-            .Replace("đ", "d")
-            .Normalize(NormalizationForm.FormD);
-        var sb = new StringBuilder(formD.Length);
-        foreach (var ch in formD)
-        {
-            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
-                continue;
-            if (char.IsLetterOrDigit(ch))
-                sb.Append(ch);
-        }
-        return sb.ToString().Normalize(NormalizationForm.FormC);
-    }
+    private static string NormalizeHeader(string value) => CatalogExcelHelper.NormalizeHeader(value);
 
     private static (List<RawExcelRow> Rows, IReadOnlyList<string> AvailableSheets, string SelectedSheet) ReadExcelRows(
         Stream stream, string? targetSheet = null)
@@ -280,7 +286,7 @@ public sealed partial class MaterialImportExcelService
         {
             var cells = new string[row.CellCount()];
             for (var c = 0; c < row.CellCount(); c++)
-                cells[c] = row.Cell(c + 1).GetFormattedString().Trim();
+                cells[c] = CatalogExcelHelper.ReadCellText(row.Cell(c + 1));
             result.Add(new RawExcelRow(row.RowNumber(), cells));
         }
         return (result, availableSheets, selectedSheet);
@@ -295,55 +301,14 @@ public sealed partial class MaterialImportExcelService
         {
             var line = reader.ReadLine();
             if (line is null) break;
-            result.Add(new RawExcelRow(lineNum++, SplitCsvLine(line)));
+            result.Add(new RawExcelRow(lineNum++, CatalogExcelHelper.SplitCsvLine(line)));
         }
         return result;
     }
 
-    private static string[] SplitCsvLine(string line)
-    {
-        var cells = new List<string>();
-        var current = new StringBuilder();
-        var inQuotes = false;
-        for (var i = 0; i < line.Length; i++)
-        {
-            var ch = line[i];
-            if (ch == '"')
-            {
-                inQuotes = !inQuotes;
-                continue;
-            }
-            if (ch == ',' && !inQuotes)
-            {
-                cells.Add(current.ToString().Trim());
-                current.Clear();
-                continue;
-            }
-            current.Append(ch);
-        }
-        cells.Add(current.ToString().Trim());
-        return cells.ToArray();
-    }
+    private static bool IsEmptyRow(string[] row) => CatalogExcelHelper.IsEmptyRow(row);
 
-    private static bool IsEmptyRow(string[] row) => row.All(string.IsNullOrWhiteSpace);
-
-    private static string GetCell(string[] row, int index) =>
-        index >= 0 && index < row.Length ? row[index] : string.Empty;
-
-    private static bool TryParseDecimal(string raw, out decimal value)
-    {
-        value = 0;
-        var text = raw.Trim();
-        if (string.IsNullOrEmpty(text)) return false;
-
-        text = text.Replace(" ", string.Empty).Replace("đ", string.Empty, StringComparison.OrdinalIgnoreCase).Replace(",", ".");
-        if (decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out value))
-            return true;
-        if (decimal.TryParse(raw.Trim(), NumberStyles.Number, new CultureInfo("vi-VN"), out value))
-            return true;
-
-        return false;
-    }
+    private static string GetCell(string[] row, int index) => CatalogExcelHelper.GetCell(row, index);
 
     private static bool IsEquipmentCategoryOrItem(
         string? danhMuc, string? nhomVatTu, string? loaiVatTu, string? name, string? code)

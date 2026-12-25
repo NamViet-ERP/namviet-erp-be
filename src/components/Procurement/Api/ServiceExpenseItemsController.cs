@@ -62,16 +62,8 @@ public class ServiceExpenseItemsController(
     ICurrentUser? currentUser = null) : ControllerBase
 {
     private IServiceExpenseImportExcelService ExcelService => excelService ?? new ServiceExpenseImportExcelService(db);
-    [HttpGet]
-    [RequireAnyPermission("wms.services.view:all", "wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view")]
-    public async Task<ActionResult<ServiceExpenseItemPagedResponse>> List(
-        [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 50,
-        [FromQuery] string? search = null,
-        [FromQuery] string? type = null,
-        [FromQuery] bool? isActive = null,
-        [FromQuery] bool all = false,
-        CancellationToken ct = default)
+
+    private IQueryable<ServiceExpenseItem> BuildFilteredQuery(string? search, string? type, bool? isActive)
     {
         var query = db.ServiceExpenseItems
             .AsNoTracking()
@@ -97,7 +89,23 @@ public class ServiceExpenseItemsController(
             query = query.Where(s => s.IsActive == isActive.Value);
         }
 
-        query = query.OrderBy(s => s.SortOrder).ThenBy(s => s.Code);
+        return query;
+    }
+
+    [HttpGet]
+    [RequireAnyPermission("wms.services.view:all", "wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view")]
+    public async Task<ActionResult<ServiceExpenseItemPagedResponse>> List(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        [FromQuery] string? search = null,
+        [FromQuery] string? type = null,
+        [FromQuery] bool? isActive = null,
+        [FromQuery] bool all = false,
+        CancellationToken ct = default)
+    {
+        var query = BuildFilteredQuery(search, type, isActive)
+            .OrderBy(s => s.SortOrder)
+            .ThenBy(s => s.Code);
 
         var total = await query.CountAsync(ct);
 
@@ -379,6 +387,27 @@ public class ServiceExpenseItemsController(
         await db.SaveChangesAsync(ct);
 
         return NoContent();
+    }
+
+    [HttpGet("export-excel")]
+    [RequireAnyPermission("wms.services.view:all", "wms.projects.view:all", "wms.materials.view:all", "purchasing.plans.view")]
+    public async Task<IActionResult> ExportExcel(
+        [FromQuery] string? search = null,
+        [FromQuery] string? type = null,
+        [FromQuery] bool? isActive = null,
+        CancellationToken ct = default)
+    {
+        var entities = await BuildFilteredQuery(search, type, isActive)
+            .OrderBy(s => s.SortOrder)
+            .ThenBy(s => s.Code)
+            .ToListAsync(ct);
+
+        var bytes = ExcelService.GenerateExportWorkbook(entities);
+        var fileName = $"danh-muc-dich-vu-chi-phi-{DateTime.UtcNow.AddHours(7):yyyyMMdd-HHmm}.xlsx";
+        return File(
+            bytes,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            fileName);
     }
 
     [HttpGet("import-template")]

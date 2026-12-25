@@ -1,6 +1,7 @@
 using ClosedXML.Excel;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Controllers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
@@ -220,5 +221,118 @@ public class MaterialsExportExcelTests : IDisposable
 
         Assert.Equal(1, sheet.LastRowUsed()!.RowNumber());
         Assert.Equal("STT", sheet.Cell(1, 1).GetString());
+    }
+
+    [Fact]
+    public async Task ExportExcel_RoundTripParse_PreservesOriginBrandCategoryPathAndFormattedPrices()
+    {
+        _db.Materials.AddRange(
+            new Material
+            {
+                MaterialCode = "TH-15K",
+                MaterialName = "Thép góc 15K",
+                CategoryId = 2,
+                Unit = "Cây",
+                Origin = "SeAH • Hàn Quốc",
+                CeilingPrice = 15000m,
+                IsActive = true,
+            },
+            new Material
+            {
+                MaterialCode = "TH-DEC",
+                MaterialName = "Thép giá lẻ thập phân",
+                CategoryId = 2,
+                Unit = "Cây",
+                Origin = "Posco • Hàn Quốc (G7)",
+                CeilingPrice = 125000.5m,
+                IsActive = true,
+            });
+        await _db.SaveChangesAsync();
+
+        var exportResult = Assert.IsType<FileContentResult>(
+            await _controller.ExportExcel(ct: CancellationToken.None));
+
+        var importService = new MaterialImportExcelService(_db);
+        await using var stream = new MemoryStream(exportResult.FileContents);
+        var parsed = await importService.ParseImportFileAsync(stream, exportResult.FileDownloadName);
+
+        Assert.Equal(4, parsed.TotalRows);
+        Assert.Equal(4, parsed.ValidRowCount);
+        Assert.Equal(0, parsed.ErrorRowCount);
+        Assert.Equal(4, parsed.ExistingRowCount);
+
+        var thepI150 = parsed.Rows.Single(r => r.MaterialCode == "TH-I150-HP");
+        Assert.True(thepI150.IsValid);
+        Assert.True(thepI150.IsExisting);
+        Assert.False(thepI150.IsNewCategory);
+        Assert.Equal("Hòa Phát • Việt Nam (ĐNA)", thepI150.Origin);
+        Assert.Equal(2450000m, thepI150.CeilingPrice);
+        Assert.Equal("Kim khí & Thép", thepI150.DanhMuc);
+        Assert.Equal("Thép hình", thepI150.NhomVatTu);
+        Assert.Equal("Thép chữ I", thepI150.LoaiVatTu);
+        Assert.Equal("Cán nóng", thepI150.PhanLoai);
+        Assert.Equal("I150", thepI150.Kieu);
+        Assert.Equal("I150x75x5x7x6000mm", thepI150.TechnicalSpec);
+        Assert.Equal("Thép kết cấu SS400", thepI150.GeneralTechnicalSpec);
+        Assert.Equal("TCVN 7571-16", thepI150.QualityStandard);
+
+        var ongPvc = parsed.Rows.Single(r => r.MaterialCode == "ONG-PVC-D90");
+        Assert.True(ongPvc.IsValid);
+        Assert.True(ongPvc.IsExisting);
+        Assert.False(ongPvc.IsNewCategory);
+        Assert.Equal("Nhật Bản (G7)", ongPvc.Origin);
+        Assert.Equal(95000m, ongPvc.CeilingPrice);
+
+        var thep15k = parsed.Rows.Single(r => r.MaterialCode == "TH-15K");
+        Assert.True(thep15k.IsValid);
+        Assert.Equal("SeAH • Hàn Quốc", thep15k.Origin);
+        Assert.Equal(15000m, thep15k.CeilingPrice);
+
+        var thepDec = parsed.Rows.Single(r => r.MaterialCode == "TH-DEC");
+        Assert.True(thepDec.IsValid);
+        Assert.Equal("Posco • Hàn Quốc (G7)", thepDec.Origin);
+        Assert.Equal(125000.5m, thepDec.CeilingPrice);
+    }
+
+    [Fact]
+    public async Task ExportExcel_EditAndReImportWithOverwrite_UpdatesDbAndPreservesOrigin()
+    {
+        var exportResult = Assert.IsType<FileContentResult>(
+            await _controller.ExportExcel(ct: CancellationToken.None));
+
+        using var editedStream = new MemoryStream();
+        using (var srcStream = new MemoryStream(exportResult.FileContents))
+        using (var workbook = new XLWorkbook(srcStream))
+        {
+            var sheet = workbook.Worksheets.First();
+            // Row 2: ONG-PVC-D90 -> sửa giá thành 15,000 (số với format #,##0)
+            sheet.Cell(2, 15).Value = 15000m;
+            // Row 3: TH-I150-HP -> sửa tên và giá thành chuỗi định dạng "2,850,000"
+            sheet.Cell(3, 3).Value = "Thép hình I150 Hòa Phát (Đã cập nhật)";
+            sheet.Cell(3, 15).Value = "2,850,000";
+            workbook.SaveAs(editedStream);
+        }
+        editedStream.Position = 0;
+
+        var importService = new MaterialImportExcelService(_db);
+        var parsed = await importService.ParseImportFileAsync(editedStream, exportResult.FileDownloadName);
+
+        Assert.Equal(2, parsed.ValidRowCount);
+        Assert.Equal(0, parsed.ErrorRowCount);
+
+        var batchResult = await importService.ImportBatchAsync(
+            new MaterialImportBatchRequest(parsed.Rows, OverwriteExisting: true));
+
+        Assert.Equal(0, batchResult.CreatedCount);
+        Assert.Equal(2, batchResult.UpdatedCount);
+
+        var updatedI150 = await _db.Materials.AsNoTracking().FirstAsync(m => m.MaterialCode == "TH-I150-HP");
+        Assert.Equal("Thép hình I150 Hòa Phát (Đã cập nhật)", updatedI150.MaterialName);
+        Assert.Equal(2850000m, updatedI150.CeilingPrice);
+        Assert.Equal("Hòa Phát • Việt Nam (ĐNA)", updatedI150.Origin);
+
+        var updatedPvc = await _db.Materials.AsNoTracking().FirstAsync(m => m.MaterialCode == "ONG-PVC-D90");
+        Assert.Equal(15000m, updatedPvc.CeilingPrice);
+        Assert.Equal("Nhật Bản (G7)", updatedPvc.Origin);
     }
 }

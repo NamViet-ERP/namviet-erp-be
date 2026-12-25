@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.SharedKernel.Common;
@@ -23,7 +24,8 @@ public sealed partial class MaterialImportExcelService
         var importedCodes = new List<string>();
         var errors = new List<string>();
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var isRelational = db.Database.IsRelational();
+        await using IDbContextTransaction? tx = isRelational ? await db.Database.BeginTransactionAsync(ct) : null;
         try
         {
             // 1. Đồng bộ Đơn vị tính mới
@@ -257,7 +259,7 @@ public sealed partial class MaterialImportExcelService
             }
 
             await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
+            if (tx is not null) await tx.CommitAsync(ct);
 
             return new MaterialImportResultDto(
                 createdCount,
@@ -269,7 +271,7 @@ public sealed partial class MaterialImportExcelService
         }
         catch (Exception ex)
         {
-            await tx.RollbackAsync(ct);
+            if (tx is not null) await tx.RollbackAsync(ct);
             throw new DomainRuleException($"Lỗi trong quá trình import dữ liệu: {ex.Message}");
         }
     }

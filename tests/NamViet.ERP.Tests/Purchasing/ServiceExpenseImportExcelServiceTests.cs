@@ -449,6 +449,280 @@ public class ServiceExpenseImportExcelServiceTests : IDisposable
         Assert.Equal(1, importResult.InsertedCount);
     }
 
+    [Fact]
+    public async Task Controller_ExportExcel_DefaultAndFiltered_ReturnsValidXlsxWithExpectedColumnsAndFormat()
+    {
+        _db.ServiceExpenseItems.AddRange(
+            new ServiceExpenseItem
+            {
+                Code = "DV-VC-01",
+                Name = "Vận chuyển thiết bị công trình",
+                Type = "service",
+                Unit = "Chuyến",
+                ReferencePrice = 3500000m,
+                Description = "Giao nhận tận công trường",
+                IsActive = true,
+                SortOrder = 2,
+            },
+            new ServiceExpenseItem
+            {
+                Code = "CP-KP-01",
+                Name = "Chi phí kiểm định an toàn",
+                Type = "expense",
+                Unit = "Lần",
+                ReferencePrice = 15000m,
+                Description = "Kiểm định định kỳ",
+                IsActive = true,
+                SortOrder = 1,
+            },
+            new ServiceExpenseItem
+            {
+                Code = "DV-OLD-01",
+                Name = "Dịch vụ thầu phụ cũ",
+                Type = "service",
+                Unit = "Gói",
+                ReferencePrice = null,
+                Description = null,
+                IsActive = false,
+                SortOrder = 3,
+            },
+            new ServiceExpenseItem
+            {
+                Code = "DEL-SVC-01",
+                Name = "Dịch vụ đã xóa mềm",
+                Type = "service",
+                Unit = "Gói",
+                IsActive = false,
+                DeletedAt = new DateTime(2026, 7, 1, 0, 0, 0, DateTimeKind.Utc),
+            });
+        await _db.SaveChangesAsync();
+
+        // 1. Default (all non-deleted, ordered by SortOrder then Code)
+        var allResult = Assert.IsType<FileContentResult>(
+            await _controller.ExportExcel(ct: CancellationToken.None));
+        Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", allResult.ContentType);
+        Assert.StartsWith("danh-muc-dich-vu-chi-phi-", allResult.FileDownloadName);
+        Assert.EndsWith(".xlsx", allResult.FileDownloadName);
+
+        using (var ms = new MemoryStream(allResult.FileContents))
+        using (var wb = new XLWorkbook(ms))
+        {
+            var sheet = wb.Worksheet("Dich vu & Chi phi");
+            var expectedHeaders = new[]
+            {
+                "STT", "Mã", "Tên dịch vụ / chi phí", "Phân loại",
+                "Đơn vị tính", "Đơn giá tham chiếu (VNĐ)", "Ghi chú", "Trạng thái",
+            };
+
+            for (var col = 0; col < expectedHeaders.Length; col++)
+            {
+                var headerCell = sheet.Cell(1, col + 1);
+                Assert.Equal(expectedHeaders[col], headerCell.GetString());
+                Assert.True(headerCell.Style.Font.Bold);
+                Assert.Equal(XLColor.FromHtml("#1F4E79").Color, headerCell.Style.Fill.BackgroundColor.Color);
+            }
+
+            Assert.Equal(4, sheet.LastRowUsed()!.RowNumber());
+
+            // Row 2: SortOrder = 1 -> CP-KP-01
+            Assert.Equal(1, sheet.Cell(2, 1).GetValue<int>());
+            Assert.Equal("CP-KP-01", sheet.Cell(2, 2).GetString());
+            Assert.Equal("Chi phí kiểm định an toàn", sheet.Cell(2, 3).GetString());
+            Assert.Equal("Chi phí ngoài", sheet.Cell(2, 4).GetString());
+            Assert.Equal("Lần", sheet.Cell(2, 5).GetString());
+            Assert.Equal(15000m, sheet.Cell(2, 6).GetValue<decimal>());
+            Assert.Equal("#,##0", sheet.Cell(2, 6).Style.NumberFormat.Format);
+            Assert.Equal("Kiểm định định kỳ", sheet.Cell(2, 7).GetString());
+            Assert.Equal("Đang dùng", sheet.Cell(2, 8).GetString());
+
+            // Row 3: SortOrder = 2 -> DV-VC-01
+            Assert.Equal("DV-VC-01", sheet.Cell(3, 2).GetString());
+            Assert.Equal("Dịch vụ", sheet.Cell(3, 4).GetString());
+            Assert.Equal(3500000m, sheet.Cell(3, 6).GetValue<decimal>());
+            Assert.Equal("#,##0", sheet.Cell(3, 6).Style.NumberFormat.Format);
+
+            // Row 4: SortOrder = 3 -> DV-OLD-01 (inactive, null price & description)
+            Assert.Equal("DV-OLD-01", sheet.Cell(4, 2).GetString());
+            Assert.True(sheet.Cell(4, 6).IsEmpty());
+            Assert.Equal(string.Empty, sheet.Cell(4, 7).GetString());
+            Assert.Equal("Ngừng sử dụng", sheet.Cell(4, 8).GetString());
+        }
+
+        // 2. Filter by search (unaccented Vietnamese)
+        var searchResult = Assert.IsType<FileContentResult>(
+            await _controller.ExportExcel(search: "van chuyen", ct: CancellationToken.None));
+        using (var ms = new MemoryStream(searchResult.FileContents))
+        using (var wb = new XLWorkbook(ms))
+        {
+            var sheet = wb.Worksheets.First();
+            Assert.Equal(2, sheet.LastRowUsed()!.RowNumber());
+            Assert.Equal("DV-VC-01", sheet.Cell(2, 2).GetString());
+        }
+
+        // 3. Filter by search (accented)
+        var accentedResult = Assert.IsType<FileContentResult>(
+            await _controller.ExportExcel(search: "kiểm định", ct: CancellationToken.None));
+        using (var ms = new MemoryStream(accentedResult.FileContents))
+        using (var wb = new XLWorkbook(ms))
+        {
+            var sheet = wb.Worksheets.First();
+            Assert.Equal(2, sheet.LastRowUsed()!.RowNumber());
+            Assert.Equal("CP-KP-01", sheet.Cell(2, 2).GetString());
+        }
+
+        // 4. Filter by type = "expense"
+        var expenseResult = Assert.IsType<FileContentResult>(
+            await _controller.ExportExcel(type: "expense", ct: CancellationToken.None));
+        using (var ms = new MemoryStream(expenseResult.FileContents))
+        using (var wb = new XLWorkbook(ms))
+        {
+            var sheet = wb.Worksheets.First();
+            Assert.Equal(2, sheet.LastRowUsed()!.RowNumber());
+            Assert.Equal("CP-KP-01", sheet.Cell(2, 2).GetString());
+        }
+
+        // 5. Filter by isActive = false
+        var inactiveResult = Assert.IsType<FileContentResult>(
+            await _controller.ExportExcel(isActive: false, ct: CancellationToken.None));
+        using (var ms = new MemoryStream(inactiveResult.FileContents))
+        using (var wb = new XLWorkbook(ms))
+        {
+            var sheet = wb.Worksheets.First();
+            Assert.Equal(2, sheet.LastRowUsed()!.RowNumber());
+            Assert.Equal("DV-OLD-01", sheet.Cell(2, 2).GetString());
+        }
+
+        // 6. Filter by type = "service" & isActive = true
+        var activeServiceResult = Assert.IsType<FileContentResult>(
+            await _controller.ExportExcel(type: "service", isActive: true, ct: CancellationToken.None));
+        using (var ms = new MemoryStream(activeServiceResult.FileContents))
+        using (var wb = new XLWorkbook(ms))
+        {
+            var sheet = wb.Worksheets.First();
+            Assert.Equal(2, sheet.LastRowUsed()!.RowNumber());
+            Assert.Equal("DV-VC-01", sheet.Cell(2, 2).GetString());
+        }
+    }
+
+    [Fact]
+    public async Task ExportExcel_RoundTripParseEditAndReImport_PreservesAndUpdatesCorrectly()
+    {
+        _db.ServiceExpenseItems.AddRange(
+            new ServiceExpenseItem
+            {
+                Code = "CP-15K",
+                Name = "Chi phí mẫu 15K",
+                Type = "expense",
+                Unit = "Lần",
+                ReferencePrice = 15000m,
+                Description = "Chi phí nhỏ",
+                IsActive = true,
+                SortOrder = 1,
+            },
+            new ServiceExpenseItem
+            {
+                Code = "DV-3M5",
+                Name = "Dịch vụ lắp đặt 3.5M",
+                Type = "service",
+                Unit = "Gói",
+                ReferencePrice = 3500000m,
+                Description = "Thi công trọn gói",
+                IsActive = true,
+                SortOrder = 2,
+            });
+        await _db.SaveChangesAsync();
+
+        var exportResult = Assert.IsType<FileContentResult>(
+            await _controller.ExportExcel(ct: CancellationToken.None));
+
+        // 1. Parse exported file directly -> must keep 15000m (NOT 15) and 3500000m
+        using (var ms = new MemoryStream(exportResult.FileContents))
+        {
+            var parsed = await _service.ParseImportFileAsync(ms, exportResult.FileDownloadName, CancellationToken.None);
+            Assert.Equal(2, parsed.TotalRows);
+            Assert.Equal(2, parsed.ValidRows);
+            Assert.Equal(0, parsed.ErrorRows);
+            Assert.Equal(2, parsed.ExistingRows);
+
+            var row1 = parsed.Rows.Single(r => r.Code == "CP-15K");
+            Assert.Equal(15000m, row1.ReferencePrice);
+            Assert.Equal("expense", row1.Type);
+            Assert.Equal("Lần", row1.Unit);
+            Assert.Equal("Chi phí nhỏ", row1.Description);
+            Assert.True(row1.IsValid);
+            Assert.True(row1.IsExisting);
+
+            var row2 = parsed.Rows.Single(r => r.Code == "DV-3M5");
+            Assert.Equal(3500000m, row2.ReferencePrice);
+            Assert.Equal("service", row2.Type);
+            Assert.Equal("Gói", row2.Unit);
+            Assert.Equal("Thi công trọn gói", row2.Description);
+            Assert.True(row2.IsValid);
+            Assert.True(row2.IsExisting);
+        }
+
+        // 2. Edit exported file (name + formatted prices) and re-import with OverwriteExisting = true
+        using var editedStream = new MemoryStream();
+        using (var srcStream = new MemoryStream(exportResult.FileContents))
+        using (var wb = new XLWorkbook(srcStream))
+        {
+            var sheet = wb.Worksheet("Dich vu & Chi phi");
+            sheet.Cell(2, 3).Value = "Chi phí mẫu 5K (Đã sửa)";
+            sheet.Cell(2, 6).Value = "5,000";
+            sheet.Cell(3, 3).Value = "Dịch vụ lắp đặt 2.45M (Đã sửa)";
+            sheet.Cell(3, 6).Value = 2450000m;
+            wb.SaveAs(editedStream);
+        }
+        editedStream.Position = 0;
+
+        var reparsed = await _service.ParseImportFileAsync(editedStream, exportResult.FileDownloadName, CancellationToken.None);
+        Assert.Equal(2, reparsed.ValidRows);
+        Assert.Equal(5000m, reparsed.Rows.Single(r => r.Code == "CP-15K").ReferencePrice);
+        Assert.Equal(2450000m, reparsed.Rows.Single(r => r.Code == "DV-3M5").ReferencePrice);
+
+        var batchResult = await _service.ImportBatchAsync(
+            new ServiceExpenseImportBatchRequest(reparsed.Rows, OverwriteExisting: true),
+            CancellationToken.None);
+
+        Assert.Equal(0, batchResult.InsertedCount);
+        Assert.Equal(2, batchResult.UpdatedCount);
+
+        var updated1 = await _db.ServiceExpenseItems.AsNoTracking().FirstAsync(s => s.Code == "CP-15K");
+        Assert.Equal("Chi phí mẫu 5K (Đã sửa)", updated1.Name);
+        Assert.Equal(5000m, updated1.ReferencePrice);
+
+        var updated2 = await _db.ServiceExpenseItems.AsNoTracking().FirstAsync(s => s.Code == "DV-3M5");
+        Assert.Equal("Dịch vụ lắp đặt 2.45M (Đã sửa)", updated2.Name);
+        Assert.Equal(2450000m, updated2.ReferencePrice);
+    }
+
+    [Fact]
+    public async Task ParseImportFileAsync_FormattedPrices_ParsesThousandsAndDecimalsCorrectly()
+    {
+        using var ms = CreateTestExcelStream(new[]
+        {
+            ("P-5K", "Item 5K", "Dịch vụ", "Cái", "5,000", ""),
+            ("P-15K", "Item 15K", "Dịch vụ", "Cái", "15,000", ""),
+            ("P-95K", "Item 95K", "Dịch vụ", "Cái", "95,000", ""),
+            ("P-2M45", "Item 2.45M", "Dịch vụ", "Cái", "2,450,000", ""),
+            ("P-2M45-VN", "Item 2.45M VN", "Dịch vụ", "Cái", "2.450.000", ""),
+            ("P-DEC-US", "Item 125K.50", "Dịch vụ", "Cái", "125,000.50", ""),
+            ("P-DEC-VN", "Item 125K,50", "Dịch vụ", "Cái", "125.000,50", ""),
+        });
+
+        var result = await _service.ParseImportFileAsync(ms, "formatted_prices.xlsx", CancellationToken.None);
+
+        Assert.Equal(7, result.ValidRows);
+        Assert.Equal(0, result.ErrorRows);
+        Assert.Equal(5000m, result.Rows[0].ReferencePrice);
+        Assert.Equal(15000m, result.Rows[1].ReferencePrice);
+        Assert.Equal(95000m, result.Rows[2].ReferencePrice);
+        Assert.Equal(2450000m, result.Rows[3].ReferencePrice);
+        Assert.Equal(2450000m, result.Rows[4].ReferencePrice);
+        Assert.Equal(125000.50m, result.Rows[5].ReferencePrice);
+        Assert.Equal(125000.50m, result.Rows[6].ReferencePrice);
+    }
+
     #endregion
 
     #region Helper

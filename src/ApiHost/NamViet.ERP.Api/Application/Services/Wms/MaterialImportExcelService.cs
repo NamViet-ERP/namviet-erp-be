@@ -1,6 +1,7 @@
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
+using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -63,17 +64,7 @@ public sealed partial class MaterialImportExcelService(WarehouseDbContext db) : 
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Danh muc vat tu");
 
-        for (var col = 0; col < ExportHeaders.Length; col++)
-        {
-            var cell = sheet.Cell(1, col + 1);
-            cell.Value = ExportHeaders[col];
-            cell.Style.Font.Bold = true;
-            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E79");
-            cell.Style.Font.FontColor = XLColor.White;
-            cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-            cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-        }
-        sheet.Row(1).Height = 26;
+        CatalogExcelHelper.WriteStyledHeaderRow(sheet, ExportHeaders);
 
         for (var i = 0; i < materials.Count; i++)
         {
@@ -109,15 +100,7 @@ public sealed partial class MaterialImportExcelService(WarehouseDbContext db) : 
             sheet.Cell(rowIdx, 16).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         }
 
-        var lastRow = Math.Max(1, materials.Count + 1);
-        var tableRange = sheet.Range(1, 1, lastRow, ExportHeaders.Length);
-        tableRange.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-        tableRange.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
-        tableRange.Style.Border.InsideBorderColor = XLColor.FromHtml("#D9D9D9");
-        tableRange.Style.Border.OutsideBorderColor = XLColor.FromHtml("#BFBFBF");
-
-        sheet.Columns().AdjustToContents(12.0, 50.0);
-        sheet.SheetView.FreezeRows(1);
+        CatalogExcelHelper.FinalizeExportTable(sheet, materials.Count, ExportHeaders.Length);
 
         using var ms = new MemoryStream();
         workbook.SaveAs(ms);
@@ -130,17 +113,7 @@ public sealed partial class MaterialImportExcelService(WarehouseDbContext db) : 
         
         // ── Sheet 1: Danh mục vật tư mẫu (KHMH) ───────────────────────────────
         var sheet = workbook.Worksheets.Add("KHMH");
-
-        for (var col = 0; col < TemplateHeaders.Length; col++)
-        {
-            var cell = sheet.Cell(1, col + 1);
-            cell.Value = TemplateHeaders[col];
-            cell.Style.Font.Bold = true;
-            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E79");
-            cell.Style.Font.FontColor = XLColor.White;
-            cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-            cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-        }
+        CatalogExcelHelper.WriteStyledHeaderRow(sheet, TemplateHeaders, rowHeight: null);
 
         // Dữ liệu mẫu thực tế
         var sampleRows = new (string Code, string Name, string Unit, string L1, string L2, string L3, string L4, string L5, string Origin, string Spec, string GenSpec, string Quality, decimal? Price)[]
@@ -314,7 +287,7 @@ public sealed partial class MaterialImportExcelService(WarehouseDbContext db) : 
             var country = colMap.NuocSanXuat >= 0 ? GetCell(row, colMap.NuocSanXuat).Trim() : string.Empty;
             var region = colMap.NhomNuoc >= 0 ? GetCell(row, colMap.NhomNuoc).Trim() : string.Empty;
 
-            if (!string.IsNullOrEmpty(country) || !string.IsNullOrEmpty(region) || !string.IsNullOrEmpty(brand))
+            if (!string.IsNullOrEmpty(country) || !string.IsNullOrEmpty(region))
             {
                 var effectiveBrand = !string.IsNullOrEmpty(brand) ? brand : originRaw;
                 var parts = new List<string>();
@@ -330,6 +303,17 @@ public sealed partial class MaterialImportExcelService(WarehouseDbContext db) : 
                 if (parts.Count > 0)
                 {
                     originRaw = string.Join(" • ", parts);
+                }
+            }
+            else if (!string.IsNullOrEmpty(brand))
+            {
+                if (string.IsNullOrEmpty(originRaw))
+                {
+                    originRaw = brand;
+                }
+                else if (!OriginContainsBrand(originRaw, brand))
+                {
+                    originRaw = $"{brand} • {originRaw}";
                 }
             }
 
@@ -535,7 +519,7 @@ public sealed partial class MaterialImportExcelService(WarehouseDbContext db) : 
             decimal? ceilingPrice = null;
             if (!string.IsNullOrWhiteSpace(priceRaw))
             {
-                if (TryParseDecimal(priceRaw, out var parsedPrice) && parsedPrice >= 0)
+                if (DecimalParsingHelper.TryParseDecimal(priceRaw, out var parsedPrice) && parsedPrice >= 0)
                     ceilingPrice = parsedPrice;
                 else
                     rowWarnings.Add($"Giá trần \"{priceRaw}\" không hợp lệ, đã bỏ qua giá trần.");

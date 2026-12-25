@@ -1,10 +1,10 @@
-using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Common;
@@ -26,7 +26,62 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
         "Ghi chú",
     ];
 
+    private static readonly string[] ExportHeaders =
+    [
+        "STT",
+        "Mã",
+        "Tên dịch vụ / chi phí",
+        "Phân loại",
+        "Đơn vị tính",
+        "Đơn giá tham chiếu (VNĐ)",
+        "Ghi chú",
+        "Trạng thái",
+    ];
+
     private static readonly Regex CodeRegex = new(@"^[A-Z0-9_\-\.\/]+$", RegexOptions.Compiled);
+
+    public byte[] GenerateExportWorkbook(IReadOnlyList<ServiceExpenseItem> items)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("Dich vu & Chi phi");
+
+        CatalogExcelHelper.WriteStyledHeaderRow(sheet, ExportHeaders);
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var rowIdx = i + 2;
+
+            var sttCell = sheet.Cell(rowIdx, 1);
+            sttCell.Value = i + 1;
+            sttCell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+            sheet.Cell(rowIdx, 2).Value = item.Code;
+            sheet.Cell(rowIdx, 3).Value = item.Name;
+            sheet.Cell(rowIdx, 4).Value = item.Type == "expense" ? "Chi phí ngoài" : "Dịch vụ";
+            sheet.Cell(rowIdx, 5).Value = item.Unit;
+
+            var priceCell = sheet.Cell(rowIdx, 6);
+            if (item.ReferencePrice.HasValue)
+            {
+                priceCell.Value = item.ReferencePrice.Value;
+                priceCell.Style.NumberFormat.Format = "#,##0";
+                priceCell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+            }
+
+            sheet.Cell(rowIdx, 7).Value = item.Description ?? string.Empty;
+
+            var statusCell = sheet.Cell(rowIdx, 8);
+            statusCell.Value = item.IsActive ? "Đang dùng" : "Ngừng sử dụng";
+            statusCell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        }
+
+        CatalogExcelHelper.FinalizeExportTable(sheet, items.Count, ExportHeaders.Length);
+
+        using var ms = new MemoryStream();
+        workbook.SaveAs(ms);
+        return ms.ToArray();
+    }
 
     public Task<byte[]> GenerateTemplateAsync(CancellationToken ct = default)
     {
@@ -34,17 +89,7 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
 
         // ── Sheet 1: Dịch vụ & Chi phí ngoài ─────────────────────────────────
         var sheet = workbook.Worksheets.Add("Dich vu & Chi phi");
-
-        for (var col = 0; col < TemplateHeaders.Length; col++)
-        {
-            var cell = sheet.Cell(1, col + 1);
-            cell.Value = TemplateHeaders[col];
-            cell.Style.Font.Bold = true;
-            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E79");
-            cell.Style.Font.FontColor = XLColor.White;
-            cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-            cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-        }
+        CatalogExcelHelper.WriteStyledHeaderRow(sheet, TemplateHeaders, rowHeight: null);
 
         // 2 dòng dữ liệu mẫu chuẩn nghiệp vụ
         var sampleRows = new (string Code, string Name, string Type, string Unit, decimal? Price, string Note)[]
@@ -122,7 +167,7 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
             throw new DomainRuleException("Không tìm thấy cột \"Tên dịch vụ / chi phí\" (hoặc \"Tên\", \"Name\") trong file.");
 
         var dataRows = rawRows.Skip(headerIndex + 1)
-            .Where(r => !IsEmptyRow(r.Cells) && !IsSubHeaderRow(r.Cells, colMap.Code))
+            .Where(r => !CatalogExcelHelper.IsEmptyRow(r.Cells) && !IsSubHeaderRow(r.Cells, colMap.Code))
             .Take(MaxDataRows)
             .ToList();
 
@@ -148,7 +193,7 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
             var errors = new List<string>();
 
             // 1. Mã
-            var rawCode = GetCell(cells, colMap.Code).Trim();
+            var rawCode = CatalogExcelHelper.GetCell(cells, colMap.Code).Trim();
             var code = rawCode.ToUpperInvariant();
 
             if (string.IsNullOrWhiteSpace(code))
@@ -172,14 +217,14 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
             }
 
             // 2. Tên
-            var name = GetCell(cells, colMap.Name).Trim();
+            var name = CatalogExcelHelper.GetCell(cells, colMap.Name).Trim();
             if (string.IsNullOrWhiteSpace(name))
             {
                 errors.Add("Tên dịch vụ / chi phí không được để trống.");
             }
 
             // 3. Phân loại (service | expense)
-            var rawType = colMap.Type >= 0 ? GetCell(cells, colMap.Type).Trim() : string.Empty;
+            var rawType = colMap.Type >= 0 ? CatalogExcelHelper.GetCell(cells, colMap.Type).Trim() : string.Empty;
             var normalizedType = NormalizeType(rawType);
             if (normalizedType is null)
             {
@@ -188,7 +233,7 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
             }
 
             // 4. Đơn vị tính
-            var unit = colMap.Unit >= 0 ? GetCell(cells, colMap.Unit).Trim() : string.Empty;
+            var unit = colMap.Unit >= 0 ? CatalogExcelHelper.GetCell(cells, colMap.Unit).Trim() : string.Empty;
             if (string.IsNullOrWhiteSpace(unit))
             {
                 errors.Add("Đơn vị tính không được để trống.");
@@ -198,10 +243,10 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
             decimal? refPrice = null;
             if (colMap.Price >= 0)
             {
-                var rawPrice = GetCell(cells, colMap.Price).Trim();
+                var rawPrice = CatalogExcelHelper.GetCell(cells, colMap.Price).Trim();
                 if (!string.IsNullOrWhiteSpace(rawPrice))
                 {
-                    if (TryParseDecimal(rawPrice, out var parsedVal))
+                    if (DecimalParsingHelper.TryParseDecimal(rawPrice, out var parsedVal))
                     {
                         if (parsedVal < 0)
                         {
@@ -220,7 +265,7 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
             }
 
             // 6. Ghi chú
-            var description = colMap.Description >= 0 ? GetCell(cells, colMap.Description).Trim() : string.Empty;
+            var description = colMap.Description >= 0 ? CatalogExcelHelper.GetCell(cells, colMap.Description).Trim() : string.Empty;
             var descValue = string.IsNullOrWhiteSpace(description) ? null : description;
 
             // Kiểm tra tồn tại trong DB
@@ -356,7 +401,7 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
         for (var i = 0; i < Math.Min(rows.Count, 15); i++)
         {
             var cells = rows[i].Cells;
-            var text = string.Join(" ", cells.Select(NormalizeHeader));
+            var text = string.Join(" ", cells.Select(CatalogExcelHelper.NormalizeHeader));
             if (text.Contains("ma") && (text.Contains("ten") || text.Contains("dichvu") || text.Contains("chiphi") || text.Contains("phanloai")))
             {
                 return i;
@@ -367,111 +412,33 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
 
     private static ColumnMap MapColumns(string[] headers)
     {
-        var norm = headers.Select(NormalizeHeader).ToArray();
+        var norm = headers.Select(CatalogExcelHelper.NormalizeHeader).ToArray();
 
-        var codeIdx = FindColumn(norm, "madichvuchiphi", "madichvu", "machiphi", "madinhdanh", "code", "servicecode", "ma");
-        var nameIdx = FindColumn(norm, "tendichvuchiphi", "tendichvu", "tenchiphi", "tendv", "tencp", "name", "ten", "diengiai", "mota");
-        var typeIdx = FindColumn(norm, "phanloaidichvuchiphingoai", "phanloai", "phanloaidvcp", "type", "loai", "nhom");
-        var unitIdx = FindColumn(norm, "donvitinh", "donvi", "dvt", "unit");
-        var priceIdx = FindColumn(norm, "dongiathamchieu", "giathamchieu", "dongia", "gia", "referenceprice", "price");
-        var descIdx = FindColumn(norm, "ghichu", "diengiai", "mota", "description", "note", "notes");
+        var codeIdx = CatalogExcelHelper.FindColumn(norm, "madichvuchiphi", "madichvu", "machiphi", "madinhdanh", "code", "servicecode", "ma");
+        var nameIdx = CatalogExcelHelper.FindColumn(norm, "tendichvuchiphi", "tendichvu", "tenchiphi", "tendv", "tencp", "name", "ten", "diengiai", "mota");
+        var typeIdx = CatalogExcelHelper.FindColumn(norm, "phanloaidichvuchiphingoai", "phanloai", "phanloaidvcp", "type", "loai", "nhom");
+        var unitIdx = CatalogExcelHelper.FindColumn(norm, "donvitinh", "donvi", "dvt", "unit");
+        var priceIdx = CatalogExcelHelper.FindColumn(norm, "dongiathamchieu", "giathamchieu", "dongia", "gia", "referenceprice", "price");
+        var descIdx = CatalogExcelHelper.FindColumn(norm, "ghichu", "diengiai", "mota", "description", "note", "notes");
 
         // Nếu cột name và desc trùng nhau do alias "diengiai", tách biệt lại
         if (nameIdx == descIdx && nameIdx >= 0)
         {
-            descIdx = FindColumn(norm, "ghichu", "mota", "description", "note", "notes");
+            descIdx = CatalogExcelHelper.FindColumn(norm, "ghichu", "mota", "description", "note", "notes");
         }
 
         return new ColumnMap(codeIdx, nameIdx, typeIdx, unitIdx, priceIdx, descIdx);
     }
 
-    private static int FindColumn(string[] headers, params string[] aliases)
-    {
-        for (var i = 0; i < headers.Length; i++)
-        {
-            var h = headers[i];
-            if (aliases.Any(a => h.Contains(a, StringComparison.OrdinalIgnoreCase)))
-                return i;
-        }
-        return -1;
-    }
-
-    private static string NormalizeHeader(string value)
-    {
-        var formD = value.Trim().ToLowerInvariant()
-            .Replace("đ", "d")
-            .Normalize(NormalizationForm.FormD);
-        var sb = new StringBuilder(formD.Length);
-        foreach (var ch in formD)
-        {
-            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
-                continue;
-            if (char.IsLetterOrDigit(ch))
-                sb.Append(ch);
-        }
-        return sb.ToString().Normalize(NormalizationForm.FormC);
-    }
-
     private static string? NormalizeType(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return "service";
-        var norm = NormalizeHeader(raw);
+        var norm = CatalogExcelHelper.NormalizeHeader(raw);
         if (norm.Contains("dichvu") || norm.Equals("service") || norm.Equals("dv"))
             return "service";
         if (norm.Contains("chiphi") || norm.Equals("expense") || norm.Equals("cp"))
             return "expense";
         return null;
-    }
-
-    private static bool TryParseDecimal(string raw, out decimal value)
-    {
-        value = 0;
-        var text = raw.Trim();
-        if (string.IsNullOrEmpty(text)) return false;
-
-        text = text.Replace(" ", string.Empty)
-                   .Replace("đ", string.Empty, StringComparison.OrdinalIgnoreCase)
-                   .Replace("VND", string.Empty, StringComparison.OrdinalIgnoreCase)
-                   .Replace("VNĐ", string.Empty, StringComparison.OrdinalIgnoreCase);
-
-        if (text.Contains('.') && text.Contains(','))
-        {
-            if (text.LastIndexOf('.') > text.LastIndexOf(','))
-            {
-                text = text.Replace(",", string.Empty);
-            }
-            else
-            {
-                text = text.Replace(".", string.Empty).Replace(',', '.');
-            }
-        }
-        else if (text.Contains('.'))
-        {
-            var dotCount = text.Count(c => c == '.');
-            if (dotCount > 1 || (text.Length - text.LastIndexOf('.') - 1 == 3 && dotCount == 1 && text.Length > 6))
-            {
-                text = text.Replace(".", string.Empty);
-            }
-        }
-        else if (text.Contains(','))
-        {
-            var commaCount = text.Count(c => c == ',');
-            if (commaCount > 1 || (text.Length - text.LastIndexOf(',') - 1 == 3 && commaCount == 1 && text.Length > 6))
-            {
-                text = text.Replace(",", string.Empty);
-            }
-            else
-            {
-                text = text.Replace(',', '.');
-            }
-        }
-
-        if (decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out value))
-            return true;
-        if (decimal.TryParse(raw.Trim(), NumberStyles.Number, new CultureInfo("vi-VN"), out value))
-            return true;
-
-        return false;
     }
 
     private static List<RawExcelRow> ReadExcelRows(Stream stream)
@@ -489,7 +456,7 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
         {
             var cells = new string[row.CellCount()];
             for (var c = 0; c < row.CellCount(); c++)
-                cells[c] = row.Cell(c + 1).GetFormattedString().Trim();
+                cells[c] = CatalogExcelHelper.ReadCellText(row.Cell(c + 1));
             result.Add(new RawExcelRow(row.RowNumber(), cells));
         }
         return result;
@@ -504,48 +471,18 @@ public sealed class ServiceExpenseImportExcelService(WarehouseDbContext db) : IS
         {
             var line = reader.ReadLine();
             if (line is null) break;
-            result.Add(new RawExcelRow(lineNum++, SplitCsvLine(line)));
+            result.Add(new RawExcelRow(lineNum++, CatalogExcelHelper.SplitCsvLine(line)));
         }
         return result;
     }
 
-    private static string[] SplitCsvLine(string line)
-    {
-        var cells = new List<string>();
-        var current = new StringBuilder();
-        var inQuotes = false;
-        for (var i = 0; i < line.Length; i++)
-        {
-            var ch = line[i];
-            if (ch == '"')
-            {
-                inQuotes = !inQuotes;
-                continue;
-            }
-            if (ch == ',' && !inQuotes)
-            {
-                cells.Add(current.ToString().Trim());
-                current.Clear();
-                continue;
-            }
-            current.Append(ch);
-        }
-        cells.Add(current.ToString().Trim());
-        return cells.ToArray();
-    }
-
-    private static bool IsEmptyRow(string[] row) => row.All(string.IsNullOrWhiteSpace);
-
     private static bool IsSubHeaderRow(string[] row, int codeIndex)
     {
-        var code = GetCell(row, codeIndex).Trim().ToUpperInvariant();
+        var code = CatalogExcelHelper.GetCell(row, codeIndex).Trim().ToUpperInvariant();
         if (code.StartsWith("STT") || code.StartsWith("NO.") || code.Equals("MÃ") || code.Equals("MA"))
             return true;
         return false;
     }
-
-    private static string GetCell(string[] row, int index) =>
-        index >= 0 && index < row.Length ? row[index] : string.Empty;
 
     #endregion
 }
