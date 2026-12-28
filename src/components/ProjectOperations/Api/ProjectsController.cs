@@ -351,6 +351,8 @@ public class ProjectsController(
 
         var pendingHl = await inventory.GetPendingStockDefectQtyByMaterialAsync(code, null, ct);
         var issued = await SumIssuedToSiteByMaterialAsync(code, ct);
+        var (estimatedByMaterial, plannedByMaterial, materialFallbacks) =
+            await LoadProjectEstimateAndPlanQuantitiesAsync(code, ct);
         var items = await db.ProjectInventories
             .Include(pi => pi.Material)
             .Where(pi => pi.ProjectCode == code)
@@ -367,35 +369,66 @@ public class ProjectsController(
                 0m, 0m, 0m))
             .ToListAsync(ct);
 
-        var known = new HashSet<string>(items.Select(i => i.MaterialCode), StringComparer.OrdinalIgnoreCase);
+        var known = new HashSet<string>(
+            items.Select(i => i.MaterialCode.Trim()),
+            StringComparer.OrdinalIgnoreCase);
         var extraCodes = issued.FromPo.Keys
             .Concat(issued.FromGeneral.Keys)
-            .Where(c => !known.Contains(c))
+            .Concat(estimatedByMaterial.Keys)
+            .Concat(plannedByMaterial.Keys)
+            .Select(c => c.Trim())
+            .Where(c => c.Length > 0 && !known.Contains(c))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (extraCodes.Count > 0)
         {
+            var extraCodesUpper = extraCodes
+                .Select(c => c.ToUpperInvariant())
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
             var materials = await db.Materials.AsNoTracking()
-                .Where(m => extraCodes.Contains(m.MaterialCode))
+                .Where(m => extraCodesUpper.Contains(m.MaterialCode.ToUpper()))
                 .ToListAsync(ct);
-            var materialsByCode = materials.ToDictionary(m => m.MaterialCode, StringComparer.OrdinalIgnoreCase);
+            var materialsByCode = materials
+                .GroupBy(m => m.MaterialCode.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
             foreach (var materialCode in extraCodes)
             {
                 materialsByCode.TryGetValue(materialCode, out var material);
+                materialFallbacks.TryGetValue(materialCode, out var fallback);
+                var resolvedCode = material?.MaterialCode ?? materialCode;
+                var resolvedName = material is not null
+                    ? material.MaterialName
+                    : (!string.IsNullOrWhiteSpace(fallback.Name) ? fallback.Name : resolvedCode);
+                var resolvedUnit = material is not null
+                    ? material.Unit
+                    : (!string.IsNullOrWhiteSpace(fallback.Unit) ? fallback.Unit : string.Empty);
+
                 items.Add(new ProjectInventoryDto(
                     code,
-                    materialCode,
-                    material?.MaterialName ?? materialCode,
-                    material?.Unit ?? string.Empty,
+                    resolvedCode,
+                    resolvedName,
+                    resolvedUnit,
                     0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m, 0m));
             }
         }
 
-        return Ok(items.Select(pi => pi with
+        return Ok(items.Select(pi =>
         {
-            PendingDefectQty = pendingHl.GetValueOrDefault(pi.MaterialCode),
-            IssuedFromPoQty = issued.FromPo.GetValueOrDefault(pi.MaterialCode),
-            IssuedFromGeneralQty = issued.FromGeneral.GetValueOrDefault(pi.MaterialCode),
+            var lookupCode = pi.MaterialCode.Trim();
+            var est = estimatedByMaterial.GetValueOrDefault(lookupCode);
+            var plan = plannedByMaterial.GetValueOrDefault(lookupCode);
+            var remaining = est > 0m ? Math.Max(0m, est - pi.ActualImportQty) : 0m;
+
+            return pi with
+            {
+                PendingDefectQty = pendingHl.GetValueOrDefault(pi.MaterialCode),
+                IssuedFromPoQty = issued.FromPo.GetValueOrDefault(pi.MaterialCode),
+                IssuedFromGeneralQty = issued.FromGeneral.GetValueOrDefault(pi.MaterialCode),
+                EstimatedQty = est,
+                PlannedPurchaseQty = plan,
+                RemainingToImportQty = remaining,
+            };
         }).ToList());
     }
 
@@ -1232,6 +1265,103 @@ public class ProjectsController(
         }
 
         return (fromPo, fromGeneral);
+    }
+
+    private async Task<(
+        Dictionary<string, decimal> EstimatedByMaterial,
+        Dictionary<string, decimal> PlannedByMaterial,
+        Dictionary<string, (string Name, string Unit)> MaterialFallbacks)>
+        LoadProjectEstimateAndPlanQuantitiesAsync(string projectCode, CancellationToken ct)
+    {
+        var estimatedByMaterial = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        var plannedByMaterial = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        var materialFallbacks = new Dictionary<string, (string Name, string Unit)>(StringComparer.OrdinalIgnoreCase);
+
+        var estimateRows = await (
+            from e in db.PurchaseEstimates.AsNoTracking()
+            join v in db.PurchaseEstimateVersions.AsNoTracking()
+                on e.Id equals v.EstimateId
+            join l in db.PurchaseEstimateLines.AsNoTracking()
+                on v.Id equals l.VersionId
+            where e.ProjectCode == projectCode
+                  && e.Status == PurchaseEstimateStatuses.Approved
+                  && v.VersionNumber == e.CurrentVersion
+                  && l.NewQty > 0
+                  && l.MaterialCode != null
+                  && l.MaterialCode != ""
+            select new
+            {
+                l.MaterialCode,
+                l.MaterialName,
+                l.Unit,
+                l.NewQty,
+            }).ToListAsync(ct);
+
+        foreach (var row in estimateRows)
+        {
+            var materialCode = row.MaterialCode?.Trim();
+            if (string.IsNullOrWhiteSpace(materialCode))
+                continue;
+
+            estimatedByMaterial[materialCode] = estimatedByMaterial.GetValueOrDefault(materialCode) + row.NewQty;
+            MergeMaterialFallback(materialFallbacks, materialCode, row.MaterialName, row.Unit);
+        }
+
+        var planRows = await (
+            from p in db.PurchasePlans.AsNoTracking()
+            join l in db.PurchasePlanLines.AsNoTracking()
+                on p.Code equals l.PlanCode
+            where p.ProjectCode == projectCode
+                  && p.IsLatestRevision
+                  && p.TargetScope != PurchaseTargetScopes.Factory
+                  && (p.Status == PurchasePlanStatuses.Approved
+                      || p.Status == PurchasePlanStatuses.ActiveLegacy
+                      || p.Status == PurchasePlanStatuses.Closed)
+                  && l.Quantity > 0
+                  && l.MaterialCode != null
+                  && l.MaterialCode != ""
+                  && (l.LineType == null || l.LineType == "" || l.LineType == PurchasePlanLineTypes.Material)
+            select new
+            {
+                l.MaterialCode,
+                l.ProductName,
+                l.Unit,
+                l.Quantity,
+            }).ToListAsync(ct);
+
+        foreach (var row in planRows)
+        {
+            var materialCode = row.MaterialCode?.Trim();
+            if (string.IsNullOrWhiteSpace(materialCode))
+                continue;
+
+            plannedByMaterial[materialCode] = plannedByMaterial.GetValueOrDefault(materialCode) + row.Quantity;
+            MergeMaterialFallback(materialFallbacks, materialCode, row.ProductName, row.Unit);
+        }
+
+        return (estimatedByMaterial, plannedByMaterial, materialFallbacks);
+    }
+
+    private static void MergeMaterialFallback(
+        Dictionary<string, (string Name, string Unit)> fallbacks,
+        string materialCode,
+        string? name,
+        string? unit)
+    {
+        var cleanName = string.IsNullOrWhiteSpace(name) ? string.Empty : name.Trim();
+        var cleanUnit = string.IsNullOrWhiteSpace(unit) ? string.Empty : unit.Trim();
+        if (cleanName.Length == 0 && cleanUnit.Length == 0)
+            return;
+
+        if (!fallbacks.TryGetValue(materialCode, out var existing))
+        {
+            fallbacks[materialCode] = (cleanName, cleanUnit);
+            return;
+        }
+
+        var mergedName = existing.Name.Length > 0 ? existing.Name : cleanName;
+        var mergedUnit = existing.Unit.Length > 0 ? existing.Unit : cleanUnit;
+        fallbacks[materialCode] = (mergedName, mergedUnit);
     }
 
     private bool CanViewPrices() =>

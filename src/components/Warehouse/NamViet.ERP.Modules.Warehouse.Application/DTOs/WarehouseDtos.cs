@@ -208,7 +208,13 @@ public record ProjectInventoryDto(
     /// <summary>Đã cấp công trường qua NK / xuất thẳng gắn PO (quyết toán Đã nhận).</summary>
     decimal IssuedFromPoQty = 0,
     /// <summary>Đã cấp công trường bằng xuất thẳng lấy từ kho trung tâm.</summary>
-    decimal IssuedFromGeneralQty = 0);
+    decimal IssuedFromGeneralQty = 0,
+    /// <summary>SL dự toán đã duyệt của dự án theo version hiện hành.</summary>
+    decimal EstimatedQty = 0m,
+    /// <summary>SL KHMH đã duyệt/hiệu lực của dự án.</summary>
+    decimal PlannedPurchaseQty = 0m,
+    /// <summary>SL chưa nhập = max(0, EstimatedQty - ActualImportQty) khi EstimatedQty > 0, ngược lại 0.</summary>
+    decimal RemainingToImportQty = 0m);
 
 public record UpdateProjectInventoryMinStockRequest(decimal MinStockQty);
 
