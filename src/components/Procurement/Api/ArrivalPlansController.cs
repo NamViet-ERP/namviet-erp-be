@@ -22,8 +22,11 @@ namespace NamViet.ERP.Api.Controllers.Purchasing;
 public class ArrivalPlansController(
     WarehouseDbContext db,
     ICurrentUser currentUser,
-    ProjectWarehouseAccessService projectAccess) : ControllerBase
+    ProjectWarehouseAccessService projectAccess,
+    IMaterialSortOrderService? materialSortOrder = null) : ControllerBase
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
     /// <summary>Số ngày quá khứ tối đa vẫn hiện dòng quá hạn (cùng cửa sổ daysAhead về phía trước).</summary>
     private const int DefaultOverdueLookbackDays = 30;
 
@@ -55,6 +58,7 @@ public class ArrivalPlansController(
         }
 
         var rows = await ArrivalPlanQueryHelper.LoadOpenArrivalLinesAsync(db, projectCode, scoped, ct);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
 
         IEnumerable<ArrivalPlanCandidateRow> windowed = rows;
         if (windowFrom.HasValue && windowTo.HasValue)
@@ -97,6 +101,7 @@ public class ArrivalPlansController(
                 })
                 .Where(l => statusFilter is null || l.LineStatus == statusFilter)
                 .OrderBy(l => l.ExpectedDeliveryDate ?? DateOnly.MaxValue)
+                .ThenBy(l => l.MaterialCode, Comparer<string?>.Create((a, b) => sortPlan.CompareCodes(a, b)))
                 .ThenBy(l => l.PlanCode)
                 .ThenBy(l => l.LineId)
                 .ToList();

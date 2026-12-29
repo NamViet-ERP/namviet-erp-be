@@ -35,8 +35,11 @@ public class ProjectsController(
     IProjectBudgetService projectBudget,
     IValidator<CreateProjectRequest> createValidator,
     IValidator<UpdateProjectRequest> updateValidator,
-    ICurrentUser? currentUser = null) : ControllerBase
+    ICurrentUser? currentUser = null,
+    IMaterialSortOrderService? materialSortOrder = null) : ControllerBase
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
     private static IReadOnlyList<ProjectWarehouseKeeperDto> NormalizeKeepers(
         IReadOnlyList<ProjectWarehouseKeeperDto>? keepers) =>
         (keepers ?? [])
@@ -413,7 +416,8 @@ public class ProjectsController(
             }
         }
 
-        return Ok(items.Select(pi =>
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        var result = items.Select(pi =>
         {
             var lookupCode = pi.MaterialCode.Trim();
             var est = estimatedByMaterial.GetValueOrDefault(lookupCode);
@@ -429,7 +433,9 @@ public class ProjectsController(
                 PlannedPurchaseQty = plan,
                 RemainingToImportQty = remaining,
             };
-        }).ToList());
+        });
+
+        return Ok(sortPlan.Sort(result, pi => pi.MaterialCode));
     }
 
     [HttpPatch("{code}/inventory/{materialCode}/min-stock")]

@@ -1,6 +1,7 @@
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Modules.Identity.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
@@ -61,9 +62,12 @@ public interface IPurchasingDashboardService
 public sealed class PurchasingDashboardService(
     WarehouseDbContext db,
     IdentityDbContext identity,
-    IInventoryDomainService? inventory = null) : IPurchasingDashboardService
+    IInventoryDomainService? inventory = null,
+    IMaterialSortOrderService? materialSortOrder = null) : IPurchasingDashboardService
 {
     private IInventoryDomainService Inventory => inventory ?? new InventoryDomainService(db);
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db);
     public async Task<PurchasingDashboardSummaryDto> GetSummaryAsync(
         string? period, DateTime? from, DateTime? to, CancellationToken ct = default)
     {
@@ -350,8 +354,9 @@ public sealed class PurchasingDashboardService(
             .ToDictionary(x => x.MaterialCode, x => x.Qty, StringComparer.OrdinalIgnoreCase);
 
         var latestPricesMap = await Inventory.GetFactoryLatestImportPricesBatchAsync(codes, ct);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
 
-        return stockRows.Select(r =>
+        var stockItems = stockRows.Select(r =>
         {
             var holding = holdingByCode.GetValueOrDefault(r.MaterialCode);
             var available = Math.Max(0m, r.Qty - holding);
@@ -366,7 +371,8 @@ public sealed class PurchasingDashboardService(
                 available,
                 maskedLatestPrice,
                 totalVal);
-        }).ToList();
+        });
+        return sortPlan.Sort(stockItems, x => x.MaterialCode);
     }
 
     public Task<IReadOnlyList<FactoryProjectPlanLineDto>> GetFactoryProjectPlanLinesAsync(
@@ -441,8 +447,9 @@ public sealed class PurchasingDashboardService(
         var scopePrices = isGeneralScope
             ? await Inventory.GetGeneralTransferUnitPricesBatchAsync(codes, ct)
             : factoryPrices;
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
 
-        return lines.Select(l =>
+        var planLines = lines.Select(l =>
         {
             var matCode = l.MaterialCode!.Trim();
             var factoryAvailable = GetAvailable(factoryWarehouseId, matCode);
@@ -466,7 +473,8 @@ public sealed class PurchasingDashboardService(
                 l.GeneralIssuedQty,
                 scopeAvailable,
                 maskedScopePrice);
-        }).ToList();
+        });
+        return sortPlan.Sort(planLines, x => x.MaterialCode);
     }
 
     public async Task<FactoryProjectExportsReportDto> GetFactoryProjectExportsAsync(
@@ -590,6 +598,7 @@ public sealed class PurchasingDashboardService(
             }
         }
 
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
         var rows = rowBuckets.Values
             .Select(acc =>
             {
@@ -609,7 +618,7 @@ public sealed class PurchasingDashboardService(
                     acc.Tickets.Count);
             })
             .OrderBy(r => r.ProjectCode, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(r => r.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.MaterialCode, Comparer<string?>.Create((a, b) => sortPlan.CompareCodes(a, b)))
             .ThenBy(r => r.ExportPurpose ?? "", StringComparer.OrdinalIgnoreCase)
             .ToList();
 

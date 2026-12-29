@@ -80,8 +80,12 @@ public sealed class ImportApplicationService(
     IPurchaseDefectApplicationService defects,
     ISupplierDeliveryEvaluationService deliveryEvaluations,
     IFileStorage fileStorage,
-    IActivityEventWriter activity) : IImportApplicationService
+    IActivityEventWriter activity,
+    IMaterialSortOrderService? materialSortOrder = null) : IImportApplicationService
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
+
     public async Task<List<ImportDto>> ListAsync(DateOnly? dateFrom = null, DateOnly? dateTo = null, CancellationToken ct = default)
     {
         await inventory.HealPendingDirectExportsAsync(ct);
@@ -89,7 +93,8 @@ public sealed class ImportApplicationService(
             .WhereCreatedBetween(dateFrom, dateTo)
             .OrderByDescending(t => t.CreatedAt)
             .ToListAsync(ct);
-        return items.Select(WmsMapper.ToImport).ToList();
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return items.Select(t => WmsMapper.ToImport(t, sortPlan)).ToList();
     }
 
     public async Task<List<ImportDto>> ListApprovedForExportAsync(
@@ -101,7 +106,8 @@ public sealed class ImportApplicationService(
             .OrderBy(t => t.ApprovedAt)
             .ThenBy(t => t.TicketCode)
             .ToListAsync(ct);
-        return items.Select(WmsMapper.ToImport).ToList();
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return items.Select(t => WmsMapper.ToImport(t, sortPlan)).ToList();
     }
 
     public async Task<ImportDto?> GetByIdAsync(string id, CancellationToken ct = default)
@@ -109,7 +115,8 @@ public sealed class ImportApplicationService(
         var t = await FindImportAsync(id, ct);
         if (t is null) return null;
         var suggested = await LoadSuggestedDnttNumbersAsync(t.ReferenceCode, ct);
-        return WmsMapper.ToImport(t) with { SuggestedDnttNumbers = suggested };
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToImport(t, sortPlan) with { SuggestedDnttNumbers = suggested };
     }
 
     public async Task<ImportDto> CreateAsync(CreateImportDto dto, CancellationToken ct = default)
@@ -179,7 +186,8 @@ public sealed class ImportApplicationService(
             await db.Entry(transaction).Collection(t => t.Items).LoadAsync(ct);
             foreach (var item in transaction.Items)
                 await db.Entry(item).Reference(i => i.Material).LoadAsync(ct);
-            return WmsMapper.ToImport(transaction);
+            var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+            return WmsMapper.ToImport(transaction, sortPlan);
         }, ct: ct);
     }
 
@@ -270,7 +278,8 @@ public sealed class ImportApplicationService(
         await stocktakeFreeze.EnsureProjectsNotFrozenAsync([dto.Project], ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return WmsMapper.ToImport(t);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToImport(t, sortPlan);
     }
 
     public Task<ImportDto?> ApproveAsync(
@@ -369,7 +378,8 @@ public sealed class ImportApplicationService(
             $"Cập nhật trạng thái duyệt kho phiếu nhập hàng [{t.TicketCode}]",
             ct);
 
-        return WmsMapper.ToImport(t);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToImport(t, sortPlan);
     }
 
     public async Task<ImportDto?> UnapproveAsync(string id, CancellationToken ct = default)
@@ -470,7 +480,8 @@ public sealed class ImportApplicationService(
         }
 
         var suggested = await LoadSuggestedDnttNumbersAsync(t.ReferenceCode, ct);
-        return WmsMapper.ToImport(t) with { SuggestedDnttNumbers = suggested };
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToImport(t, sortPlan) with { SuggestedDnttNumbers = suggested };
     }
 
     /// <summary>
@@ -580,7 +591,8 @@ public sealed class ImportApplicationService(
         t.ReceiptEvaluation = string.IsNullOrWhiteSpace(evaluation) ? null : evaluation.Trim();
         t.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        return WmsMapper.ToImport(t);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToImport(t, sortPlan);
     }
 
     public async Task<ImportDto?> UpdateInvoiceAsync(
@@ -629,7 +641,8 @@ public sealed class ImportApplicationService(
 
         await db.SaveChangesAsync(ct);
         var suggested = await LoadSuggestedDnttNumbersAsync(t.ReferenceCode, ct);
-        return WmsMapper.ToImport(t) with { SuggestedDnttNumbers = suggested };
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToImport(t, sortPlan) with { SuggestedDnttNumbers = suggested };
     }
 
     public async Task<ImportAttachmentDto?> UploadAttachmentAsync(
@@ -760,7 +773,8 @@ public sealed class ImportApplicationService(
             EntityType: "warehouse_import",
             EntityCode: t.TicketCode), ct);
 
-        return WmsMapper.ToImport(t);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToImport(t, sortPlan);
     }
 
     public Task<bool> DeleteAsync(string id, CancellationToken ct = default) =>
@@ -841,7 +855,8 @@ public sealed class ImportApplicationService(
             $"Hủy chờ duyệt phiếu nhập hàng [{t.TicketCode}] về Nháp",
             ct);
 
-        return WmsMapper.ToImport(t);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToImport(t, sortPlan);
     }
 
     private async Task<WarehouseTransaction?> LoadUnapprovedLinkedExportAsync(

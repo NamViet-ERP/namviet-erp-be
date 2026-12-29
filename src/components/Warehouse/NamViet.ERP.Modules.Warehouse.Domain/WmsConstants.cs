@@ -16,6 +16,9 @@ public static class WmsSettingsKeys
 
     /// <summary>Cấu hình sổ giá nhà cung cấp (ngưỡng lệch giá, cảnh báo sắp hết hạn, ...).</summary>
     public const string SupplierPriceBookSettings = "supplier_price_book_settings";
+
+    /// <summary>Cấu hình thứ tự sắp xếp vật tư toàn hệ thống theo tiền tố mã vật tư (kéo thả).</summary>
+    public const string MaterialSortOrder = "material_sort_order";
 }
 
 public static class WmsWarehouseIds

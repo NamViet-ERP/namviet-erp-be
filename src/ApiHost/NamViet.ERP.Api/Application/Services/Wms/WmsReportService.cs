@@ -2,6 +2,7 @@ using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
@@ -42,8 +43,12 @@ public interface IWmsReportService
         IReadOnlyList<WmsCompanyTotalRowDto>? companyTotal = null);
 }
 
-public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
+public sealed class WmsReportService(
+    WarehouseDbContext db,
+    IMaterialSortOrderService? materialSortOrder = null) : IWmsReportService
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db);
     private static readonly string[] MovementHeaders = ["Chỉ tiêu", "Giá trị"];
     private static readonly string[] StockHeaders =
         ["Mã dự án", "Tên dự án", "Mã vật tư", "Tên vật tư", "ĐVT", "SL tồn"];
@@ -119,7 +124,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         if (!string.IsNullOrWhiteSpace(projectCode))
             query = query.Where(pi => pi.ProjectCode == projectCode);
 
-        var rows = await query
+        var rawRows = await query
             .Select(pi => new
             {
                 pi.ProjectCode,
@@ -130,12 +135,15 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 Qty = pi.ActualImportQty - pi.ActualExportQty,
             })
             .Where(x => x.Qty > 0)
-            .OrderBy(x => x.ProjectCode)
-            .ThenBy(x => x.MaterialCode)
             .ToListAsync(ct);
 
-        return rows.Select(r => new WmsStockReportRowDto(
-            r.ProjectCode, r.ProjectName, r.MaterialCode, r.MaterialName, r.Unit, r.Qty)).ToList();
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return rawRows
+            .OrderBy(x => x.ProjectCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.MaterialCode, Comparer<string?>.Create((a, b) => sortPlan.CompareCodes(a, b)))
+            .Select(r => new WmsStockReportRowDto(
+                r.ProjectCode, r.ProjectName, r.MaterialCode, r.MaterialName, r.Unit, r.Qty))
+            .ToList();
     }
 
     public async Task<WmsPendingReportDto> GetPendingReportAsync(CancellationToken ct = default)
@@ -419,11 +427,12 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
             }
         }
 
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
         var rows = buckets.Values
             .Select(acc => acc.ToRow())
             .Where(r => r.OpeningQty != 0m || r.ImportQty != 0m || r.ExportQty != 0m || r.ClosingQty != 0m)
             .OrderBy(r => string.Equals(r.WarehouseId, generalId, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-            .ThenBy(r => r.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.MaterialCode, Comparer<string?>.Create((a, b) => sortPlan.CompareCodes(a, b)))
             .ToList();
 
         return new WmsAccountingSummaryReportDto(dateFrom, dateTo, rows);
@@ -447,11 +456,12 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
             acc.Add(m);
         }
 
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
         return groups.Values
             .Select(g => g.ToRow())
             .Where(r => r.OpeningQty != 0m || r.ImportQty != 0m || r.ExportQty != 0m || r.ClosingQty != 0m)
             .OrderBy(r => r.ProjectCode, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(r => r.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.MaterialCode, Comparer<string?>.Create((a, b) => sortPlan.CompareCodes(a, b)))
             .ThenBy(r => r.SourceType, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -459,12 +469,14 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
     public async Task<IReadOnlyList<WmsProjectXntDetailRowDto>> GetProjectXntDetailAsync(
         DateOnly? dateFrom, DateOnly? dateTo, string? projectCode, string? sourceType, CancellationToken ct = default)
     {
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
         var movements = await LoadProjectMovementsAsync(dateFrom, dateTo, projectCode, sourceType, ct);
         return movements
             .Where(m => !m.IsOpening)
             .OrderBy(m => m.ProjectCode, StringComparer.OrdinalIgnoreCase)
             .ThenBy(m => m.EffectiveAt)
             .ThenBy(m => m.TicketCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(m => m.MaterialCode, Comparer<string?>.Create((a, b) => sortPlan.CompareCodes(a, b)))
             .ThenBy(m => m.ItemId)
             .Select(m =>
             {
@@ -501,14 +513,16 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         var (generalId, factoryId) = await ResolveCompanyWarehouseIdsAsync(ct);
         var accounting = await GetAccountingSummaryAsync(dateFrom, dateTo, ct);
         var projectSummary = await GetProjectXntSummaryAsync(dateFrom, dateTo, null, null, ct);
-        return BuildCompanyTotalRows(accounting, projectSummary, generalId, factoryId);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return BuildCompanyTotalRows(accounting, projectSummary, generalId, factoryId, sortPlan);
     }
 
     private static List<WmsCompanyTotalRowDto> BuildCompanyTotalRows(
         WmsAccountingSummaryReportDto summary,
         IReadOnlyList<WmsProjectXntSummaryRowDto> projectSummary,
         string generalId,
-        string factoryId)
+        string factoryId,
+        MaterialSortOrderPlan? sortPlan = null)
     {
         var buckets = new Dictionary<string, CompanyTotalAccumulator>(StringComparer.OrdinalIgnoreCase);
 
@@ -558,10 +572,11 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
             acc.ProjectValue += row.ClosingValue;
         }
 
+        var activeSortPlan = sortPlan ?? MaterialSortOrderPlan.Empty;
         return buckets.Values
             .Select(b => b.ToRow())
             .Where(r => r.GeneralQty != 0m || r.ProjectQty != 0m || r.FactoryQty != 0m || r.TotalQty != 0m)
-            .OrderBy(r => r.MaterialCode, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(r => r.MaterialCode, Comparer<string?>.Create((a, b) => activeSortPlan.CompareCodes(a, b)))
             .ToList();
     }
 

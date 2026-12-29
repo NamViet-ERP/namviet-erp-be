@@ -28,9 +28,11 @@ public class MaterialsController(
     WarehouseDbContext db,
     IMaterialImportExcelService materialExcel,
     ICurrentUser? currentUser = null,
-    IMaterialCodeRenameService? renameService = null) : ControllerBase
+    IMaterialCodeRenameService? renameService = null,
+    IMaterialSortOrderService? materialSortOrder = null) : ControllerBase
 {
     private IMaterialCodeRenameService RenameService => renameService ?? new MaterialCodeRenameService(db);
+    private IMaterialSortOrderService SortOrderService => materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
 
     private sealed record FilteredMaterialsQueryResult(
         IQueryable<Material>? Query,
@@ -130,10 +132,11 @@ public class MaterialsController(
 
         var query = filterResult.Query;
         var allCategories = filterResult.AllCategories;
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
 
         if (all)
         {
-            var allMaterials = await query.OrderBy(m => m.MaterialCode).ToListAsync(ct);
+            var allMaterials = sortPlan.Sort(await query.ToListAsync(ct), m => m.MaterialCode);
             var catLookup = allCategories is not null
                 ? allCategories.ToDictionary(c => c.Id)
                 : await LoadCategoryLookupAsync(allMaterials.Select(m => m.CategoryId), ct);
@@ -141,11 +144,11 @@ public class MaterialsController(
             return Ok(PagedResult<MaterialDto>.Create(allDtos, allDtos.Count, 1, Math.Max(1, allDtos.Count)));
         }
 
-        var total = await query.CountAsync(ct);
-        var materials = await query
-            .OrderBy(m => m.MaterialCode)
+        var sortedMaterials = sortPlan.Sort(await query.ToListAsync(ct), m => m.MaterialCode);
+        var total = sortedMaterials.Count;
+        var materials = sortedMaterials
             .Skip((page - 1) * pageSize).Take(pageSize)
-            .ToListAsync(ct);
+            .ToList();
 
         var categoryById = allCategories is not null
             ? allCategories.ToDictionary(c => c.Id)
@@ -181,9 +184,8 @@ public class MaterialsController(
         }
         else
         {
-            var materials = await filterResult.Query
-                .OrderBy(m => m.MaterialCode)
-                .ToListAsync(ct);
+            var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+            var materials = sortPlan.Sort(await filterResult.Query.ToListAsync(ct), m => m.MaterialCode);
             var categoryById = filterResult.AllCategories is not null
                 ? filterResult.AllCategories.ToDictionary(c => c.Id)
                 : await LoadCategoryLookupAsync(materials.Select(m => m.CategoryId), ct);

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
@@ -68,9 +69,11 @@ public sealed partial class PurchasePlanService(
     IActivityEventWriter activity,
     IValidator<CreatePurchasePlanRequest> createValidator,
     IValidator<UpdatePurchasePlanRequest> updateValidator,
-    IInventoryDomainService? inventory = null) : IPurchasePlanService
+    IInventoryDomainService? inventory = null,
+    IMaterialSortOrderService? materialSortOrder = null) : IPurchasePlanService
 {
     private IInventoryDomainService Inventory => inventory ?? new InventoryDomainService(db);
+    private IMaterialSortOrderService SortOrderService => materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
 
     public async Task<PurchasePlanPagedResponse> ListAsync(
         int page,
@@ -348,7 +351,9 @@ public sealed partial class PurchasePlanService(
             || await db.WarehouseTransactions.AsNoTracking().AnyAsync(t => t.PurchasePlanCode == code, ct)
             || await db.PurchasePlans.AsNoTracking().AnyAsync(p => p.SupersedesPlanCode == code || p.RemadeFromCode == code, ct);
 
-        return PurchasingMapper.ToPlanDetailDto(plan, paid, pendingByLineId, posByLineId, relatedOrders, isUsed) with
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+
+        return PurchasingMapper.ToPlanDetailDto(plan, paid, pendingByLineId, posByLineId, relatedOrders, isUsed, sortPlan) with
         {
             Revisions = revisions,
         };

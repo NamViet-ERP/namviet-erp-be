@@ -20,10 +20,14 @@ public class StockController(
     WarehouseDbContext db,
     IInventoryDomainService inventory,
     ICurrentUser currentUser,
-    IOpeningStockImportService? openingStockService = null) : ControllerBase
+    IOpeningStockImportService? openingStockService = null,
+    IMaterialSortOrderService? materialSortOrder = null) : ControllerBase
 {
     private IOpeningStockImportService OpeningStock =>
         openingStockService ?? new OpeningStockImportService(db, inventory, currentUser);
+
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
 
     [HttpGet("matrix")]
     [RequirePermission("wms.stock.view:all")]
@@ -182,7 +186,8 @@ public class StockController(
                 factoryValue));
         }
 
-        return Ok(rows);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return Ok(sortPlan.Sort(rows, r => r.MaterialCode));
     }
 
     [HttpGet("warehouse/{warehouseId}")]
@@ -201,7 +206,8 @@ public class StockController(
             select new WarehouseStockItemDto(wi.MaterialCode, m.MaterialName, m.Unit, wi.Qty)
         ).ToListAsync(ct);
 
-        return Ok(items);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return Ok(sortPlan.Sort(items, x => x.MaterialCode));
     }
 
     [HttpGet("/api/warehouse/stock/company-availability")]
@@ -260,19 +266,20 @@ public class StockController(
         var generalKey = generalId.Trim().ToUpperInvariant();
         var factoryKey = factoryId.Trim().ToUpperInvariant();
 
-        var result = byMaterial.Values
-            .Select(x =>
-            {
-                var matKey = x.Code.ToUpperInvariant();
-                var genHold = holdingLookup.GetValueOrDefault((generalKey, matKey));
-                var facHold = holdingLookup.GetValueOrDefault((factoryKey, matKey));
-                return new CompanyStockAvailabilityDto(
-                    x.Code,
-                    Math.Max(0m, x.GeneralQty - genHold),
-                    Math.Max(0m, x.FactoryQty - facHold));
-            })
-            .OrderBy(x => x.MaterialCode, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        var result = sortPlan.Sort(
+            byMaterial.Values
+                .Select(x =>
+                {
+                    var matKey = x.Code.ToUpperInvariant();
+                    var genHold = holdingLookup.GetValueOrDefault((generalKey, matKey));
+                    var facHold = holdingLookup.GetValueOrDefault((factoryKey, matKey));
+                    return new CompanyStockAvailabilityDto(
+                        x.Code,
+                        Math.Max(0m, x.GeneralQty - genHold),
+                        Math.Max(0m, x.FactoryQty - facHold));
+                }),
+            x => x.MaterialCode);
 
         return Ok(result);
     }

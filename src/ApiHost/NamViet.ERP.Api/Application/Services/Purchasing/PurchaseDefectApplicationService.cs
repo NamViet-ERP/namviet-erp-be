@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Services.Storage;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -46,22 +48,29 @@ public sealed partial class PurchaseDefectApplicationService(
     ICurrentUser currentUser,
     IFileStorage fileStorage,
     IInventoryDomainService inventory,
-    IActivityEventWriter? activity = null) : IPurchaseDefectApplicationService
+    IActivityEventWriter? activity = null,
+    IMaterialSortOrderService? materialSortOrder = null) : IPurchaseDefectApplicationService
 {
     public const string PoItemNotePrefix = PurchaseOrderReceiptService.PoItemNotePrefix;
+
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
 
     public async Task<List<PurchaseDefectDto>> ListAsync(CancellationToken ct = default)
     {
         var rows = await DefectQuery()
             .OrderByDescending(d => d.CreatedAt)
             .ToListAsync(ct);
-        return rows.Select(ToDto).ToList();
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return rows.Select(d => ToDto(d, sortPlan)).ToList();
     }
 
     public async Task<PurchaseDefectDto?> GetByIdAsync(string id, CancellationToken ct = default)
     {
         var d = await FindAsync(id, ct);
-        return d is null ? null : ToDto(d);
+        if (d is null) return null;
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToDto(d, sortPlan);
     }
 
     public async Task<IReadOnlyList<PoDefectEligiblePurchaseOrderDto>> ListEligiblePurchaseOrdersAsync(
@@ -138,6 +147,10 @@ public sealed partial class PurchaseDefectApplicationService(
             })
             .Where(l => l.Available > 0)
             .ToList();
+
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        if (sortPlan.HasActiveRules)
+            lines = sortPlan.Sort(lines, l => l.MaterialCode);
 
         return new PoDefectPreviewDto(
             PoCode: order.Code,
@@ -216,7 +229,8 @@ public sealed partial class PurchaseDefectApplicationService(
         db.PurchaseDefects.Add(defect);
         await db.SaveChangesAsync(ct);
         await WriteDefectCreatedActivityAsync(defect.TicketCode, ct);
-        return ToDto(await FindAsync(ticket, ct) ?? defect);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToDto(await FindAsync(ticket, ct) ?? defect, sortPlan);
     }
 
     public async Task<StockDefectPreviewDto> PreviewFromStockAsync(string projectCode, CancellationToken ct = default)
@@ -256,6 +270,10 @@ public sealed partial class PurchaseDefectApplicationService(
             .Where(l => l.Available > 0)
             .OrderBy(l => l.Name)
             .ToList();
+
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        if (sortPlan.HasActiveRules)
+            lines = sortPlan.Sort(lines, l => l.MaterialCode);
 
         return new StockDefectPreviewDto(ProjectCode: code, Lines: lines);
     }
@@ -346,7 +364,8 @@ public sealed partial class PurchaseDefectApplicationService(
         db.PurchaseDefects.Add(defect);
         await db.SaveChangesAsync(ct);
         await WriteDefectCreatedActivityAsync(defect.TicketCode, ct);
-        return ToDto(await FindAsync(ticket, ct) ?? defect);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToDto(await FindAsync(ticket, ct) ?? defect, sortPlan);
     }
 
     public async Task<PurchaseDefectAttachmentDto?> UploadAttachmentAsync(
@@ -465,32 +484,40 @@ public sealed partial class PurchaseDefectApplicationService(
             .Include(d => d.Attachments)
             .FirstOrDefaultAsync(d => d.TicketCode == id || d.Id.ToString() == id, ct);
 
-    private static PurchaseDefectDto ToDto(PurchaseDefect d) => new(
-        Id: d.TicketCode,
-        TicketCode: d.TicketCode,
-        SourceType: string.IsNullOrWhiteSpace(d.SourceType) ? PurchaseDefectSourceTypes.Po : d.SourceType,
-        PoCode: d.PoCode,
-        PlanCode: d.PlanCode,
-        ProjectCode: d.ProjectCode,
-        SupplierName: d.SupplierName,
-        Status: d.Status,
-        ProcessingPhase: d.ResolveProcessingPhase(),
-        Reason: d.Reason,
-        Note: d.Note,
-        CauseSource: d.CauseSource,
-        SupplierFeedback: d.SupplierFeedback,
-        HandlingMethod: d.HandlingMethod,
-        CreatedByName: d.CreatedByName,
-        CreatedAt: d.CreatedAt,
-        ApprovedByName: d.ApprovedByName,
-        ApprovedAt: d.ApprovedAt,
-        ProcessedByName: d.ProcessedByName,
-        ProcessedAt: d.ProcessedAt,
-        Items: d.Items.OrderBy(i => i.Id).Select(i => new PurchaseDefectItemDto(
-            i.Id, i.PoItemId, i.MaterialCode, i.Name, i.Unit, i.Quantity, i.LineReason)).ToList(),
-        Attachments: d.Attachments.OrderBy(a => a.UploadedAt).Select(a => new PurchaseDefectAttachmentDto(
-            a.Id, a.Kind, a.FileName, a.StorageKey, a.UploadedAt)).ToList(),
-        ImportTicketCode: d.ImportTicketCode);
+    private static PurchaseDefectDto ToDto(PurchaseDefect d, MaterialSortOrderPlan? sortPlan = null)
+    {
+        var orderedItems = d.Items.OrderBy(i => i.Id).ToList();
+        var displayItems = sortPlan is { HasActiveRules: true }
+            ? sortPlan.Sort(orderedItems, i => i.MaterialCode)
+            : orderedItems;
+
+        return new(
+            Id: d.TicketCode,
+            TicketCode: d.TicketCode,
+            SourceType: string.IsNullOrWhiteSpace(d.SourceType) ? PurchaseDefectSourceTypes.Po : d.SourceType,
+            PoCode: d.PoCode,
+            PlanCode: d.PlanCode,
+            ProjectCode: d.ProjectCode,
+            SupplierName: d.SupplierName,
+            Status: d.Status,
+            ProcessingPhase: d.ResolveProcessingPhase(),
+            Reason: d.Reason,
+            Note: d.Note,
+            CauseSource: d.CauseSource,
+            SupplierFeedback: d.SupplierFeedback,
+            HandlingMethod: d.HandlingMethod,
+            CreatedByName: d.CreatedByName,
+            CreatedAt: d.CreatedAt,
+            ApprovedByName: d.ApprovedByName,
+            ApprovedAt: d.ApprovedAt,
+            ProcessedByName: d.ProcessedByName,
+            ProcessedAt: d.ProcessedAt,
+            Items: displayItems.Select(i => new PurchaseDefectItemDto(
+                i.Id, i.PoItemId, i.MaterialCode, i.Name, i.Unit, i.Quantity, i.LineReason)).ToList(),
+            Attachments: d.Attachments.OrderBy(a => a.UploadedAt).Select(a => new PurchaseDefectAttachmentDto(
+                a.Id, a.Kind, a.FileName, a.StorageKey, a.UploadedAt)).ToList(),
+            ImportTicketCode: d.ImportTicketCode);
+    }
 
     private static string NormalizeAttachmentKind(string kind)
     {

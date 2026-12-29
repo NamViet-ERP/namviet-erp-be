@@ -144,7 +144,8 @@ public sealed partial class PurchaseDefectApplicationService
         d.Status = PurchaseDefectStatuses.Pending;
         d.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        return ToDto(d);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToDto(d, sortPlan);
     }
 
     public async Task<PurchaseDefectDto?> ApproveAsync(string id, CancellationToken ct = default)
@@ -172,7 +173,8 @@ public sealed partial class PurchaseDefectApplicationService
         d.UpdatedAt = DateTime.UtcNow;
 
         await db.SaveChangesAsync(ct);
-        return ToDto(d);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToDto(d, sortPlan);
     }
 
     public async Task<PurchaseDefectDto?> UnapproveAsync(string id, CancellationToken ct = default)
@@ -200,7 +202,8 @@ public sealed partial class PurchaseDefectApplicationService
 
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
-        return ToDto(d);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToDto(d, sortPlan);
     }
 
     public async Task<PurchaseDefectDto?> UpdateReasonAsync(string id, string? reason, CancellationToken ct = default)
@@ -213,7 +216,8 @@ public sealed partial class PurchaseDefectApplicationService
         d.Reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
         d.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        return ToDto(d);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToDto(d, sortPlan);
     }
 
     public async Task<PurchaseDefectDto?> UpdateItemsAsync(
@@ -260,7 +264,8 @@ public sealed partial class PurchaseDefectApplicationService
 
         d.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        return ToDto(d);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToDto(d, sortPlan);
     }
 
     public async Task<PurchaseDefectDto?> CancelAsync(string id, CancellationToken ct = default)
@@ -273,7 +278,8 @@ public sealed partial class PurchaseDefectApplicationService
         d.Status = PurchaseDefectStatuses.Rejected;
         d.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        return ToDto(d);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToDto(d, sortPlan);
     }
 
     public async Task<PurchaseDefectDto?> UpdateProcessingAsync(
@@ -307,7 +313,8 @@ public sealed partial class PurchaseDefectApplicationService
 
         d.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        return ToDto(d);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToDto(d, sortPlan);
     }
 
     private async Task ApplyPoDefectApprovalAsync(PurchaseDefect d, CancellationToken ct)

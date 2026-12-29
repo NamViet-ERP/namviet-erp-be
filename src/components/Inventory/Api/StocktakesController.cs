@@ -28,9 +28,11 @@ public class StocktakesController(
     ProjectWarehouseAccessService projectAccess,
     IStocktakeApplicationService stocktakes,
     IInventoryDomainService? inventory = null,
-    IActivityEventWriter? activity = null) : ControllerBase
+    IActivityEventWriter? activity = null,
+    IMaterialSortOrderService? materialSortOrder = null) : ControllerBase
 {
     private IInventoryDomainService Inventory => inventory ?? new InventoryDomainService(db);
+    private IMaterialSortOrderService SortOrderService => materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
     /// <summary>Duyệt / hủy / đóng-mở băng là hành động vòng đời - cần quyền duyệt (Admin bypass như PermissionAuthorizationHandler).</summary>
     private bool CanApproveStocktakes =>
         currentUser.IsInRole(RolePermissionTemplates.AdminRole)
@@ -45,7 +47,8 @@ public class StocktakesController(
             .Where(s => s.DeletedAt == null)
             .OrderByDescending(s => s.CreatedAt)
             .ToListAsync(ct);
-        return Ok(items.Select(WmsMapper.ToStocktake).ToList());
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return Ok(items.Select(s => WmsMapper.ToStocktake(s, sortPlan)).ToList());
     }
 
     [HttpGet("{id}")]
@@ -54,7 +57,8 @@ public class StocktakesController(
     {
         var s = await FindAsync(id, ct);
         if (s is null) return NotFound();
-        return Ok(WmsMapper.ToStocktake(s));
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return Ok(WmsMapper.ToStocktake(s, sortPlan));
     }
 
     [HttpPost]
@@ -187,7 +191,8 @@ public class StocktakesController(
                 EntityCode: s.VoucherCode), ct);
         }
 
-        return Ok(WmsMapper.ToStocktake(s));
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return Ok(WmsMapper.ToStocktake(s, sortPlan));
     }
 
     [HttpPut("{id}")]
@@ -326,7 +331,8 @@ public class StocktakesController(
 
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
-        return Ok(WmsMapper.ToStocktake(s));
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return Ok(WmsMapper.ToStocktake(s, sortPlan));
     }
 
     [HttpPost("{id}/approve")]

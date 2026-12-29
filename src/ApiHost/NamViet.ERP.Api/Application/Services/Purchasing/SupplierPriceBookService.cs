@@ -3,6 +3,7 @@ using System.Text.Json;
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -90,8 +91,11 @@ public interface ISupplierPriceBookService
 
 public sealed class SupplierPriceBookService(
     WarehouseDbContext db,
-    ICurrentUser currentUser) : ISupplierPriceBookService
+    ICurrentUser currentUser,
+    IMaterialSortOrderService? materialSortOrder = null) : ISupplierPriceBookService
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
     public static readonly SupplierPriceBookSettingsDto DefaultSettings = new();
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private const string ApprovePermission = "purchasing.supplier_price_book.approve";
@@ -119,12 +123,13 @@ public sealed class SupplierPriceBookService(
             query = query.Where(x => matCodes.Contains(x.MaterialCode));
         }
 
-        var rows = await query
-            .OrderBy(x => x.MaterialCode)
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        var rows = (await query.ToListAsync(ct))
+            .OrderBy(x => x.MaterialCode, Comparer<string?>.Create((a, b) => sortPlan.CompareCodes(a, b)))
             .ThenBy(x => x.SupplierName)
             .ThenByDescending(x => x.ValidFrom)
             .ThenByDescending(x => x.CreatedAt)
-            .ToListAsync(ct);
+            .ToList();
 
         var q = VietnameseTextSearch.Fold(search);
         if (q.Length > 0)

@@ -1,4 +1,5 @@
 using NamViet.ERP.Api.Application.Dtos.Wms;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
@@ -114,9 +115,12 @@ public static class WmsMapper
             ? Math.Round(lineAmount * vatPercent / 100m, 2, MidpointRounding.AwayFromZero)
             : 0m;
 
-    public static ImportDto ToImport(WarehouseTransaction t)
+    public static ImportDto ToImport(WarehouseTransaction t, MaterialSortOrderPlan? sortPlan = null)
     {
-        var items = t.Items.Select(i =>
+        var sourceItems = sortPlan is { HasActiveRules: true }
+            ? sortPlan.Sort(t.Items, i => i.MaterialCode)
+            : t.Items.ToList();
+        var items = sourceItems.Select(i =>
         {
             var lineAmount = ComputeTransactionLineAmount(i.Quantity, i.UnitPrice, i.KgPerUnit);
             var vatAmount = ComputeTransactionLineVatAmount(lineAmount, i.VatPercent);
@@ -180,11 +184,18 @@ public static class WmsMapper
     }
 
     public static ExportDto ToExport(
-        WarehouseTransaction t, string? warehouseName = null, string? projectName = null) =>
-        new(t.Id.ToString(), t.TicketCode, FormatDate(t.CreatedAt),
+        WarehouseTransaction t,
+        string? warehouseName = null,
+        string? projectName = null,
+        MaterialSortOrderPlan? sortPlan = null)
+    {
+        var sourceItems = sortPlan is { HasActiveRules: true }
+            ? sortPlan.Sort(t.Items, i => i.MaterialCode)
+            : t.Items.ToList();
+        return new(t.Id.ToString(), t.TicketCode, FormatDate(t.CreatedAt),
             t.SoCode ?? "", t.Customer ?? "",
             t.WarehouseId ?? "", warehouseName ?? projectName ?? "",
-            t.Items.Select(i => new ExportItemDto(
+            sourceItems.Select(i => new ExportItemDto(
                 i.MaterialCode, i.MaterialCode,
                 TransactionItemHelper.ResolveName(i),
                 i.Quantity, TransactionItemHelper.ResolveUnit(i),
@@ -196,16 +207,21 @@ public static class WmsMapper
             FormatCreatedAt(t.CreatedAt),
             t.IsDirectProcurement,
             t.LinkedTicketCode);
+    }
 
     public static TransferDto ToTransfer(
         WarehouseTransaction t,
         string? fromName = null,
         string? toName = null,
         string? projectName = null,
-        string? toProjectName = null)
+        string? toProjectName = null,
+        MaterialSortOrderPlan? sortPlan = null)
     {
         var hasTargetProject = IsCrossProjectTransferEntity(t) || IsCompanyWarehouseToProjectEntity(t);
-        var items = t.Items.Select(i => new TransferItemDto(
+        var sourceItems = sortPlan is { HasActiveRules: true }
+            ? sortPlan.Sort(t.Items, i => i.MaterialCode)
+            : t.Items.ToList();
+        var items = sourceItems.Select(i => new TransferItemDto(
             i.MaterialCode,
             i.MaterialCode,
             TransactionItemHelper.ResolveName(i),
@@ -250,12 +266,17 @@ public static class WmsMapper
         string sourceExportId,
         string sourceExportCode,
         string? projectName = null,
-        List<ImportAttachmentDto>? attachments = null) =>
-        new(t.Id.ToString(), t.TicketCode, FormatDate(t.CreatedAt),
+        List<ImportAttachmentDto>? attachments = null,
+        MaterialSortOrderPlan? sortPlan = null)
+    {
+        var sourceItems = sortPlan is { HasActiveRules: true }
+            ? sortPlan.Sort(t.Items, i => i.MaterialCode)
+            : t.Items.ToList();
+        return new(t.Id.ToString(), t.TicketCode, FormatDate(t.CreatedAt),
             sourceExportId, sourceExportCode,
             t.ProjectCode ?? t.BeneficiaryProjectCode,
             projectName,
-            t.Items.Select(i => new ExportReturnItemDto(
+            sourceItems.Select(i => new ExportReturnItemDto(
                 i.MaterialCode, i.MaterialCode,
                 TransactionItemHelper.ResolveName(i),
                 i.Quantity, TransactionItemHelper.ResolveUnit(i))).ToList(),
@@ -263,6 +284,7 @@ public static class WmsMapper
             t.CreatedByName, t.Notes ?? "", t.ApprovedByName, FormatApprovedAt(t.ApprovedAt),
             FormatCreatedAt(t.CreatedAt),
             attachments);
+    }
 
     private static bool IsCrossProjectTransferEntity(WarehouseTransaction t) =>
         !string.IsNullOrWhiteSpace(t.ProjectCode)
@@ -274,18 +296,28 @@ public static class WmsMapper
         && !string.IsNullOrWhiteSpace(t.FromWarehouseId)
         && !string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode);
 
-    public static StocktakeDto ToStocktake(Stocktake s) =>
-        new(s.Id, s.VoucherCode, FormatDate(s.VoucherDate), s.CreatedByName, s.Status,
+    public static StocktakeDto ToStocktake(Stocktake s, MaterialSortOrderPlan? sortPlan = null)
+    {
+        var sourceItems = sortPlan is { HasActiveRules: true }
+            ? sortPlan.Sort(s.Items, i => i.MaterialCode)
+            : s.Items.ToList();
+        return new(s.Id, s.VoucherCode, FormatDate(s.VoucherDate), s.CreatedByName, s.Status,
             s.WarehouseId, s.WarehouseName, s.Condition, s.IsFrozen, s.Note,
-            s.Items.Select(i => new StocktakeItemDto(
+            sourceItems.Select(i => new StocktakeItemDto(
                 i.MaterialCode, i.Sku, i.Name, i.SystemQty, i.ActualQty, i.Diff, i.Reason)).ToList());
+    }
 
-    public static ConversionDto ToConversion(Conversion c) =>
-        new(c.Id, c.VoucherCode, FormatDate(c.VoucherDate), c.FromWarehouseId, c.FromWarehouseName,
+    public static ConversionDto ToConversion(Conversion c, MaterialSortOrderPlan? sortPlan = null)
+    {
+        var sourceItems = sortPlan is { HasActiveRules: true }
+            ? sortPlan.Sort(c.Items, i => i.MaterialCode)
+            : c.Items.ToList();
+        return new(c.Id, c.VoucherCode, FormatDate(c.VoucherDate), c.FromWarehouseId, c.FromWarehouseName,
             c.FromType, c.ToWarehouseId, c.ToWarehouseName, c.ToType,
-            c.Items.Select(i => new ConversionItemDto(
+            sourceItems.Select(i => new ConversionItemDto(
                 i.MaterialCode, i.Sku, i.Name, i.Qty, i.Unit, i.Reason)).ToList(),
             c.Status, c.CreatedByName, c.ApprovedByName, c.Note);
+    }
 
     public static LendingLogDto ToLendingLog(ProjectMaterialLoan l) =>
         new(l.LoanCode, l.LoanCode, FormatDate(l.LoanDate),

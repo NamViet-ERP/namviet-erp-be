@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Modules.Identity.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -51,8 +52,11 @@ public sealed partial class PurchaseEstimateService(
     ICurrentUser currentUser,
     IPurchasePlanCodeGenerator planCodes,
     IPurchasePlanService plans,
-    IActivityEventWriter? activity = null) : IPurchaseEstimateService
+    IActivityEventWriter? activity = null,
+    IMaterialSortOrderService? materialSortOrder = null) : IPurchaseEstimateService
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
     private static readonly (int Level, string Name)[] ApprovalTemplate =
     [
         (1, "Trưởng dự án"),

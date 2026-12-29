@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.SharedKernel.Common;
 
@@ -24,7 +25,8 @@ public sealed partial class PurchaseOrderService
             .OrderByDescending(r => r.RevisionNumber)
             .ToListAsync(ct);
 
-        return rows.Select(ToRevisionDto).ToList();
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return rows.Select(r => ToRevisionDto(r, sortPlan)).ToList();
     }
 
     public async Task<PurchaseOrderRevisionDto?> CreateRevisionAsync(
@@ -122,7 +124,8 @@ public sealed partial class PurchaseOrderService
             EntityType: "purchase_order",
             EntityCode: order.Code), ct);
 
-        return ToRevisionDto(draft);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToRevisionDto(draft, sortPlan);
     }
 
     public async Task<PurchaseOrderRevisionDto?> UpdateRevisionAsync(
@@ -181,7 +184,8 @@ public sealed partial class PurchaseOrderService
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
 
-        return ToRevisionDto(revision);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToRevisionDto(revision, sortPlan);
     }
 
     public async Task<PurchaseOrderRevisionDto?> SubmitRevisionAsync(
@@ -229,7 +233,8 @@ public sealed partial class PurchaseOrderService
             EntityType: "purchase_order",
             EntityCode: trimmed), ct);
 
-        return ToRevisionDto(revision);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToRevisionDto(revision, sortPlan);
     }
 
     public async Task<PurchaseOrderRevisionDto?> ApproveRevisionL1Async(
@@ -264,7 +269,8 @@ public sealed partial class PurchaseOrderService
             EntityType: "purchase_order",
             EntityCode: trimmed), ct);
 
-        return ToRevisionDto(revision);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToRevisionDto(revision, sortPlan);
     }
 
     public async Task<PurchaseOrderRevisionDto?> ApproveRevisionL2Async(
@@ -498,7 +504,8 @@ public sealed partial class PurchaseOrderService
             EntityType: "purchase_order",
             EntityCode: order.Code), ct);
 
-        return ToRevisionDto(revision);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToRevisionDto(revision, sortPlan);
     }
 
     public async Task<PurchaseOrderRevisionDto?> RejectRevisionAsync(
@@ -536,7 +543,8 @@ public sealed partial class PurchaseOrderService
             EntityType: "purchase_order",
             EntityCode: trimmed), ct);
 
-        return ToRevisionDto(revision);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToRevisionDto(revision, sortPlan);
     }
 
     public async Task<bool> DeleteRevisionAsync(
@@ -920,9 +928,19 @@ public sealed partial class PurchaseOrderService
         }
     }
 
-    private static PurchaseOrderRevisionDto ToRevisionDto(PurchaseOrderRevision r)
+    private static PurchaseOrderRevisionDto ToRevisionDto(
+        PurchaseOrderRevision r,
+        MaterialSortOrderPlan? sortPlan = null)
     {
         var lines = DeserializeRevisionLines(r.LinesJson);
+        if (sortPlan is { HasActiveRules: true })
+        {
+            lines = sortPlan.Sort(
+                lines,
+                l => l.MaterialCode ?? l.Sku,
+                l => MaterialSortOrderPlan.IsNonMaterialLine(null, l.MaterialCode ?? l.Sku));
+        }
+
         var vatAmount = Math.Round(
             lines
                 .Where(l => !string.Equals(l.ChangeType, PurchaseOrderRevisionChangeTypes.Removed, StringComparison.OrdinalIgnoreCase))

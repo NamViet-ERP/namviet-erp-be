@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Services.Storage;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
@@ -24,11 +25,14 @@ public sealed partial class PurchaseOrderService(
     IValidator<CreatePurchaseOrderRequest> createValidator,
     IValidator<UpdatePurchaseOrderRequest> updateValidator,
     IInventoryDomainService? inventory = null,
-    IPoInstallmentSettingsService? installmentSettings = null) : IPurchaseOrderService
+    IPoInstallmentSettingsService? installmentSettings = null,
+    IMaterialSortOrderService? materialSortOrder = null) : IPurchaseOrderService
 {
     private IInventoryDomainService Inventory => inventory ?? new InventoryDomainService(db);
     private IPoInstallmentSettingsService InstallmentSettings =>
         installmentSettings ?? new PoInstallmentSettingsService(db, currentUser);
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
 
     public async Task<PurchaseOrderPagedResponse> ListAsync(
         int page,
@@ -110,7 +114,8 @@ public sealed partial class PurchaseOrderService(
 
         await ReconcilePoPaymentStatusIfMismatchedAsync(order, ct);
 
-        return PurchasingMapper.ToOrderDetailDto(order);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return PurchasingMapper.ToOrderDetailDto(order, sortPlan);
     }
 
     private async Task ReconcilePoPaymentStatusIfMismatchedAsync(PurchaseOrder order, CancellationToken ct)

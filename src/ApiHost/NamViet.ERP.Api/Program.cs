@@ -187,6 +187,7 @@ builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPurc
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.ISupplierPriceBookService, NamViet.ERP.Api.Application.Services.Purchasing.SupplierPriceBookService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPriceBookMarkupSettingsService, NamViet.ERP.Api.Application.Services.Purchasing.PriceBookMarkupSettingsService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPoInstallmentSettingsService, NamViet.ERP.Api.Application.Services.Purchasing.PoInstallmentSettingsService>();
+builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Wms.IMaterialSortOrderService, NamViet.ERP.Api.Application.Services.Wms.MaterialSortOrderService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPurchasePaymentDocTypeService, NamViet.ERP.Api.Application.Services.Purchasing.PurchasePaymentDocTypeService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPurchaseOrderReceiptService, NamViet.ERP.Api.Application.Services.Purchasing.PurchaseOrderReceiptService>();
 builder.Services.AddScoped<NamViet.ERP.Api.Application.Services.Purchasing.IPurchaseDefectApplicationService, NamViet.ERP.Api.Application.Services.Purchasing.PurchaseDefectApplicationService>();

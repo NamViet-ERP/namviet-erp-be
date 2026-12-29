@@ -31,6 +31,10 @@ public sealed partial class PurchaseEstimateService
                     l.Id, l.MaterialCode, l.MaterialName, l.CategoryName, l.Unit, l.OldQty, l.NewQty, l.EstimateUnitPrice))
                 .ToListAsync(ct);
 
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        if (sortPlan.HasActiveRules && lines.Count > 0)
+            lines = sortPlan.Sort(lines, l => l.MaterialCode);
+
         var proposals = await db.PurchaseEstimateProposals.AsNoTracking()
             .Where(p => p.EstimateId == header.Id)
             .OrderBy(p => p.Name)
@@ -68,6 +72,10 @@ public sealed partial class PurchaseEstimateService
                 .Select(l => new PublicPurchaseEstimateLineDto(
                     l.MaterialCode, l.MaterialName, l.CategoryName, l.Unit, l.NewQty))
                 .ToListAsync(ct);
+
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        if (sortPlan.HasActiveRules && lines.Count > 0)
+            lines = sortPlan.Sort(lines, l => l.MaterialCode);
         var proposals = await db.PurchaseEstimateProposals.AsNoTracking()
             .Where(p => p.EstimateId == header.Id)
             .Select(p => new PurchaseEstimateProposalDto(p.Id, p.Name, p.Spec, p.Unit, p.Qty, p.Note))

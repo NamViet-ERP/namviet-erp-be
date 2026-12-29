@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -32,8 +33,11 @@ public interface IPurchasePriceBookService
 
 public sealed class PurchasePriceBookService(
     WarehouseDbContext db,
-    ICurrentUser currentUser) : IPurchasePriceBookService
+    ICurrentUser currentUser,
+    IMaterialSortOrderService? materialSortOrder = null) : IPurchasePriceBookService
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
     public async Task<IReadOnlyList<PriceBookItemDto>> ListItemsAsync(
         string? search, int? categoryId, DateOnly? fromDate, DateOnly? toDate, CancellationToken ct = default)
     {
@@ -52,10 +56,11 @@ public sealed class PurchasePriceBookService(
                 || VietnameseTextSearch.Fold(m.MaterialName).Contains(q));
         }
 
-        var materials = await materialsQuery
-            .OrderBy(m => m.MaterialCode)
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        var materials = sortPlan
+            .Sort(await materialsQuery.ToListAsync(ct), m => m.MaterialCode)
             .Take(500)
-            .ToListAsync(ct);
+            .ToList();
         var cats = await db.MaterialCategories.AsNoTracking().ToDictionaryAsync(c => c.Id, ct);
         var codes = materials.Select(m => m.MaterialCode).ToList();
         var history = await LoadPoHistoryAsync(codes, ct);
@@ -115,11 +120,15 @@ public sealed class PurchasePriceBookService(
         var cat = await db.MaterialCategories.AsNoTracking().FirstOrDefaultAsync(c => c.Id == categoryId, ct)
             ?? throw new PurchasingConflictException("Nhóm hàng không tồn tại.");
         var categoryIds = await DescendantCategoryIdsAsync(categoryId, ct);
-        var materials = await db.Materials.AsNoTracking()
-            .Where(m => m.IsActive && categoryIds.Contains(m.CategoryId))
-            .OrderBy(m => m.MaterialCode)
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        var materials = sortPlan
+            .Sort(
+                await db.Materials.AsNoTracking()
+                    .Where(m => m.IsActive && categoryIds.Contains(m.CategoryId))
+                    .ToListAsync(ct),
+                m => m.MaterialCode)
             .Take(80)
-            .ToListAsync(ct);
+            .ToList();
         var codes = materials.Select(m => m.MaterialCode).ToList();
         var histMap = await LoadPoHistoryAsync(codes, ct);
         var quotes = codes.Count == 0
@@ -207,7 +216,8 @@ public sealed class PurchasePriceBookService(
             .ToList();
         var histMap = await LoadPoHistoryAsync(latest.Select(s => s.MaterialCode).Distinct().ToList(), ct);
 
-        return latest.Select(s =>
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        var marginRows = latest.Select(s =>
         {
             histMap.TryGetValue(s.MaterialCode, out var hist);
             var purchase = (hist ?? []).Where(IsPurchaseKind).ToList();
@@ -222,7 +232,8 @@ public sealed class PurchasePriceBookService(
                 s.MaterialCode, s.MaterialName, s.ProjectCode, s.SellPrice, s.EffectiveDate,
                 avg, latestPo, margin, pct,
                 sells.Count(x => x.MaterialCode == s.MaterialCode));
-        }).ToList();
+        });
+        return sortPlan.Sort(marginRows, r => r.MaterialCode);
     }
 
     public async Task<PurchaseSellPriceDto> UpsertSellPriceAsync(
@@ -282,7 +293,8 @@ public sealed class PurchasePriceBookService(
             .ToList();
         var histMap = await LoadPoHistoryAsync(latest.Select(s => s.MaterialCode).Distinct().ToList(), ct);
 
-        return latest.Select(s =>
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        var estimateRows = latest.Select(s =>
         {
             histMap.TryGetValue(s.MaterialCode, out var hist);
             var purchase = (hist ?? []).Where(h => h.Kind == "po").ToList();
@@ -296,7 +308,8 @@ public sealed class PurchasePriceBookService(
                 s.MaterialCode, s.MaterialName, s.ProjectCode, s.EstimatePrice, s.EffectiveDate,
                 latestPo, diff, diffPct, marginPct,
                 rows.Count(x => x.MaterialCode == s.MaterialCode));
-        }).ToList();
+        });
+        return sortPlan.Sort(estimateRows, r => r.MaterialCode);
     }
 
     public async Task<PurchaseItemEstimatePriceDto> UpsertEstimatePriceAsync(

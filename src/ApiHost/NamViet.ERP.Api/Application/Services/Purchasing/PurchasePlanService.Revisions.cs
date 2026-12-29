@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.SupplierEvaluation;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
@@ -35,6 +36,8 @@ public sealed partial class PurchasePlanService
             .OrderBy(r => r.RevisionNumber)
             .ToList();
 
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+
         return rows.Select(r =>
         {
             var prevApproved = approvedByNumber
@@ -43,7 +46,7 @@ public sealed partial class PurchasePlanService
             var baselineLines = prevApproved is not null
                 ? DeserializePlanRevisionLines(prevApproved.LinesJson)
                 : (r.RevisionNumber == 1 ? DeserializePlanRevisionLines(r.LinesJson) : BuildPlanBaselineLines(plan.Lines));
-            return ToPlanRevisionDto(r, baselineLines, liveById);
+            return ToPlanRevisionDto(r, baselineLines, liveById, sortPlan);
         }).ToList();
     }
 
@@ -141,7 +144,8 @@ public sealed partial class PurchasePlanService
             EntityType: "purchase_plan",
             EntityCode: plan.Code), ct);
 
-        return ToPlanRevisionDto(draft, baselineLines, plan.Lines.ToDictionary(l => l.Id));
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToPlanRevisionDto(draft, baselineLines, plan.Lines.ToDictionary(l => l.Id), sortPlan);
     }
 
     public async Task<PurchasePlanRevisionDto?> UpdateRevisionAsync(
@@ -192,7 +196,8 @@ public sealed partial class PurchasePlanService
         if (tx is not null) await tx.CommitAsync(ct);
 
         var baselineLines = BuildPlanBaselineLines(plan.Lines);
-        return ToPlanRevisionDto(revision, baselineLines, plan.Lines.ToDictionary(l => l.Id));
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToPlanRevisionDto(revision, baselineLines, plan.Lines.ToDictionary(l => l.Id), sortPlan);
     }
 
     public async Task<PurchasePlanRevisionDto?> SubmitRevisionAsync(
@@ -254,7 +259,8 @@ public sealed partial class PurchasePlanService
             EntityType: "purchase_plan",
             EntityCode: trimmed), ct);
 
-        return ToPlanRevisionDto(revision, BuildPlanBaselineLines(plan.Lines), plan.Lines.ToDictionary(l => l.Id));
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToPlanRevisionDto(revision, BuildPlanBaselineLines(plan.Lines), plan.Lines.ToDictionary(l => l.Id), sortPlan);
     }
 
     public async Task<PurchasePlanRevisionDto?> ApproveRevisionL1Async(
@@ -294,7 +300,8 @@ public sealed partial class PurchasePlanService
             EntityType: "purchase_plan",
             EntityCode: trimmed), ct);
 
-        return ToPlanRevisionDto(revision, BuildPlanBaselineLines(plan.Lines), plan.Lines.ToDictionary(l => l.Id));
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToPlanRevisionDto(revision, BuildPlanBaselineLines(plan.Lines), plan.Lines.ToDictionary(l => l.Id), sortPlan);
     }
 
     public async Task<PurchasePlanRevisionDto?> ApproveRevisionL2Async(
@@ -577,7 +584,8 @@ public sealed partial class PurchasePlanService
             EntityType: "purchase_plan",
             EntityCode: plan.Code), ct);
 
-        return ToPlanRevisionDto(revision, baselineLines, plan.Lines.ToDictionary(l => l.Id));
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToPlanRevisionDto(revision, baselineLines, plan.Lines.ToDictionary(l => l.Id), sortPlan);
     }
 
     public async Task<PurchasePlanRevisionDto?> RejectRevisionAsync(
@@ -620,7 +628,8 @@ public sealed partial class PurchasePlanService
             EntityType: "purchase_plan",
             EntityCode: trimmed), ct);
 
-        return ToPlanRevisionDto(revision, BuildPlanBaselineLines(plan.Lines), plan.Lines.ToDictionary(l => l.Id));
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return ToPlanRevisionDto(revision, BuildPlanBaselineLines(plan.Lines), plan.Lines.ToDictionary(l => l.Id), sortPlan);
     }
 
     public async Task<bool> DeleteRevisionAsync(
@@ -1133,7 +1142,8 @@ public sealed partial class PurchasePlanService
     private static PurchasePlanRevisionDto ToPlanRevisionDto(
         PurchasePlanRevision r,
         IReadOnlyList<PurchasePlanRevisionLineDto> baselineLines,
-        IReadOnlyDictionary<int, PurchasePlanLine> liveById)
+        IReadOnlyDictionary<int, PurchasePlanLine> liveById,
+        MaterialSortOrderPlan? sortPlan = null)
     {
         var rawLines = DeserializePlanRevisionLines(r.LinesJson);
         var enrichedLines = rawLines.Select(l =>
@@ -1151,6 +1161,17 @@ public sealed partial class PurchasePlanService
             }
             return l;
         }).ToList();
+
+        if (sortPlan is { HasActiveRules: true })
+        {
+            enrichedLines = sortPlan
+                .Sort(
+                    enrichedLines,
+                    l => l.MaterialCode,
+                    l => MaterialSortOrderPlan.IsNonMaterialLine(l.LineType, l.MaterialCode))
+                .Select((l, idx) => l with { LineNo = idx + 1 })
+                .ToList();
+        }
 
         var diffs = ComputePlanRevisionDiff(baselineLines, enrichedLines);
 

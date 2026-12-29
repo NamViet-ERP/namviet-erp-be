@@ -1,4 +1,5 @@
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using System.Text.Json;
 using NamViet.ERP.SharedKernel.Time;
@@ -43,49 +44,65 @@ public static class PurchasingMapper
         IReadOnlyDictionary<int, decimal>? pendingOrderedByLineId = null,
         IReadOnlyDictionary<int, List<PurchasePlanLinePoDto>>? posByLineId = null,
         IReadOnlyList<PurchasePlanRelatedPoDto>? relatedOrders = null,
-        bool isUsed = false) => new(
-        plan.Code,
-        plan.ProjectCode,
-        plan.Project?.ProjectName,
-        plan.CreatedAt,
-        plan.UpdatedAt,
-        plan.BudgetTotal,
-        plan.ProposalTotal,
-        plan.PurchaseTotal,
-        paidTotal ?? plan.PaidTotal,
-        plan.Status,
-        plan.Kind,
-        plan.Note,
-        plan.CreatedByName,
-        plan.Lines
-            .OrderBy(l => l.LineNo)
-            .Select(l => ToPlanLineDto(
-                l,
-                pendingOrderedByLineId != null && pendingOrderedByLineId.TryGetValue(l.Id, out var pending)
-                    ? Math.Max(0m, l.Quantity - l.OrderedQty - l.FactoryIssuedQty - l.GeneralIssuedQty - pending)
-                    : l.RemainingOrderableQty,
-                posByLineId != null && posByLineId.TryGetValue(l.Id, out var pos) ? pos : null))
-            .ToList(),
-        plan.SubmittedAt,
-        plan.L1ApprovedByName,
-        plan.L1ApprovedAt,
-        plan.L2ApprovedByName,
-        plan.L2ApprovedAt,
-        plan.RejectedByName,
-        plan.RejectedAt,
-        plan.RejectReason,
-        plan.RemadeFromCode,
-        plan.RemadeToCode,
-        relatedOrders?.ToList(),
-        plan.RevisionNumber,
-        plan.RootPlanCode,
-        plan.SupersedesPlanCode,
-        plan.SupersededByPlanCode,
-        plan.IsLatestRevision,
-        TargetScope: plan.TargetScope,
-        TargetWarehouseId: plan.TargetWarehouseId,
-        IsUsed: isUsed,
-        CurrentRevisionNumber: plan.CurrentRevisionNumber > 0 ? plan.CurrentRevisionNumber : 1);
+        bool isUsed = false,
+        MaterialSortOrderPlan? sortPlan = null)
+    {
+        var orderedLines = plan.Lines.OrderBy(l => l.LineNo).ToList();
+        var shouldReorder = sortPlan is { HasActiveRules: true };
+        var displayLines = shouldReorder
+            ? sortPlan!.Sort(
+                orderedLines,
+                l => l.MaterialCode,
+                l => MaterialSortOrderPlan.IsNonMaterialLine(l.LineType, l.MaterialCode))
+            : orderedLines;
+
+        return new(
+            plan.Code,
+            plan.ProjectCode,
+            plan.Project?.ProjectName,
+            plan.CreatedAt,
+            plan.UpdatedAt,
+            plan.BudgetTotal,
+            plan.ProposalTotal,
+            plan.PurchaseTotal,
+            paidTotal ?? plan.PaidTotal,
+            plan.Status,
+            plan.Kind,
+            plan.Note,
+            plan.CreatedByName,
+            displayLines
+                .Select((l, idx) =>
+                {
+                    var dto = ToPlanLineDto(
+                        l,
+                        pendingOrderedByLineId != null && pendingOrderedByLineId.TryGetValue(l.Id, out var pending)
+                            ? Math.Max(0m, l.Quantity - l.OrderedQty - l.FactoryIssuedQty - l.GeneralIssuedQty - pending)
+                            : l.RemainingOrderableQty,
+                        posByLineId != null && posByLineId.TryGetValue(l.Id, out var pos) ? pos : null);
+                    return shouldReorder ? dto with { LineNo = idx + 1 } : dto;
+                })
+                .ToList(),
+            plan.SubmittedAt,
+            plan.L1ApprovedByName,
+            plan.L1ApprovedAt,
+            plan.L2ApprovedByName,
+            plan.L2ApprovedAt,
+            plan.RejectedByName,
+            plan.RejectedAt,
+            plan.RejectReason,
+            plan.RemadeFromCode,
+            plan.RemadeToCode,
+            relatedOrders?.ToList(),
+            plan.RevisionNumber,
+            plan.RootPlanCode,
+            plan.SupersedesPlanCode,
+            plan.SupersededByPlanCode,
+            plan.IsLatestRevision,
+            TargetScope: plan.TargetScope,
+            TargetWarehouseId: plan.TargetWarehouseId,
+            IsUsed: isUsed,
+            CurrentRevisionNumber: plan.CurrentRevisionNumber > 0 ? plan.CurrentRevisionNumber : 1);
+    }
 
     public static PurchasePlanLineDto ToPlanLineDto(PurchasePlanLine line) =>
         ToPlanLineDto(line, line.RemainingOrderableQty);
@@ -194,8 +211,18 @@ public static class PurchasingMapper
             totalAfterVat);
     }
 
-    public static PurchaseOrderDetailDto ToOrderDetailDto(PurchaseOrder order)
+    public static PurchaseOrderDetailDto ToOrderDetailDto(
+        PurchaseOrder order,
+        MaterialSortOrderPlan? sortPlan = null)
     {
+        var orderedItems = order.Items.OrderBy(i => i.Id).ToList();
+        var displayItems = sortPlan is { HasActiveRules: true }
+            ? sortPlan.Sort(
+                orderedItems,
+                i => i.MaterialCode,
+                i => MaterialSortOrderPlan.IsNonMaterialLine(i.PlanLine?.LineType, i.MaterialCode))
+            : orderedItems;
+
         var (planTotal, varianceAmount, variancePercent) = ComputeOrderPriceComparison(order);
         var vatAmount = ComputeOrderVatAmount(order.Items);
         var totalAfterVat = Math.Round(order.TotalAmount + vatAmount, 2);
@@ -223,7 +250,7 @@ public static class PurchasingMapper
             order.PlacedByName,
             order.PlacedAt,
             order.CreatedByName,
-            order.Items.Select(ToOrderLineDto).ToList(),
+            displayItems.Select(ToOrderLineDto).ToList(),
             order.Installments
                 .OrderBy(i => i.StageNumber)
                 .Select(ToInstallmentDto)

@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Services.Wms;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.SharedKernel.Time;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Modules.Warehouse.Domain;
@@ -65,8 +67,11 @@ public interface IPurchaseOrderReceiptService
 
 public sealed class PurchaseOrderReceiptService(
     WarehouseDbContext db,
-    IPurchaseWarrantyService warranties) : IPurchaseOrderReceiptService
+    IPurchaseWarrantyService warranties,
+    IMaterialSortOrderService? materialSortOrder = null) : IPurchaseOrderReceiptService
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db);
     public const string PoItemNotePrefix = "poItem:";
 
     public static bool IsActualReceipt(WarehouseTransaction import) =>
@@ -165,6 +170,10 @@ public sealed class PurchaseOrderReceiptService(
                     VatPercent: line.VatPercent);
             })
             .ToList();
+
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        if (sortPlan.HasActiveRules)
+            lines = sortPlan.Sort(lines, l => l.MaterialCode);
 
         return new PoImportPreviewDto(
             PoCode: order.Code,
@@ -275,6 +284,10 @@ public sealed class PurchaseOrderReceiptService(
         if (importItems.Count == 0)
             throw new PurchasingConflictException(
                 "PO đã nhập đủ (phiếu thực tế / đang chờ duyệt) - không còn SL để tạo phiếu nhập.");
+
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        if (sortPlan.HasActiveRules)
+            importItems = sortPlan.Sort(importItems, i => i.Sku);
 
         var isFactoryPo = string.Equals(order.TargetScope, PurchaseTargetScopes.Factory, StringComparison.OrdinalIgnoreCase);
         var warehouseId = isFactoryPo

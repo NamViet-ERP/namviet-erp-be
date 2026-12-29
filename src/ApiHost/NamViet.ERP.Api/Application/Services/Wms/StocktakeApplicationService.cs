@@ -16,8 +16,11 @@ public interface IStocktakeApplicationService
 
 public sealed class StocktakeApplicationService(
     WarehouseDbContext db,
-    IInventoryDomainService inventory) : IStocktakeApplicationService
+    IInventoryDomainService inventory,
+    IMaterialSortOrderService? materialSortOrder = null) : IStocktakeApplicationService
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db);
     public async Task<StocktakeDto?> ApproveAsync(string id, CancellationToken ct = default)
     {
         await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
@@ -120,7 +123,8 @@ public sealed class StocktakeApplicationService(
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
 
-        return WmsMapper.ToStocktake(stocktake);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToStocktake(stocktake, sortPlan);
     }
 
     public async Task<StocktakeDto?> UnapproveAsync(string id, CancellationToken ct = default)
@@ -166,6 +170,7 @@ public sealed class StocktakeApplicationService(
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
 
-        return WmsMapper.ToStocktake(stocktake);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToStocktake(stocktake, sortPlan);
     }
 }

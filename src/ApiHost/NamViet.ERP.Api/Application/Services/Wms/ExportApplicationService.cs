@@ -33,8 +33,12 @@ public sealed class ExportApplicationService(
     ICurrentUser currentUser,
     IWmsCatalogQueryService catalog,
     IImportApplicationService imports,
-    IActivityEventWriter? activity = null) : IExportApplicationService
+    IActivityEventWriter? activity = null,
+    IMaterialSortOrderService? materialSortOrder = null) : IExportApplicationService
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
+
     public async Task<List<ExportDto>> ListAsync(DateOnly? dateFrom = null, DateOnly? dateTo = null, CancellationToken ct = default)
     {
         await inventory.HealPendingDirectExportsAsync(ct);
@@ -44,6 +48,7 @@ public sealed class ExportApplicationService(
             .ToListAsync(ct);
         var warehouseNames = await GetWarehouseNamesAsync(items, ct);
         var projectNames = await GetProjectNamesAsync(items, ct);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
         return items.Select(t =>
         {
             var projectCode = t.ProjectCode ?? t.BeneficiaryProjectCode;
@@ -51,7 +56,7 @@ public sealed class ExportApplicationService(
             var warehouseName = !string.IsNullOrEmpty(t.WarehouseId)
                 ? warehouseNames.GetValueOrDefault(t.WarehouseId)
                 : projectName;
-            return WmsMapper.ToExport(t, warehouseName, projectName);
+            return WmsMapper.ToExport(t, warehouseName, projectName, sortPlan);
         }).ToList();
     }
 
@@ -61,7 +66,8 @@ public sealed class ExportApplicationService(
         if (t is null) return null;
         var warehouseName = await ResolveWarehouseNameAsync(t, ct);
         var projectName = await ResolveProjectNameAsync(t, ct);
-        return WmsMapper.ToExport(t, warehouseName, projectName);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToExport(t, warehouseName, projectName, sortPlan);
     }
 
     public async Task<ExportDto> CreateAsync(CreateExportDto dto, CancellationToken ct = default)
@@ -113,7 +119,8 @@ public sealed class ExportApplicationService(
                 await db.Entry(item).Reference(i => i.Material).LoadAsync(ct);
 
             var projectName = await ResolveProjectNameAsync(transaction, ct);
-            return WmsMapper.ToExport(transaction, projectName, projectName);
+            var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+            return WmsMapper.ToExport(transaction, projectName, projectName, sortPlan);
         }, ct: ct);
 
         if (activity is not null)
@@ -180,7 +187,8 @@ public sealed class ExportApplicationService(
         await tx.CommitAsync(ct);
 
         var projectName = await ResolveProjectNameAsync(t, ct);
-        return WmsMapper.ToExport(t, projectName, projectName);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToExport(t, projectName, projectName, sortPlan);
     }
 
     public async Task<ExportDto?> ApproveAsync(string id, CancellationToken ct = default)
@@ -203,7 +211,8 @@ public sealed class ExportApplicationService(
             t = await FindExportAsync(id, ct);
             if (t is null) return null;
             var directProjectName = await ResolveProjectNameAsync(t, ct);
-            return WmsMapper.ToExport(t, directProjectName, directProjectName);
+            var directSortPlan = await SortOrderService.GetSortPlanAsync(ct);
+            return WmsMapper.ToExport(t, directProjectName, directProjectName, directSortPlan);
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -237,7 +246,8 @@ public sealed class ExportApplicationService(
         await tx.CommitAsync(ct);
 
         var projectName = await ResolveProjectNameAsync(t, ct);
-        return WmsMapper.ToExport(t, projectName, projectName);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToExport(t, projectName, projectName, sortPlan);
     }
 
     public async Task<ExportDto?> UnapproveAsync(string id, CancellationToken ct = default)
@@ -272,7 +282,8 @@ public sealed class ExportApplicationService(
         if (tx is not null) await tx.CommitAsync(ct);
 
         var projectName = await ResolveProjectNameAsync(t, ct);
-        return WmsMapper.ToExport(t, projectName, projectName);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToExport(t, projectName, projectName, sortPlan);
     }
 
     public async Task<ExportDto?> SubmitAsync(string id, CancellationToken ct = default)
@@ -292,7 +303,8 @@ public sealed class ExportApplicationService(
         await db.SaveChangesAsync(ct);
 
         var projectName = await ResolveProjectNameAsync(t, ct);
-        return WmsMapper.ToExport(t, projectName, projectName);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return WmsMapper.ToExport(t, projectName, projectName, sortPlan);
     }
 
     public Task<bool> DeleteAsync(string id, CancellationToken ct = default) =>

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Api.Application.Services.Shared;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
@@ -38,8 +39,12 @@ public sealed class ExportReturnApplicationService(
     IStocktakeFreezeGuard stocktakeFreeze,
     ICurrentUser currentUser,
     NamViet.ERP.Api.Services.Storage.IFileStorage fileStorage,
-    IActivityEventWriter? activity = null) : IExportReturnApplicationService
+    IActivityEventWriter? activity = null,
+    IMaterialSortOrderService? materialSortOrder = null) : IExportReturnApplicationService
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
+
     private static readonly ApprovalStatus[] ActiveReturnStatuses =
     [
         ApprovalStatus.Draft,
@@ -56,7 +61,8 @@ public sealed class ExportReturnApplicationService(
             .ToListAsync(ct);
         var projectNames = await GetProjectNamesAsync(items, ct);
         var sourceExports = await GetSourceExportsAsync(items, ct);
-        return items.Select(t => MapReturn(t, projectNames, sourceExports)).ToList();
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return items.Select(t => MapReturn(t, projectNames, sourceExports, sortPlan)).ToList();
     }
 
     public async Task<ExportReturnDto?> GetByIdAsync(string id, CancellationToken ct = default)
@@ -65,7 +71,8 @@ public sealed class ExportReturnApplicationService(
         if (t is null) return null;
         var projectNames = await GetProjectNamesAsync([t], ct);
         var sourceExports = await GetSourceExportsAsync([t], ct);
-        return MapReturn(t, projectNames, sourceExports);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return MapReturn(t, projectNames, sourceExports, sortPlan);
     }
 
     public async Task<List<ExportReturnableExportDto>> ListReturnableExportsAsync(
@@ -141,7 +148,7 @@ public sealed class ExportReturnApplicationService(
         if (lines.Count == 0)
             throw new DomainRuleException("Phiếu xuất đã được hoàn trả đủ — không còn vật tư để trả.");
 
-        return lines.Select(line => new ExportReturnableLineDto(
+        var result = lines.Select(line => new ExportReturnableLineDto(
             line.MaterialCode,
             line.MaterialCode,
             ResolveMaterialName(export, line.MaterialCode),
@@ -149,6 +156,11 @@ public sealed class ExportReturnApplicationService(
             line.ExportedQty,
             line.ReturnedQty,
             line.RemainingQty)).ToList();
+
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return sortPlan.HasActiveRules
+            ? sortPlan.Sort(result, l => l.Sku)
+            : result;
     }
 
     public async Task<ExportReturnDto> CreateAsync(CreateExportReturnDto dto, CancellationToken ct = default)
@@ -703,13 +715,15 @@ public sealed class ExportReturnApplicationService(
     {
         var projectNames = await GetProjectNamesAsync([t], ct);
         var sourceExports = await GetSourceExportsAsync([t], ct);
-        return MapReturn(t, projectNames, sourceExports);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return MapReturn(t, projectNames, sourceExports, sortPlan);
     }
 
     private static ExportReturnDto MapReturn(
         WarehouseTransaction t,
         Dictionary<string, string> projectNames,
-        Dictionary<string, WarehouseTransaction> sourceExports)
+        Dictionary<string, WarehouseTransaction> sourceExports,
+        MaterialSortOrderPlan? sortPlan = null)
     {
         var projectCode = t.ProjectCode ?? t.BeneficiaryProjectCode;
         var projectName = projectCode != null ? projectNames.GetValueOrDefault(projectCode) : null;
@@ -730,7 +744,8 @@ public sealed class ExportReturnApplicationService(
                     a.FileName,
                     a.StorageKey,
                     WmsMapper.FormatCreatedAt(a.UploadedAt)))
-                .ToList());
+                .ToList(),
+            sortPlan);
     }
 
     private async Task<Dictionary<string, string>> GetProjectNamesAsync(

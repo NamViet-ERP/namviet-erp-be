@@ -3,6 +3,7 @@ using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.Modules.Warehouse.Application.Helpers;
 using NamViet.ERP.Modules.Warehouse.Domain;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
@@ -31,8 +32,12 @@ public sealed class TransferApplicationService(
     IInventoryDomainService inventory,
     IStocktakeFreezeGuard stocktakeFreeze,
     ICurrentUser currentUser,
-    IActivityEventWriter? activity = null) : ITransferApplicationService
+    IActivityEventWriter? activity = null,
+    IMaterialSortOrderService? materialSortOrder = null) : ITransferApplicationService
 {
+    private IMaterialSortOrderService SortOrderService =>
+        materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
+
     public async Task<List<TransferDto>> ListAsync(DateOnly? dateFrom = null, DateOnly? dateTo = null, CancellationToken ct = default)
     {
         var items = await Query()
@@ -41,7 +46,8 @@ public sealed class TransferApplicationService(
             .ToListAsync(ct);
         var warehouseNames = await GetWarehouseNamesAsync(items, ct);
         var projectNames = await GetProjectNamesAsync(items, ct);
-        return items.Select(t => MapTransfer(t, warehouseNames, projectNames)).ToList();
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return items.Select(t => MapTransfer(t, warehouseNames, projectNames, sortPlan)).ToList();
     }
 
     public async Task<TransferDto?> GetByIdAsync(string id, CancellationToken ct = default)
@@ -50,7 +56,8 @@ public sealed class TransferApplicationService(
         if (t is null) return null;
         var warehouseNames = await GetWarehouseNamesAsync([t], ct);
         var projectNames = await GetProjectNamesAsync([t], ct);
-        return MapTransfer(t, warehouseNames, projectNames);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
+        return MapTransfer(t, warehouseNames, projectNames, sortPlan);
     }
 
     public async Task<TransferDto> CreateAsync(CreateTransferDto dto, CancellationToken ct = default)
@@ -473,6 +480,7 @@ public sealed class TransferApplicationService(
         var factoryId = await inventory.GetFactoryWarehouseIdAsync(ct);
         var generalId = await inventory.GetGeneralWarehouseIdAsync(ct);
         var projectName = await ResolveProjectNameAsync(t.ProjectCode, ct);
+        var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
 
         if (IsFactoryToProject(t, factoryId))
         {
@@ -481,36 +489,37 @@ public sealed class TransferApplicationService(
             var toLabel = t.IsFactoryDirectIssue
                 ? $"{toProjectName ?? t.BeneficiaryProjectCode} (Xuất thẳng)"
                 : (toProjectName ?? t.BeneficiaryProjectCode);
-            return WmsMapper.ToTransfer(t, fromName: fromFactoryName, toName: toLabel, toProjectName: toProjectName);
+            return WmsMapper.ToTransfer(t, fromName: fromFactoryName, toName: toLabel, toProjectName: toProjectName, sortPlan: sortPlan);
         }
 
         if (IsGeneralToProject(t, generalId))
         {
             var fromGeneralName = await ResolveWarehouseNameAsync(generalId, ct) ?? "Kho tồn";
             var toProjectName = await ResolveProjectNameAsync(t.BeneficiaryProjectCode, ct);
-            return WmsMapper.ToTransfer(t, fromName: fromGeneralName, toName: toProjectName ?? t.BeneficiaryProjectCode, toProjectName: toProjectName);
+            return WmsMapper.ToTransfer(t, fromName: fromGeneralName, toName: toProjectName ?? t.BeneficiaryProjectCode, toProjectName: toProjectName, sortPlan: sortPlan);
         }
 
         if (IsCrossProjectTransfer(t))
         {
             var toProjectName = await ResolveProjectNameAsync(t.BeneficiaryProjectCode, ct);
-            return WmsMapper.ToTransfer(t, projectName: projectName, toName: toProjectName, toProjectName: toProjectName);
+            return WmsMapper.ToTransfer(t, projectName: projectName, toName: toProjectName, toProjectName: toProjectName, sortPlan: sortPlan);
         }
 
         if (IsReturnToFactory(t, factoryId))
         {
             var factoryName = await ResolveWarehouseNameAsync(factoryId, ct) ?? "Kho vật tư phụ";
-            return WmsMapper.ToTransfer(t, toName: factoryName, projectName: projectName);
+            return WmsMapper.ToTransfer(t, toName: factoryName, projectName: projectName, sortPlan: sortPlan);
         }
 
         var generalName = await ResolveGeneralWarehouseNameAsync(ct) ?? "Kho tồn";
-        return WmsMapper.ToTransfer(t, toName: generalName, projectName: projectName);
+        return WmsMapper.ToTransfer(t, toName: generalName, projectName: projectName, sortPlan: sortPlan);
     }
 
     private static TransferDto MapTransfer(
         WarehouseTransaction t,
         Dictionary<string, string> warehouseNames,
-        Dictionary<string, string> projectNames)
+        Dictionary<string, string> projectNames,
+        MaterialSortOrderPlan? sortPlan = null)
     {
         var projectName = t.ProjectCode != null ? projectNames.GetValueOrDefault(t.ProjectCode) : null;
         if (string.IsNullOrWhiteSpace(t.ProjectCode)
@@ -522,7 +531,7 @@ public sealed class TransferApplicationService(
             var toLabel = t.IsFactoryDirectIssue
                 ? $"{toProjectName ?? t.BeneficiaryProjectCode} (Xuất thẳng)"
                 : (toProjectName ?? t.BeneficiaryProjectCode);
-            return WmsMapper.ToTransfer(t, fromName: fromName, toName: toLabel, toProjectName: toProjectName);
+            return WmsMapper.ToTransfer(t, fromName: fromName, toName: toLabel, toProjectName: toProjectName, sortPlan: sortPlan);
         }
 
         if (IsCrossProjectTransfer(t))
@@ -530,13 +539,13 @@ public sealed class TransferApplicationService(
             var toProjectName = t.BeneficiaryProjectCode != null
                 ? projectNames.GetValueOrDefault(t.BeneficiaryProjectCode)
                 : null;
-            return WmsMapper.ToTransfer(t, projectName: projectName, toName: toProjectName, toProjectName: toProjectName);
+            return WmsMapper.ToTransfer(t, projectName: projectName, toName: toProjectName, toProjectName: toProjectName, sortPlan: sortPlan);
         }
 
         var toName = !string.IsNullOrEmpty(t.ToWarehouseId)
             ? warehouseNames.GetValueOrDefault(t.ToWarehouseId)
             : null;
-        return WmsMapper.ToTransfer(t, toName: toName, projectName: projectName);
+        return WmsMapper.ToTransfer(t, toName: toName, projectName: projectName, sortPlan: sortPlan);
     }
 
     private IQueryable<WarehouseTransaction> Query() =>
