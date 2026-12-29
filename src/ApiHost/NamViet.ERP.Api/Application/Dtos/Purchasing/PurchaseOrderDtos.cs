@@ -39,7 +39,9 @@ public record PurchaseOrderDto(
     decimal PlanTotalAmount = 0m,
     decimal PriceVarianceAmount = 0m,
     decimal? PriceVariancePercent = null,
-    int CurrentRevisionNumber = 1);
+    int CurrentRevisionNumber = 1,
+    decimal VatAmount = 0m,
+    decimal TotalAfterVat = 0m);
 
 public record PurchaseOrderDetailDto(
     string Code,
@@ -82,7 +84,9 @@ public record PurchaseOrderDetailDto(
     decimal PlanTotalAmount = 0m,
     decimal PriceVarianceAmount = 0m,
     decimal? PriceVariancePercent = null,
-    int CurrentRevisionNumber = 1);
+    int CurrentRevisionNumber = 1,
+    decimal VatAmount = 0m,
+    decimal TotalAfterVat = 0m);
 
 public record PurchaseOrderLineDto(
     int Id,
@@ -111,7 +115,10 @@ public record PurchaseOrderLineDto(
     decimal? BudgetUnitPrice = null,
     decimal PriceVarianceAmount = 0m,
     decimal? KgPerUnit = null,
-    decimal? PlanKgPerUnit = null);
+    decimal? PlanKgPerUnit = null,
+    decimal VatPercent = 0m,
+    decimal VatAmount = 0m,
+    decimal TotalAfterVat = 0m);
 
 public record AcceptServiceLineRequest(int PoItemId, decimal AcceptedQty);
 
@@ -143,7 +150,8 @@ public record CreatePurchaseOrderLineRequest(
     string? Note,
     int WarrantyMonths = 0,
     string? WarrantyAnchorType = null,
-    decimal? KgPerUnit = null);
+    decimal? KgPerUnit = null,
+    decimal VatPercent = 0m);
 
 public record UpdatePurchaseOrderRequest(
     string? Note,
@@ -225,7 +233,11 @@ public record PurchaseOrderRevisionLineDto(
     decimal? PrevOrdered,
     decimal? PrevPoPrice,
     decimal? PrevLineAmount,
-    string ChangeType);
+    string ChangeType,
+    decimal VatPercent = 0m,
+    decimal VatAmount = 0m,
+    decimal TotalAfterVat = 0m,
+    decimal? PrevVatPercent = null);
 
 public record PurchaseOrderRevisionDto(
     int Id,
@@ -252,7 +264,9 @@ public record PurchaseOrderRevisionDto(
     string? RejectedByName,
     DateTime? RejectedAt,
     string? RejectReason,
-    DateTime UpdatedAt);
+    DateTime UpdatedAt,
+    decimal VatAmount = 0m,
+    decimal TotalAfterVat = 0m);
 
 public record CreatePurchaseOrderRevisionRequest(string? Reason = null);
 
@@ -265,7 +279,8 @@ public record UpdatePurchaseOrderRevisionLineRequest(
     string? Note,
     int WarrantyMonths = 0,
     string WarrantyAnchorType = "delivery",
-    decimal? KgPerUnit = null);
+    decimal? KgPerUnit = null,
+    decimal VatPercent = 0m);
 
 public record UpdatePurchaseOrderRevisionRequest(
     string? Reason,

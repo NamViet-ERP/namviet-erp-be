@@ -91,6 +91,7 @@ public class PurchaseOrderItem
     public string? Spec { get; set; }
     public decimal EstPrice { get; set; }
     public decimal PoPrice { get; set; }
+    public decimal VatPercent { get; set; }
     public decimal Ordered { get; set; }
     public decimal Received { get; set; }
     /// <summary>SL đã ghi nhận hàng lỗi (phiếu HL đã duyệt).</summary>

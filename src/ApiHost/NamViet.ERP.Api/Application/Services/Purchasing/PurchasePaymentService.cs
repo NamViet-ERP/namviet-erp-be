@@ -91,6 +91,7 @@ public sealed class PurchasePaymentService(
 
         var code = poCode.Trim();
         var order = await db.PurchaseOrders.AsNoTracking()
+            .Include(o => o.Items)
             .Include(o => o.Installments)
                 .ThenInclude(i => i.Documents)
             .FirstOrDefaultAsync(o => o.Code == code, ct);
@@ -102,6 +103,29 @@ public sealed class PurchasePaymentService(
             return null;
 
         var preVat = StageAmount(order.TotalAmount, next.Percent);
+        var orderedItems = order.Items.OrderBy(i => i.Id).ToList();
+        var defaultVatLines = orderedItems.Select(item =>
+        {
+            var itemTotal = PurchasingMapper.ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
+            var linePreVat = Math.Round(itemTotal * next.Percent / 100m, 2);
+            var lineVat = Math.Round(linePreVat * item.VatPercent / 100m, 2);
+            return new PurchasePaymentVatLineDto(item.Id, item.Name, linePreVat, item.VatPercent, lineVat);
+        }).ToList();
+
+        decimal defaultVatAmount = 0m;
+        decimal? defaultVatPercent = null;
+        if (orderedItems.Any(i => i.VatPercent > 0m))
+        {
+            defaultVatAmount = Math.Round(defaultVatLines.Sum(l => l.VatAmount), 2);
+            var distinctRates = orderedItems
+                .Where(i => i.Ordered > 0m)
+                .Select(i => i.VatPercent)
+                .Distinct()
+                .ToList();
+            if (distinctRates.Count == 1)
+                defaultVatPercent = distinctRates[0];
+        }
+
         return new PurchasePaymentNextStageDto(
             order.Code,
             next.StageNumber,
@@ -110,7 +134,10 @@ public sealed class PurchasePaymentService(
             preVat,
             order.TotalAmount,
             GetMissingRequiredDocs(next),
-            PreVatAmount: preVat);
+            PreVatAmount: preVat,
+            VatPercent: defaultVatPercent,
+            VatAmount: defaultVatAmount,
+            DefaultVatLines: orderedItems.Count > 0 ? defaultVatLines : null);
     }
 
     public async Task<PurchasePaymentDto> CreateFromPoAsync(
@@ -161,6 +188,7 @@ public sealed class PurchasePaymentService(
         var (vatAmount, vatLines, maxPoVatAllowed) = ComputeVatAndLimit(order, effectiveVatBasePercent, request);
         var amount = Math.Round(preVat + vatAmount, 2);
         var vatLinesJson = vatLines is { Count: > 0 } ? JsonSerializer.Serialize(vatLines) : null;
+        var effectiveHeaderVatPercent = ResolveHeaderVatPercent(order, request);
 
         return await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
         {
@@ -200,7 +228,7 @@ public sealed class PurchasePaymentService(
                 SupplierNameSnapshot = reloadedOrder.SupplierNameSnapshot ?? reloadedOrder.Supplier?.SupplierName,
                 InvoiceNo = string.IsNullOrWhiteSpace(request.InvoiceNo) ? null : request.InvoiceNo.Trim(),
                 PreVatAmount = preVat,
-                VatPercent = request.VatPercent.HasValue ? Math.Round(request.VatPercent.Value, 2) : null,
+                VatPercent = effectiveHeaderVatPercent,
                 VatAmount = vatAmount,
                 VatScope = vatScope,
                 VatBasePercent = Math.Round(effectiveVatBasePercent, 2),
@@ -434,6 +462,25 @@ public sealed class PurchasePaymentService(
         };
     }
 
+    private static decimal? ResolveHeaderVatPercent(PurchaseOrder order, CreatePurchasePaymentRequest request)
+    {
+        if (request.VatPercent.HasValue)
+            return Math.Round(request.VatPercent.Value, 2);
+
+        if (request.VatLines is null && request.VatAmount is null && order.Items.Any(i => i.VatPercent > 0m))
+        {
+            var distinctRates = order.Items
+                .Where(i => i.Ordered > 0m)
+                .Select(i => i.VatPercent)
+                .Distinct()
+                .ToList();
+            if (distinctRates.Count == 1)
+                return distinctRates[0];
+        }
+
+        return null;
+    }
+
     private static (decimal VatAmount, List<PurchasePaymentVatLineDto>? VatLines, decimal MaxPoVatAllowed) ComputeVatAndLimit(
         PurchaseOrder order,
         decimal effectiveVatBasePercent,
@@ -462,7 +509,10 @@ public sealed class PurchasePaymentService(
                 lineReqByItemId.TryGetValue(item.Id, out var lineReq);
                 var itemTotal = PurchasingMapper.ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
                 var baseAmount = Math.Round(itemTotal * effectiveVatBasePercent / 100m, 2);
-                var effectiveRate = lineReq?.VatRate ?? request.VatPercent ?? 0m;
+                var effectiveRate = lineReq?.VatRate ?? (item.VatPercent > 0m ? item.VatPercent : (request.VatPercent ?? 0m));
+                var dtoVatRate = lineReq is not null
+                    ? lineReq.VatRate
+                    : (item.VatPercent > 0m ? item.VatPercent : (decimal?)null);
                 var lineVat = lineReq?.VatAmount.HasValue == true
                     ? Math.Round(lineReq.VatAmount.Value, 2)
                     : Math.Round(baseAmount * effectiveRate / 100m, 2);
@@ -471,7 +521,7 @@ public sealed class PurchasePaymentService(
                     item.Id,
                     item.Name,
                     baseAmount,
-                    lineReq?.VatRate,
+                    dtoVatRate,
                     lineVat));
             }
 
@@ -492,12 +542,42 @@ public sealed class PurchasePaymentService(
             var maxPoVatAllowed = order.Items.Sum(item =>
             {
                 lineReqByItemId.TryGetValue(item.Id, out var lr);
-                var rate = lr?.VatRate ?? request.VatPercent ?? 0m;
+                var rate = Math.Max(item.VatPercent, Math.Max(10m, lr?.VatRate ?? request.VatPercent ?? 0m));
                 var itemTotal = PurchasingMapper.ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
                 return Math.Round(itemTotal * rate / 100m, 2);
             }) + 1000m;
 
             return (vatAmount, vatLines, maxPoVatAllowed);
+        }
+
+        if (request.VatLines is null
+            && request.VatPercent is null
+            && request.VatAmount is null
+            && order.Items.Any(i => i.VatPercent > 0m))
+        {
+            var autoVatLines = new List<PurchasePaymentVatLineDto>(order.Items.Count);
+            foreach (var item in order.Items.OrderBy(i => i.Id))
+            {
+                var itemTotal = PurchasingMapper.ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
+                var baseAmount = Math.Round(itemTotal * effectiveVatBasePercent / 100m, 2);
+                var lineVat = Math.Round(baseAmount * item.VatPercent / 100m, 2);
+                autoVatLines.Add(new PurchasePaymentVatLineDto(
+                    item.Id,
+                    item.Name,
+                    baseAmount,
+                    item.VatPercent,
+                    lineVat));
+            }
+
+            var autoVatAmount = Math.Round(autoVatLines.Sum(x => x.VatAmount), 2);
+            var autoMaxPoVatAllowed = order.Items.Sum(item =>
+            {
+                var itemTotal = PurchasingMapper.ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
+                var rate = Math.Max(10m, item.VatPercent);
+                return Math.Round(itemTotal * rate / 100m, 2);
+            }) + 1000m;
+
+            return (autoVatAmount, autoVatLines, autoMaxPoVatAllowed);
         }
 
         var vatBase = Math.Round(order.TotalAmount * effectiveVatBasePercent / 100m, 2);
@@ -506,8 +586,14 @@ public sealed class PurchasePaymentService(
             : request.VatPercent.HasValue
                 ? Math.Round(vatBase * request.VatPercent.Value / 100m, 2)
                 : 0m;
-        var simpleMaxPoVatAllowed = Math.Round(
-            order.TotalAmount * Math.Max(10m, request.VatPercent ?? 10m) / 100m, 2) + 1000m;
+        var simpleMaxPoVatAllowed = order.Items.Any(i => i.VatPercent > 0m)
+            ? order.Items.Sum(item =>
+            {
+                var itemTotal = PurchasingMapper.ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
+                var rate = Math.Max(item.VatPercent, Math.Max(10m, request.VatPercent ?? 10m));
+                return Math.Round(itemTotal * rate / 100m, 2);
+            }) + 1000m
+            : Math.Round(order.TotalAmount * Math.Max(10m, request.VatPercent ?? 10m) / 100m, 2) + 1000m;
 
         return (simpleVatAmount, null, simpleMaxPoVatAllowed);
     }

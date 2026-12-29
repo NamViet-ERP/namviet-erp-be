@@ -123,7 +123,7 @@ public sealed class TransferApplicationService(
             : string.IsNullOrWhiteSpace(dto.ToWarehouseId) ? generalWarehouseId : dto.ToWarehouseId.Trim();
         t.ProjectCode = isCompanyToProject ? null : dto.Project?.Trim();
         t.BeneficiaryProjectCode = ResolveBeneficiaryProjectCode(dto);
-        t.IsFactoryDirectIssue = false;
+        t.IsFactoryDirectIssue = isFromFactory;
         t.ExportPurpose = isFromFactory ? FactoryExportPurposes.Normalize(dto.ExportPurpose) : null;
         t.Notes = dto.Note;
         var nextStatus = WmsMapper.FromClientApprovalStatus(dto.Status);
@@ -305,13 +305,15 @@ public sealed class TransferApplicationService(
 
     private async Task<string?> ValidateTransferRequestAsync(CreateTransferDto dto, CancellationToken ct)
     {
-        if (dto.IsFactoryDirectIssue)
-            return "Không cho phép xuất thẳng công trường từ Kho vật tư phụ. Vui lòng chuyển vào Kho dự án rồi lập phiếu Xuất kho dự án.";
-
         var factoryId = await inventory.GetFactoryWarehouseIdAsync(ct);
         var generalId = await inventory.GetGeneralWarehouseIdAsync(ct);
         var (isFromFactory, isFromGeneral) = ResolveCompanySourceFlags(dto, factoryId, generalId);
         var toProject = dto.ToProject?.Trim();
+
+        if (isFromGeneral && dto.IsFactoryDirectIssue)
+            return "Không cho phép xuất thẳng công trường từ Kho tồn. Vui lòng chuyển vào Kho dự án rồi lập phiếu Xuất kho dự án.";
+        if (!isFromFactory && !isFromGeneral && dto.IsFactoryDirectIssue)
+            return "Xuất thẳng công trường chỉ áp dụng cho phiếu xuất từ Kho vật tư phụ.";
 
         if (isFromFactory || isFromGeneral)
         {
@@ -432,7 +434,7 @@ public sealed class TransferApplicationService(
                 : string.IsNullOrWhiteSpace(dto.ToWarehouseId) ? generalWarehouseId : dto.ToWarehouseId.Trim(),
             ProjectCode = isCompanyToProject ? null : dto.Project?.Trim(),
             BeneficiaryProjectCode = ResolveBeneficiaryProjectCode(dto),
-            IsFactoryDirectIssue = false,
+            IsFactoryDirectIssue = isFromFactory,
             ExportPurpose = isFromFactory ? FactoryExportPurposes.Normalize(dto.ExportPurpose) : null,
             Notes = dto.Note,
             CreatedById = currentUser.Id,

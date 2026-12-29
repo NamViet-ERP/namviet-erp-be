@@ -152,6 +152,7 @@ public sealed class ExportApplicationService(
             TicketCode = t.TicketCode,
             MaterialCode = string.IsNullOrEmpty(i.Sku) ? i.ProductId : i.Sku,
             Quantity = i.Qty,
+            Notes = string.IsNullOrWhiteSpace(i.Notes) ? null : i.Notes.Trim(),
         }).ToList();
         var fifoProjectCode = !t.IsDirectProcurement && !t.IsFactoryDirectIssue
             ? t.ProjectCode ?? t.BeneficiaryProjectCode
@@ -357,6 +358,7 @@ public sealed class ExportApplicationService(
             {
                 MaterialCode = string.IsNullOrEmpty(i.Sku) ? i.ProductId : i.Sku,
                 Quantity = i.Qty,
+                Notes = string.IsNullOrWhiteSpace(i.Notes) ? null : i.Notes.Trim(),
             }).ToList()
         };
 

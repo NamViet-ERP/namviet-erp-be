@@ -486,7 +486,8 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(t => t.TransactionType).HasConversion<string>().HasMaxLength(20).IsRequired();
             e.Property(t => t.ApprovalStatus).HasConversion<string>().HasMaxLength(20).IsRequired();
             e.Property(t => t.InvoiceNumber).HasMaxLength(100);
-            e.Property(t => t.DnttNumber).HasMaxLength(100);
+            e.Property(t => t.InvoiceDate);
+            e.Property(t => t.DnttNumber).HasMaxLength(200);
             e.Property(t => t.CreatedByName).HasMaxLength(255);
             e.Property(t => t.ApprovedByName).HasMaxLength(255);
             e.Property(t => t.WarehouseId).HasMaxLength(50);
@@ -538,6 +539,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(i => i.ShortageLineReason).HasMaxLength(1000);
             e.Property(i => i.UnitPrice).HasColumnType("numeric(18,2)").IsRequired();
             e.Property(i => i.KgPerUnit).HasColumnType("numeric(18,4)");
+            e.Property(i => i.VatPercent).HasColumnType("numeric(5,2)").HasDefaultValue(0m);
             e.Property(i => i.ConstructionPhase).HasMaxLength(255);
             e.Property(i => i.SupplierName).HasMaxLength(255);
             e.Ignore(i => i.TotalAmount);
@@ -785,6 +787,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(i => i.Note).HasMaxLength(2000);
             e.Property(i => i.EstPrice).HasColumnType("numeric(18,2)");
             e.Property(i => i.PoPrice).HasColumnType("numeric(18,2)");
+            e.Property(i => i.VatPercent).HasColumnType("numeric(5,2)").HasDefaultValue(0m);
             e.Property(i => i.Ordered).HasColumnType("numeric(18,4)");
             e.Property(i => i.Received).HasColumnType("numeric(18,4)");
             e.Property(i => i.Defected).HasColumnType("numeric(18,4)").HasDefaultValue(0m);

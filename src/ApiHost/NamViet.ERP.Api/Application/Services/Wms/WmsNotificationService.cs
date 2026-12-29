@@ -26,6 +26,8 @@ public sealed class WmsNotificationService(
         IReadOnlyCollection<string> permissions, CancellationToken ct = default)
     {
         var canImport = permissions.Contains("wms.imports.view:all");
+        var canImportInvoiceAlert = permissions.Contains("wms.imports.invoice")
+            || permissions.Contains("wms.imports.invoice_confirm");
         var canExport = permissions.Contains("wms.exports.view:all");
         var canTransfer = permissions.Contains("wms.transfers.view:all");
         var canStocktake = permissions.Contains("wms.stocktakes.view:all");
@@ -99,6 +101,49 @@ public sealed class WmsNotificationService(
                 r.CreatedAt,
                 r.ProjectCode,
                 r.CreatedByName)));
+        }
+
+        if (canImportInvoiceAlert)
+        {
+            var resetQuery = db.WarehouseTransactions
+                .AsNoTracking()
+                .Where(t => t.TransactionType == TransactionType.Import
+                            && t.ApprovalStatus != ApprovalStatus.Approved
+                            && !t.IsInvoiced
+                            && !string.IsNullOrWhiteSpace(t.InvoiceNumber));
+
+            importCount += await resetQuery.CountAsync(ct);
+
+            var resetRows = await resetQuery
+                .OrderByDescending(t => t.UpdatedAt)
+                .Take(15)
+                .Select(t => new
+                {
+                    t.TicketCode,
+                    t.InvoiceNumber,
+                    ProjectCode = t.BeneficiaryProjectCode ?? t.ProjectCode,
+                    t.CreatedByName,
+                    t.UpdatedAt,
+                })
+                .ToListAsync(ct);
+
+            items.AddRange(resetRows.Select(r =>
+            {
+                var invNo = r.InvoiceNumber!.Trim();
+                var contextLabel = string.IsNullOrWhiteSpace(r.ProjectCode)
+                    ? $"Số HĐ: {invNo}"
+                    : $"{r.ProjectCode} · Số HĐ: {invNo}";
+                return ToCustomItem(
+                    $"import-invoice-reset:{r.TicketCode}",
+                    "import",
+                    r.TicketCode,
+                    "Phiếu nhập có hóa đơn vừa bị hủy duyệt",
+                    $"Phiếu {r.TicketCode} (HĐ {invNo}) vừa bị hủy duyệt, trạng thái hóa đơn đã đặt lại Chưa xuất hóa đơn",
+                    "/warehouse/import",
+                    r.UpdatedAt,
+                    contextLabel,
+                    r.CreatedByName);
+            }));
         }
 
         if (canExport)

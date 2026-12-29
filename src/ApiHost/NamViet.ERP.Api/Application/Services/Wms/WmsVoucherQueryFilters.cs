@@ -24,4 +24,24 @@ internal static class WmsVoucherQueryFilters
 
         return query;
     }
+
+    public static IQueryable<WarehouseTransaction> WhereApprovedBetween(
+        this IQueryable<WarehouseTransaction> query,
+        DateOnly? dateFrom,
+        DateOnly? dateTo)
+    {
+        if (dateFrom is { } from)
+        {
+            var start = UtcDateRange.Start(from)!.Value;
+            query = query.Where(t => t.ApprovedAt >= start);
+        }
+
+        if (dateTo is { } to)
+        {
+            var endExclusive = UtcDateRange.ExclusiveEnd(to)!.Value;
+            query = query.Where(t => t.ApprovedAt < endExclusive);
+        }
+
+        return query;
+    }
 }

@@ -109,21 +109,35 @@ public static class WmsMapper
     public static decimal ComputeTransactionLineAmount(decimal qty, decimal unitPrice, decimal? kgPerUnit) =>
         Math.Round(kgPerUnit is > 0m ? qty * kgPerUnit.Value * unitPrice : qty * unitPrice, 2);
 
+    public static decimal ComputeTransactionLineVatAmount(decimal lineAmount, decimal vatPercent) =>
+        vatPercent > 0m
+            ? Math.Round(lineAmount * vatPercent / 100m, 2, MidpointRounding.AwayFromZero)
+            : 0m;
+
     public static ImportDto ToImport(WarehouseTransaction t)
     {
-        var items = t.Items.Select(i => new ImportItemDto(
-            i.MaterialCode, i.MaterialCode,
-            TransactionItemHelper.ResolveName(i),
-            i.Quantity, TransactionItemHelper.ResolveUnit(i), i.UnitPrice,
-            i.SupplierName, i.SupplierId, i.Notes,
-            i.Id,
-            i.PlannedQuantity > 0 ? i.PlannedQuantity : i.Quantity,
-            i.AcceptedQty,
-            i.DefectQty,
-            i.ShortageQty,
-            i.DefectLineReason,
-            i.ShortageLineReason,
-            i.KgPerUnit)).ToList();
+        var items = t.Items.Select(i =>
+        {
+            var lineAmount = ComputeTransactionLineAmount(i.Quantity, i.UnitPrice, i.KgPerUnit);
+            var vatAmount = ComputeTransactionLineVatAmount(lineAmount, i.VatPercent);
+            var lineTotalAfterVat = Math.Round(lineAmount + vatAmount, 2);
+            return new ImportItemDto(
+                i.MaterialCode, i.MaterialCode,
+                TransactionItemHelper.ResolveName(i),
+                i.Quantity, TransactionItemHelper.ResolveUnit(i), i.UnitPrice,
+                i.SupplierName, i.SupplierId, i.Notes,
+                i.Id,
+                i.PlannedQuantity > 0 ? i.PlannedQuantity : i.Quantity,
+                i.AcceptedQty,
+                i.DefectQty,
+                i.ShortageQty,
+                i.DefectLineReason,
+                i.ShortageLineReason,
+                i.KgPerUnit,
+                i.VatPercent,
+                vatAmount,
+                lineTotalAfterVat);
+        }).ToList();
         var attachments = t.Attachments
             .OrderByDescending(a => a.UploadedAt)
             .Select(a => new ImportAttachmentDto(
@@ -134,6 +148,8 @@ public static class WmsMapper
                 FormatCreatedAt(a.UploadedAt)))
             .ToList();
         var total = items.Sum(x => ComputeTransactionLineAmount(x.Qty, x.UnitPrice, x.KgPerUnit));
+        var totalVat = Math.Round(items.Sum(x => x.VatAmount), 2);
+        var totalAfterVat = Math.Round(total + totalVat, 2);
         return new ImportDto(
             t.Id.ToString(), t.TicketCode, FormatDate(t.CreatedAt),
             t.SupplierName ?? t.Supplier?.SupplierName ?? "",
@@ -155,7 +171,12 @@ public static class WmsMapper
             t.InvoiceNumber,
             t.IsInvoiced,
             t.InvoicedByName,
-            FormatApprovedAt(t.InvoicedAt));
+            FormatApprovedAt(t.InvoicedAt),
+            t.InvoiceDate,
+            t.DnttNumber,
+            null,
+            totalVat,
+            totalAfterVat);
     }
 
     public static ExportDto ToExport(
@@ -166,7 +187,8 @@ public static class WmsMapper
             t.Items.Select(i => new ExportItemDto(
                 i.MaterialCode, i.MaterialCode,
                 TransactionItemHelper.ResolveName(i),
-                i.Quantity, TransactionItemHelper.ResolveUnit(i))).ToList(),
+                i.Quantity, TransactionItemHelper.ResolveUnit(i),
+                i.Notes)).ToList(),
             ToClientApprovalStatus(t.ApprovalStatus),
             t.CreatedByName, t.Notes ?? "", t.ApprovedByName, FormatApprovedAt(t.ApprovedAt),
             t.ProjectCode ?? t.BeneficiaryProjectCode,
@@ -192,7 +214,8 @@ public static class WmsMapper
             i.ConstructionPhase,
             i.UnitPrice,
             ComputeTransactionLineAmount(i.Quantity, i.UnitPrice, i.KgPerUnit),
-            i.PurchasePlanLineId)).ToList();
+            i.PurchasePlanLineId,
+            i.KgPerUnit)).ToList();
         var totalAmount = t.Items.Sum(i => ComputeTransactionLineAmount(i.Quantity, i.UnitPrice, i.KgPerUnit));
         var exportPurpose = FactoryExportPurposes.Normalize(t.ExportPurpose);
         var exportPurposeLabel = FactoryExportPurposes.DisplayLabel(exportPurpose);

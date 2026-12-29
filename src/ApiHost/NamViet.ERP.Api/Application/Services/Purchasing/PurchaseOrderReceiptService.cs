@@ -161,7 +161,8 @@ public sealed class PurchaseOrderReceiptService(
                     Available: row.Available,
                     UnitPrice: line.PoPrice,
                     GeneralAvailableQty: generalAvailable,
-                    KgPerUnit: line.KgPerUnit);
+                    KgPerUnit: line.KgPerUnit,
+                    VatPercent: line.VatPercent);
             })
             .ToList();
 
@@ -262,7 +263,8 @@ public sealed class PurchaseOrderReceiptService(
                 Supplier: order.SupplierNameSnapshot ?? order.Supplier?.SupplierName,
                 SupplierId: order.SupplierId,
                 Notes: $"{PoItemNotePrefix}{line.Id}",
-                KgPerUnit: line.KgPerUnit));
+                KgPerUnit: line.KgPerUnit,
+                VatPercent: line.VatPercent));
         }
 
         if (unresolved.Count > 0)

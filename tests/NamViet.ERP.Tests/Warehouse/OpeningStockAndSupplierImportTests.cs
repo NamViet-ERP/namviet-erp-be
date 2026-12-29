@@ -618,6 +618,22 @@ public class OpeningStockAndSupplierImportTests : IDisposable
             CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyDictionary<string, decimal>>(
                 new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase));
+        public Task<IReadOnlyDictionary<string, LatestImportPricing>> GetFactoryLatestImportPricingBatchAsync(
+            IEnumerable<string> materialCodes,
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, LatestImportPricing>>(
+                new Dictionary<string, LatestImportPricing>(StringComparer.OrdinalIgnoreCase));
+        public Task<IReadOnlyDictionary<string, LatestImportPricing>> GetGeneralLatestImportPricingBatchAsync(
+            IEnumerable<string> materialCodes,
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, LatestImportPricing>>(
+                new Dictionary<string, LatestImportPricing>(StringComparer.OrdinalIgnoreCase));
+        public Task<IReadOnlyDictionary<string, LatestImportPricing>> GetProjectLatestImportPricingBatchAsync(
+            string sourceProjectCode,
+            IEnumerable<string> materialCodes,
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, LatestImportPricing>>(
+                new Dictionary<string, LatestImportPricing>(StringComparer.OrdinalIgnoreCase));
         public Task<IReadOnlyDictionary<string, decimal>> GetGeneralTransferUnitPricesBatchAsync(
             IEnumerable<string> materialCodes,
             CancellationToken ct = default) =>

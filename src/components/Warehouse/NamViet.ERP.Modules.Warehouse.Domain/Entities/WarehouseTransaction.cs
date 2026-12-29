@@ -15,6 +15,7 @@ public class WarehouseTransaction : BaseEntity
     public string? ProjectCode { get; set; }
     public int? SupplierId { get; set; }
     public string? InvoiceNumber { get; set; }                         // Số hóa đơn VAT
+    public DateOnly? InvoiceDate { get; set; }                         // Ngày hóa đơn VAT
     public string? DnttNumber { get; set; }                            // Số đề nghị thanh toán
     public Guid CreatedById { get; set; }                              // FK → identity.users
     public string CreatedByName { get; set; } = string.Empty;         // Denormalized

@@ -102,19 +102,35 @@ public class ImportsController(
         [FromQuery] bool? isInvoiced = null,
         CancellationToken ct = default)
     {
-        var items = WmsVoucherExportFilters.FilterRows(
-            (await imports.ListAsync(dateFrom, dateTo, ct)).Select(MaskImportPrices).ToList(),
-            status,
-            search,
-            row => row.Status,
-            row => row.VoucherCode,
-            row => row.Supplier,
-            row => row.ReferenceCode,
-            row => row.InvoiceNumber,
-            row => row.Project);
+        var isUnsupportedStatusFilter = !string.IsNullOrWhiteSpace(status)
+            && !string.Equals(status.Trim(), "all", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(status.Trim(), "approved", StringComparison.OrdinalIgnoreCase);
 
-        if (isInvoiced.HasValue)
-            items = items.Where(r => r.IsInvoiced == isInvoiced.Value).ToList();
+        List<ImportDto> items;
+        if (isUnsupportedStatusFilter)
+        {
+            items = [];
+        }
+        else
+        {
+            var approvedRows = (await imports.ListApprovedForExportAsync(dateFrom, dateTo, ct))
+                .Select(MaskImportPrices)
+                .ToList();
+            items = WmsVoucherExportFilters.FilterRows(
+                approvedRows,
+                status: null,
+                search,
+                row => row.Status,
+                row => row.VoucherCode,
+                row => row.Supplier,
+                row => row.ReferenceCode,
+                row => row.InvoiceNumber,
+                row => row.DnttNumber,
+                row => row.Project);
+
+            if (isInvoiced.HasValue)
+                items = items.Where(r => r.IsInvoiced == isInvoiced.Value).ToList();
+        }
 
         var bytes = voucherExport.BuildImportWorkbook(items, includePrices: CanViewPrices);
         var fileName = $"phieu-nhap-{DateTime.UtcNow:yyyyMMdd-HHmm}.xlsx";
@@ -234,7 +250,7 @@ public class ImportsController(
         return preview with
         {
             Lines = preview.Lines
-                .Select(l => l with { UnitPrice = 0m })
+                .Select(l => l with { UnitPrice = 0m, VatPercent = 0m })
                 .ToList(),
         };
     }
@@ -245,11 +261,13 @@ public class ImportsController(
             return dto;
 
         var maskedItems = dto.Items
-            .Select(i => i with { UnitPrice = 0m })
+            .Select(i => i with { UnitPrice = 0m, VatPercent = 0m, VatAmount = 0m, TotalAfterVat = 0m })
             .ToList();
         return dto with
         {
             TotalValue = 0m,
+            VatAmount = 0m,
+            TotalAfterVat = 0m,
             Items = maskedItems,
         };
     }
@@ -319,6 +337,8 @@ public class ImportsController(
 
         var targetIsInvoiced = request.IsInvoiced ?? existing.IsInvoiced;
         var rawNextNumber = request.InvoiceNumber;
+        var rawNextDate = request.InvoiceDate;
+        var rawNextDntt = request.DnttNumber;
 
         if (HasCallerIdentity())
         {
@@ -330,25 +350,43 @@ public class ImportsController(
             rawNextNumber = (!canEditNumber && request.InvoiceNumber is null)
                 ? existing.InvoiceNumber
                 : request.InvoiceNumber;
+            rawNextDate = (!canEditNumber && request.InvoiceDate is null)
+                ? existing.InvoiceDate
+                : request.InvoiceDate;
+            rawNextDntt = (!canEditNumber && request.DnttNumber is null)
+                ? existing.DnttNumber
+                : request.DnttNumber;
 
-            var normalizedCurrent = string.IsNullOrWhiteSpace(existing.InvoiceNumber)
+            var normalizedCurrentNumber = string.IsNullOrWhiteSpace(existing.InvoiceNumber)
                 ? null
                 : existing.InvoiceNumber.Trim();
-            var normalizedNext = string.IsNullOrWhiteSpace(rawNextNumber)
+            var normalizedNextNumber = string.IsNullOrWhiteSpace(rawNextNumber)
                 ? null
                 : rawNextNumber.Trim();
-            var invoiceNumberChanged = !string.Equals(normalizedNext, normalizedCurrent, StringComparison.Ordinal);
+            var invoiceNumberChanged = !string.Equals(normalizedNextNumber, normalizedCurrentNumber, StringComparison.Ordinal);
+
+            var invoiceDateChanged = rawNextDate != existing.InvoiceDate;
+
+            var normalizedCurrentDntt = string.IsNullOrWhiteSpace(existing.DnttNumber)
+                ? null
+                : existing.DnttNumber.Trim();
+            var normalizedNextDntt = string.IsNullOrWhiteSpace(rawNextDntt)
+                ? null
+                : rawNextDntt.Trim();
+            var dnttChanged = !string.Equals(normalizedNextDntt, normalizedCurrentDntt, StringComparison.Ordinal);
+
+            var metadataChanged = invoiceNumberChanged || invoiceDateChanged || dnttChanged;
             var isInvoicedChanged = targetIsInvoiced != existing.IsInvoiced;
 
             if (isInvoicedChanged && !canConfirm)
                 return Forbid();
-            if (invoiceNumberChanged && !canEditNumber)
+            if (metadataChanged && !canEditNumber)
                 return Forbid();
-            if (existing.IsInvoiced && invoiceNumberChanged && !canConfirm)
+            if (existing.IsInvoiced && metadataChanged && !canConfirm)
                 return Forbid();
         }
 
-        var normalizedRequest = new UpdateImportInvoiceRequest(rawNextNumber, targetIsInvoiced);
+        var normalizedRequest = new UpdateImportInvoiceRequest(rawNextNumber, targetIsInvoiced, rawNextDate, rawNextDntt);
         return await WmsVoucherControllerResponses.ExecuteAsync(
             async () =>
             {

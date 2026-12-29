@@ -150,6 +150,8 @@ public static class PurchasingMapper
     public static PurchaseOrderDto ToOrderDto(PurchaseOrder order)
     {
         var (planTotal, varianceAmount, variancePercent) = ComputeOrderPriceComparison(order);
+        var vatAmount = ComputeOrderVatAmount(order.Items);
+        var totalAfterVat = Math.Round(order.TotalAmount + vatAmount, 2);
         return new(
             order.Code,
             order.PlanCode,
@@ -187,12 +189,16 @@ public static class PurchasingMapper
             planTotal,
             varianceAmount,
             variancePercent,
-            order.CurrentRevisionNumber);
+            order.CurrentRevisionNumber,
+            vatAmount,
+            totalAfterVat);
     }
 
     public static PurchaseOrderDetailDto ToOrderDetailDto(PurchaseOrder order)
     {
         var (planTotal, varianceAmount, variancePercent) = ComputeOrderPriceComparison(order);
+        var vatAmount = ComputeOrderVatAmount(order.Items);
+        var totalAfterVat = Math.Round(order.TotalAmount + vatAmount, 2);
         return new(
             order.Code,
             order.PlanCode,
@@ -237,7 +243,9 @@ public static class PurchasingMapper
             planTotal,
             varianceAmount,
             variancePercent,
-            order.CurrentRevisionNumber);
+            order.CurrentRevisionNumber,
+            vatAmount,
+            totalAfterVat);
     }
 
     public static PurchaseOrderInstallmentDto ToInstallmentDto(PurchaseOrderInstallment installment) => new(
@@ -279,6 +287,18 @@ public static class PurchasingMapper
 
     public static decimal ComputePoLineAmount(decimal qty, decimal unitPrice, decimal? kgPerUnit) =>
         Math.Round(kgPerUnit is > 0m ? qty * kgPerUnit.Value * unitPrice : qty * unitPrice, 2);
+
+    public static decimal ComputeLineVatAmount(decimal lineAmount, decimal vatPercent) =>
+        vatPercent > 0m
+            ? Math.Round(lineAmount * vatPercent / 100m, 2, MidpointRounding.AwayFromZero)
+            : 0m;
+
+    public static decimal ComputeOrderVatAmount(IEnumerable<PurchaseOrderItem> items) =>
+        Math.Round(
+            items.Sum(i => ComputeLineVatAmount(
+                ComputePoLineAmount(i.Ordered, i.PoPrice, i.KgPerUnit),
+                i.VatPercent)),
+            2);
 
     public static decimal? ResolvePlanLineKgPerUnit(PurchasePlanLine? line)
     {
@@ -329,6 +349,9 @@ public static class PurchasingMapper
         var planUnitPrice = ResolvePlanUnitPrice(item);
         var planLineAmount = ComputePoLineAmount(item.Ordered, planUnitPrice, planKgPerUnit);
         var priceVarianceAmount = Math.Round(lineAmount - planLineAmount, 2);
+        var vatPercent = item.VatPercent;
+        var vatAmount = ComputeLineVatAmount(lineAmount, vatPercent);
+        var totalAfterVat = Math.Round(lineAmount + vatAmount, 2);
 
         return new(
             item.Id,
@@ -357,7 +380,10 @@ public static class PurchasingMapper
             item.PlanLine?.BudgetUnitPrice,
             priceVarianceAmount,
             item.KgPerUnit,
-            planKgPerUnit);
+            planKgPerUnit,
+            vatPercent,
+            vatAmount,
+            totalAfterVat);
     }
 
     public static PurchasePaymentDto ToPaymentDto(PurchasePayment payment) => new(

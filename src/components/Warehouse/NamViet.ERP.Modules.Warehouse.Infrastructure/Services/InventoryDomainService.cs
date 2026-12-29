@@ -708,6 +708,13 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         await EnsureGeneralWarehouseAsync(generalWarehouseId, ct);
         transaction.ToWarehouseId = generalWarehouseId;
 
+        var materialCodes = transaction.Items
+            .Select(i => i.MaterialCode)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var pricingMap = await GetProjectLatestImportPricingBatchAsync(projectCode, materialCodes, ct);
+
         var pendingHl = await GetPendingStockDefectQtyByMaterialAsync(projectCode, null, ct);
         foreach (var item in transaction.Items)
         {
@@ -722,6 +729,10 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             var removePlanned = Math.Min(item.Quantity, projectInventory.PlannedExportQty);
             if (removePlanned > 0)
                 projectInventory.RemovePlannedExport(removePlanned);
+
+            pricingMap.TryGetValue(item.MaterialCode.Trim(), out var pricing);
+            item.UnitPrice = pricing.UnitPrice;
+            item.KgPerUnit = pricing.KgPerUnit;
 
             projectInventory.ApplyActualExport(item.Quantity);
             await AdjustWarehouseQtyAsync(generalWarehouseId, item.MaterialCode, item.Quantity, ct);
@@ -776,7 +787,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var latestPrices = await GetFactoryLatestImportPricesBatchAsync(materialCodes, ct);
+        var latestPricing = await GetFactoryLatestImportPricingBatchAsync(materialCodes, ct);
 
         var quotas = materialCodes.Count == 0
             ? new Dictionary<string, ConsumableQuota>(StringComparer.OrdinalIgnoreCase)
@@ -795,12 +806,14 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
                 throw new DomainRuleException(
                     $"Vật tư '{item.MaterialCode}' vượt tồn khả dụng tại Kho vật tư phụ (khả dụng {remainingFactory:0.##}, cần {item.Quantity:0.##}).");
 
-            var latestPrice = latestPrices.GetValueOrDefault(item.MaterialCode.Trim(), 0m);
-            if (latestPrice <= 0)
+            latestPricing.TryGetValue(item.MaterialCode.Trim(), out var pricing);
+            var effectivePrice = pricing.UnitPrice * (pricing.KgPerUnit is > 0m ? pricing.KgPerUnit.Value : 1m);
+            if (effectivePrice <= 0m)
                 throw new DomainRuleException(
                     $"Vật tư '{item.MaterialCode}' chưa có đơn giá nhập Kho vật tư phụ (giá nhập gần nhất) để tính giá vốn xuất cho dự án.");
 
-            item.UnitPrice = latestPrice;
+            item.UnitPrice = pricing.UnitPrice;
+            item.KgPerUnit = pricing.KgPerUnit;
 
             await AdjustWarehouseQtyAsync(factoryId, item.MaterialCode, -item.Quantity, ct);
             deductedByMaterial[item.MaterialCode] =
@@ -901,7 +914,7 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var priceMap = await GetGeneralTransferUnitPricesBatchAsync(materialCodes, ct);
+        var pricingMap = await GetGeneralLatestImportPricingBatchAsync(materialCodes, ct);
         var deductedByMaterial = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var item in transaction.Items)
@@ -912,7 +925,9 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
                 throw new DomainRuleException(
                     $"Vật tư '{item.MaterialCode}' vượt tồn khả dụng tại Kho tồn (khả dụng {remainingGeneral:0.##}, cần {item.Quantity:0.##}).");
 
-            item.UnitPrice = priceMap.GetValueOrDefault(item.MaterialCode.Trim(), 0m);
+            pricingMap.TryGetValue(item.MaterialCode.Trim(), out var pricing);
+            item.UnitPrice = pricing.UnitPrice;
+            item.KgPerUnit = pricing.KgPerUnit;
 
             await AdjustWarehouseQtyAsync(generalId, item.MaterialCode, -item.Quantity, ct);
             deductedByMaterial[item.MaterialCode] =
@@ -1062,6 +1077,13 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         await EnsureFactoryWarehouseAsync(factoryId, ct);
         transaction.ToWarehouseId = factoryId;
 
+        var materialCodes = transaction.Items
+            .Select(i => i.MaterialCode)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var latestPricing = await GetFactoryLatestImportPricingBatchAsync(materialCodes, ct);
+
         var pendingHl = await GetPendingStockDefectQtyByMaterialAsync(projectCode, null, ct);
         foreach (var item in transaction.Items)
         {
@@ -1080,14 +1102,14 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             projectInventory.ApplyActualExport(item.Quantity);
             await AdjustWarehouseQtyAsync(factoryId, item.MaterialCode, item.Quantity, ct);
 
-            var latestPrice = await GetFactoryLatestImportPriceAsync(item.MaterialCode, ct);
-            if (latestPrice > 0)
+            if (latestPricing.TryGetValue(item.MaterialCode.Trim(), out var pricing) && pricing.UnitPrice > 0m)
             {
-                item.UnitPrice = latestPrice;
+                item.UnitPrice = pricing.UnitPrice;
+                item.KgPerUnit = pricing.KgPerUnit;
             }
             else
             {
-                item.UnitPrice = await db.WarehouseTransactionItems
+                var fallback = await db.WarehouseTransactionItems
                     .AsNoTracking()
                     .Where(i =>
                         i.MaterialCode == item.MaterialCode
@@ -1097,9 +1119,13 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
                         && i.Transaction.FromWarehouseId == factoryId
                         && i.Transaction.BeneficiaryProjectCode == projectCode)
                     .OrderByDescending(i => i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt)
+                    .ThenByDescending(i => i.Transaction.Id)
                     .ThenByDescending(i => i.Id)
-                    .Select(i => i.UnitPrice)
+                    .Select(i => new { i.UnitPrice, i.KgPerUnit })
                     .FirstOrDefaultAsync(ct);
+
+                item.UnitPrice = fallback?.UnitPrice ?? 0m;
+                item.KgPerUnit = fallback?.KgPerUnit is > 0m ? fallback.KgPerUnit : null;
             }
         }
     }
@@ -1144,6 +1170,13 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
         if (string.Equals(fromCode, toCode, StringComparison.OrdinalIgnoreCase))
             throw new DomainRuleException("Kho nguồn và kho đích phải khác nhau.");
 
+        var materialCodes = transaction.Items
+            .Select(i => i.MaterialCode)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var pricingMap = await GetProjectLatestImportPricingBatchAsync(fromCode, materialCodes, ct);
+
         var pendingHl = await GetPendingStockDefectQtyByMaterialAsync(fromCode, null, ct);
         foreach (var item in transaction.Items)
         {
@@ -1157,6 +1190,10 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
             var removePlanned = Math.Min(item.Quantity, sourceInventory.PlannedExportQty);
             if (removePlanned > 0)
                 sourceInventory.RemovePlannedExport(removePlanned);
+
+            pricingMap.TryGetValue(item.MaterialCode.Trim(), out var pricing);
+            item.UnitPrice = pricing.UnitPrice;
+            item.KgPerUnit = pricing.KgPerUnit;
 
             sourceInventory.ApplyActualExport(item.Quantity);
 
@@ -1371,13 +1408,19 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
     public async Task<IReadOnlyDictionary<string, decimal>> GetFactoryLatestImportPricesBatchAsync(
         IEnumerable<string> materialCodes, CancellationToken ct = default)
     {
-        var codes = materialCodes
-            .Where(c => !string.IsNullOrWhiteSpace(c))
-            .Select(c => c.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var pricing = await GetFactoryLatestImportPricingBatchAsync(materialCodes, ct);
+        return pricing.ToDictionary(
+            kv => kv.Key,
+            kv => kv.Value.UnitPrice * (kv.Value.KgPerUnit is > 0m ? kv.Value.KgPerUnit.Value : 1m),
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task<IReadOnlyDictionary<string, LatestImportPricing>> GetFactoryLatestImportPricingBatchAsync(
+        IEnumerable<string> materialCodes, CancellationToken ct = default)
+    {
+        var codes = NormalizeMaterialCodes(materialCodes);
         if (codes.Count == 0)
-            return new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            return new Dictionary<string, LatestImportPricing>(StringComparer.OrdinalIgnoreCase);
 
         var factoryWarehouseId = await GetFactoryWarehouseIdAsync(ct);
 
@@ -1391,28 +1434,94 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
                 && i.UnitPrice > 0
                 && i.Quantity > 0
                 && codes.Contains(i.MaterialCode))
-            .Select(i => new
-            {
+            .Select(i => new LatestPricingRow(
                 i.MaterialCode,
-                LineId = i.Id,
-                TransactionId = i.Transaction.Id,
-                EffectiveAt = i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt,
+                i.Id,
+                i.Transaction.Id,
+                i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt,
                 i.UnitPrice,
-                i.KgPerUnit,
-            })
+                i.KgPerUnit))
             .ToListAsync(ct);
 
-        var result = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
-        foreach (var byMaterial in rows.GroupBy(r => r.MaterialCode.Trim(), StringComparer.OrdinalIgnoreCase))
-        {
-            var latest = byMaterial
-                .OrderByDescending(x => x.EffectiveAt)
-                .ThenByDescending(x => x.TransactionId)
-                .ThenByDescending(x => x.LineId)
-                .First();
+        return GroupLatestPricing(rows);
+    }
 
-            var kgFactor = latest.KgPerUnit is > 0m ? latest.KgPerUnit.Value : 1m;
-            result[byMaterial.Key] = latest.UnitPrice * kgFactor;
+    public async Task<IReadOnlyDictionary<string, LatestImportPricing>> GetGeneralLatestImportPricingBatchAsync(
+        IEnumerable<string> materialCodes, CancellationToken ct = default)
+    {
+        var codes = NormalizeMaterialCodes(materialCodes);
+        if (codes.Count == 0)
+            return new Dictionary<string, LatestImportPricing>(StringComparer.OrdinalIgnoreCase);
+
+        var factoryId = await GetFactoryWarehouseIdAsync(ct);
+
+        var rows = await db.WarehouseTransactionItems
+            .AsNoTracking()
+            .Where(i =>
+                i.Transaction.TransactionType == TransactionType.Import
+                && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
+                && (i.Transaction.WarehouseId == null || i.Transaction.WarehouseId != factoryId)
+                && i.UnitPrice > 0
+                && i.Quantity > 0
+                && codes.Contains(i.MaterialCode))
+            .Select(i => new LatestPricingRow(
+                i.MaterialCode,
+                i.Id,
+                i.Transaction.Id,
+                i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt,
+                i.UnitPrice,
+                i.KgPerUnit))
+            .ToListAsync(ct);
+
+        return GroupLatestPricing(rows);
+    }
+
+    public async Task<IReadOnlyDictionary<string, LatestImportPricing>> GetProjectLatestImportPricingBatchAsync(
+        string sourceProjectCode,
+        IEnumerable<string> materialCodes,
+        CancellationToken ct = default)
+    {
+        var codes = NormalizeMaterialCodes(materialCodes);
+        if (codes.Count == 0)
+            return new Dictionary<string, LatestImportPricing>(StringComparer.OrdinalIgnoreCase);
+
+        var trimmedProject = sourceProjectCode?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedProject))
+            return await GetGeneralLatestImportPricingBatchAsync(codes, ct);
+
+        var projectRows = await db.WarehouseTransactionItems
+            .AsNoTracking()
+            .Where(i =>
+                i.Transaction.ApprovalStatus == ApprovalStatus.Approved
+                && i.UnitPrice > 0
+                && i.Quantity > 0
+                && codes.Contains(i.MaterialCode)
+                && (
+                    (i.Transaction.TransactionType == TransactionType.Import
+                     && !i.Transaction.IsDirectProcurement
+                     && (i.Transaction.ProjectCode == trimmedProject || i.Transaction.BeneficiaryProjectCode == trimmedProject))
+                    || (i.Transaction.TransactionType == TransactionType.Transfer
+                        && !i.Transaction.IsFactoryDirectIssue
+                        && (i.Transaction.BeneficiaryProjectCode == trimmedProject || i.Transaction.ToWarehouseId == trimmedProject))
+                    || (i.Transaction.TransactionType == TransactionType.ExportReturn
+                        && (i.Transaction.ProjectCode == trimmedProject || i.Transaction.BeneficiaryProjectCode == trimmedProject))
+                ))
+            .Select(i => new LatestPricingRow(
+                i.MaterialCode,
+                i.Id,
+                i.Transaction.Id,
+                i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt,
+                i.UnitPrice,
+                i.KgPerUnit))
+            .ToListAsync(ct);
+
+        var result = GroupLatestPricing(projectRows);
+        var missingCodes = codes.Where(c => !result.ContainsKey(c)).ToList();
+        if (missingCodes.Count > 0)
+        {
+            var fallback = await GetGeneralLatestImportPricingBatchAsync(missingCodes, ct);
+            foreach (var kv in fallback)
+                result[kv.Key] = kv.Value;
         }
 
         return result;
@@ -1421,84 +1530,48 @@ public class InventoryDomainService(WarehouseDbContext db) : IInventoryDomainSer
     public async Task<IReadOnlyDictionary<string, decimal>> GetGeneralTransferUnitPricesBatchAsync(
         IEnumerable<string> materialCodes, CancellationToken ct = default)
     {
-        var codes = materialCodes
+        var pricing = await GetGeneralLatestImportPricingBatchAsync(materialCodes, ct);
+        return pricing.ToDictionary(
+            kv => kv.Key,
+            kv => Math.Round(
+                kv.Value.UnitPrice * (kv.Value.KgPerUnit is > 0m ? kv.Value.KgPerUnit.Value : 1m),
+                2,
+                MidpointRounding.AwayFromZero),
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static List<string> NormalizeMaterialCodes(IEnumerable<string> materialCodes) =>
+        materialCodes
             .Where(c => !string.IsNullOrWhiteSpace(c))
             .Select(c => c.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        if (codes.Count == 0)
-            return new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
 
-        var factoryId = await GetFactoryWarehouseIdAsync(ct);
-        var wacFrom = DateTime.UtcNow.AddYears(-1);
-        var wacRows = await db.WarehouseTransactionItems
-            .AsNoTracking()
-            .Where(i =>
-                i.Transaction.TransactionType == TransactionType.Import
-                && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
-                && i.Transaction.WarehouseId != factoryId
-                && i.Transaction.ApprovedAt != null
-                && i.Transaction.ApprovedAt >= wacFrom
-                && i.UnitPrice > 0
-                && i.Quantity > 0
-                && codes.Contains(i.MaterialCode))
-            .Select(i => new
-            {
-                i.MaterialCode,
-                i.Quantity,
-                i.UnitPrice,
-                i.KgPerUnit,
-            })
-            .ToListAsync(ct);
-
-        var result = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
-        foreach (var byMaterial in wacRows.GroupBy(r => r.MaterialCode.Trim(), StringComparer.OrdinalIgnoreCase))
+    private static Dictionary<string, LatestImportPricing> GroupLatestPricing(IEnumerable<LatestPricingRow> rows)
+    {
+        var result = new Dictionary<string, LatestImportPricing>(StringComparer.OrdinalIgnoreCase);
+        foreach (var byMaterial in rows.GroupBy(r => r.MaterialCode.Trim(), StringComparer.OrdinalIgnoreCase))
         {
-            var totalQty = byMaterial.Sum(x => x.Quantity);
-            var totalCost = byMaterial.Sum(x => x.Quantity * (x.KgPerUnit is > 0m ? x.KgPerUnit.Value : 1m) * x.UnitPrice);
-            if (totalQty > 0 && totalCost > 0)
-                result[byMaterial.Key] = Math.Round(totalCost / totalQty, 2, MidpointRounding.AwayFromZero);
+            var latest = byMaterial
+                .OrderByDescending(x => x.EffectiveAt)
+                .ThenByDescending(x => x.TransactionId)
+                .ThenByDescending(x => x.LineId)
+                .First();
+
+            result[byMaterial.Key] = new LatestImportPricing(
+                latest.UnitPrice,
+                latest.KgPerUnit is > 0m ? latest.KgPerUnit : null);
         }
-
-        var missingCodes = codes
-            .Where(c => !result.TryGetValue(c, out var p) || p <= 0)
-            .ToList();
-        if (missingCodes.Count > 0)
-        {
-            var latestRows = await db.WarehouseTransactionItems
-                .AsNoTracking()
-                .Where(i =>
-                    i.Transaction.TransactionType == TransactionType.Import
-                    && i.Transaction.ApprovalStatus == ApprovalStatus.Approved
-                    && i.Transaction.WarehouseId != factoryId
-                    && i.UnitPrice > 0
-                    && i.Quantity > 0
-                    && missingCodes.Contains(i.MaterialCode))
-                .Select(i => new
-                {
-                    i.MaterialCode,
-                    LineId = i.Id,
-                    TransactionId = i.Transaction.Id,
-                    EffectiveAt = i.Transaction.ApprovedAt ?? i.Transaction.CreatedAt,
-                    i.UnitPrice,
-                    i.KgPerUnit,
-                })
-                .ToListAsync(ct);
-
-            foreach (var byMaterial in latestRows.GroupBy(r => r.MaterialCode.Trim(), StringComparer.OrdinalIgnoreCase))
-            {
-                var latest = byMaterial
-                    .OrderByDescending(x => x.EffectiveAt)
-                    .ThenByDescending(x => x.TransactionId)
-                    .ThenByDescending(x => x.LineId)
-                    .First();
-                var kgFactor = latest.KgPerUnit is > 0m ? latest.KgPerUnit.Value : 1m;
-                result[byMaterial.Key] = Math.Round(latest.UnitPrice * kgFactor, 2, MidpointRounding.AwayFromZero);
-            }
-        }
-
         return result;
     }
+
+    private sealed record LatestPricingRow(
+        string MaterialCode,
+        int LineId,
+        Guid TransactionId,
+        DateTime EffectiveAt,
+        decimal UnitPrice,
+        decimal? KgPerUnit);
 
     public async Task ApplyProjectCloseTransferAsync(string projectCode, CancellationToken ct = default)
     {

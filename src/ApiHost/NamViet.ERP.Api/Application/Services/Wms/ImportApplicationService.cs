@@ -20,6 +20,7 @@ namespace NamViet.ERP.Api.Application.Services.Wms;
 public interface IImportApplicationService
 {
     Task<List<ImportDto>> ListAsync(DateOnly? dateFrom = null, DateOnly? dateTo = null, CancellationToken ct = default);
+    Task<List<ImportDto>> ListApprovedForExportAsync(DateOnly? dateFrom = null, DateOnly? dateTo = null, CancellationToken ct = default);
     Task<ImportDto?> GetByIdAsync(string id, CancellationToken ct = default);
     Task<ImportDto> CreateAsync(CreateImportDto dto, CancellationToken ct = default);
     Task<ImportDto?> UpdateAsync(string id, CreateImportDto dto, CancellationToken ct = default);
@@ -91,10 +92,24 @@ public sealed class ImportApplicationService(
         return items.Select(WmsMapper.ToImport).ToList();
     }
 
+    public async Task<List<ImportDto>> ListApprovedForExportAsync(
+        DateOnly? dateFrom = null, DateOnly? dateTo = null, CancellationToken ct = default)
+    {
+        var items = await ImportQuery()
+            .Where(t => t.ApprovalStatus == ApprovalStatus.Approved)
+            .WhereApprovedBetween(dateFrom, dateTo)
+            .OrderBy(t => t.ApprovedAt)
+            .ThenBy(t => t.TicketCode)
+            .ToListAsync(ct);
+        return items.Select(WmsMapper.ToImport).ToList();
+    }
+
     public async Task<ImportDto?> GetByIdAsync(string id, CancellationToken ct = default)
     {
         var t = await FindImportAsync(id, ct);
-        return t is null ? null : WmsMapper.ToImport(t);
+        if (t is null) return null;
+        var suggested = await LoadSuggestedDnttNumbersAsync(t.ReferenceCode, ct);
+        return WmsMapper.ToImport(t) with { SuggestedDnttNumbers = suggested };
     }
 
     public async Task<ImportDto> CreateAsync(CreateImportDto dto, CancellationToken ct = default)
@@ -103,6 +118,8 @@ public sealed class ImportApplicationService(
 
         if (dto.Items.Any(i => i.UnitPrice <= 0))
             throw new DomainRuleException("Đơn giá phải lớn hơn 0.");
+        if (dto.Items.Any(i => i.VatPercent is < 0m or > 100m))
+            throw new DomainRuleException("Thuế suất VAT phải từ 0% đến 100%.");
 
         var approvalStatus = WmsMapper.FromClientApprovalStatus(dto.Status);
 
@@ -187,14 +204,16 @@ public sealed class ImportApplicationService(
         t.UpdatedAt = DateTime.UtcNow;
 
         var preservePrices = !PriceVisibility.CanViewPrices(currentUser);
-        var previousPrices = preservePrices
+        var previousPricing = preservePrices
             ? t.Items
                 .GroupBy(i => $"{i.MaterialCode}|{i.Notes ?? ""}", StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.First().UnitPrice, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => (g.First().UnitPrice, g.First().VatPercent), StringComparer.OrdinalIgnoreCase)
             : null;
 
         if (!preservePrices && dto.Items.Any(i => i.UnitPrice <= 0))
             throw new DomainRuleException("Đơn giá phải lớn hơn 0.");
+        if (!preservePrices && dto.Items.Any(i => i.VatPercent is < 0m or > 100m))
+            throw new DomainRuleException("Thuế suất VAT phải từ 0% đến 100%.");
 
         db.WarehouseTransactionItems.RemoveRange(t.Items);
         t.Items = dto.Items.Select(i =>
@@ -202,11 +221,13 @@ public sealed class ImportApplicationService(
             var materialCode = string.IsNullOrEmpty(i.Sku) ? i.ProductId : i.Sku;
             var key = $"{materialCode}|{i.Notes ?? ""}";
             decimal unitPrice = i.UnitPrice;
+            decimal vatPercent = Math.Round(i.VatPercent, 2, MidpointRounding.AwayFromZero);
             if (preservePrices
-                && previousPrices is not null
-                && previousPrices.TryGetValue(key, out var kept))
+                && previousPricing is not null
+                && previousPricing.TryGetValue(key, out var kept))
             {
-                unitPrice = kept;
+                unitPrice = kept.UnitPrice;
+                vatPercent = kept.VatPercent;
             }
             if (unitPrice <= 0)
                 throw new DomainRuleException(
@@ -219,6 +240,7 @@ public sealed class ImportApplicationService(
                 PlannedQuantity = i.Qty,
                 UnitPrice = unitPrice,
                 KgPerUnit = i.KgPerUnit is > 0m ? i.KgPerUnit : null,
+                VatPercent = vatPercent,
                 SupplierId = i.SupplierId,
                 SupplierName = ResolveLineSupplierName(i, dto.Supplier),
                 Notes = i.Notes,
@@ -360,6 +382,11 @@ public sealed class ImportApplicationService(
             t.LinkedDefectTicketCode = null;
         }
 
+        var wasInvoiced = t.IsInvoiced;
+        var prevInvNo = t.InvoiceNumber;
+        var prevInvDate = t.InvoiceDate;
+        var prevDntt = t.DnttNumber;
+
         await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
 
         var hasFulfilledReservations = await db.InventoryReservations.AsNoTracking()
@@ -387,6 +414,13 @@ public sealed class ImportApplicationService(
         t.ApprovedById = null;
         t.ApprovedByName = null;
         t.ApprovedAt = null;
+        if (wasInvoiced)
+        {
+            t.IsInvoiced = false;
+            t.InvoicedById = null;
+            t.InvoicedByName = null;
+            t.InvoicedAt = null;
+        }
         t.UpdatedAt = DateTime.UtcNow;
 
         await db.SaveChangesAsync(ct);
@@ -399,13 +433,31 @@ public sealed class ImportApplicationService(
 
         if (tx is not null) await tx.CommitAsync(ct);
 
-        await WritePurchasingImportActivityAsync(
-            t,
-            ActivityActions.ImportUnapproved,
-            $"Hủy duyệt kho phiếu nhập hàng [{t.TicketCode}]",
-            ct);
+        var unapproveMsg = wasInvoiced
+            ? $"Hủy duyệt kho phiếu nhập hàng [{t.TicketCode}] (đặt lại trạng thái hóa đơn về Chưa xuất hóa đơn; giữ nháp Số HĐ: {prevInvNo ?? "-"}, Ngày HĐ: {prevInvDate?.ToString("dd/MM/yyyy") ?? "-"}, Số ĐNTT: {prevDntt ?? "-"})"
+            : $"Hủy duyệt kho phiếu nhập hàng [{t.TicketCode}]";
 
-        return WmsMapper.ToImport(t);
+        if (IsPurchasingLinked(t))
+        {
+            await WritePurchasingImportActivityAsync(
+                t,
+                ActivityActions.ImportUnapproved,
+                unapproveMsg,
+                ct);
+        }
+        else if (wasInvoiced)
+        {
+            await activity.WriteAsync(new ActivityEventWriteRequest(
+                ActivityModules.Wms,
+                ActivityActions.ImportUnapproved,
+                unapproveMsg,
+                ActivityCategories.Import,
+                EntityType: "warehouse_import",
+                EntityCode: t.TicketCode), ct);
+        }
+
+        var suggested = await LoadSuggestedDnttNumbersAsync(t.ReferenceCode, ct);
+        return WmsMapper.ToImport(t) with { SuggestedDnttNumbers = suggested };
     }
 
     /// <summary>
@@ -534,11 +586,19 @@ public sealed class ImportApplicationService(
         if (normalizedInvoice is { Length: > 100 })
             throw new DomainRuleException("Số hóa đơn không được vượt quá 100 ký tự.");
 
+        var normalizedDntt = string.IsNullOrWhiteSpace(request.DnttNumber)
+            ? null
+            : request.DnttNumber.Trim();
+        if (normalizedDntt is { Length: > 200 })
+            throw new DomainRuleException("Số ĐNTT không được vượt quá 200 ký tự.");
+
         var targetIsInvoiced = request.IsInvoiced ?? t.IsInvoiced;
         if (targetIsInvoiced && string.IsNullOrWhiteSpace(normalizedInvoice))
             throw new DomainRuleException("Vui lòng nhập số hóa đơn trước khi xác nhận đã xuất hóa đơn.");
 
         t.InvoiceNumber = normalizedInvoice;
+        t.InvoiceDate = request.InvoiceDate;
+        t.DnttNumber = normalizedDntt;
         t.IsInvoiced = targetIsInvoiced;
         if (targetIsInvoiced)
         {
@@ -555,7 +615,8 @@ public sealed class ImportApplicationService(
         t.UpdatedAt = DateTime.UtcNow;
 
         await db.SaveChangesAsync(ct);
-        return WmsMapper.ToImport(t);
+        var suggested = await LoadSuggestedDnttNumbersAsync(t.ReferenceCode, ct);
+        return WmsMapper.ToImport(t) with { SuggestedDnttNumbers = suggested };
     }
 
     public async Task<ImportAttachmentDto?> UploadAttachmentAsync(
@@ -887,6 +948,7 @@ public sealed class ImportApplicationService(
                 PlannedQuantity = i.Qty,
                 UnitPrice = i.UnitPrice,
                 KgPerUnit = i.KgPerUnit is > 0m ? i.KgPerUnit : null,
+                VatPercent = Math.Round(i.VatPercent, 2, MidpointRounding.AwayFromZero),
                 SupplierId = i.SupplierId,
                 SupplierName = ResolveLineSupplierName(i, dto.Supplier),
                 Notes = i.Notes,
@@ -936,16 +998,32 @@ public sealed class ImportApplicationService(
         await TransactionItemHelper.ApplySnapshotsAsync(db, list, ct);
     }
 
+    private static bool IsPurchasingLinked(WarehouseTransaction t) =>
+        !string.IsNullOrWhiteSpace(t.PurchasePlanCode)
+        || (!string.IsNullOrWhiteSpace(t.ReferenceCode)
+            && t.ReferenceCode.StartsWith("PO-", StringComparison.OrdinalIgnoreCase));
+
+    private async Task<List<string>> LoadSuggestedDnttNumbersAsync(string? referenceCode, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(referenceCode))
+            return [];
+
+        var poCode = referenceCode.Trim();
+        return await db.PurchasePayments
+            .AsNoTracking()
+            .Where(p => p.PoCode == poCode && p.Status != PurchasePaymentStatuses.Cancelled)
+            .OrderBy(p => p.StageNumber)
+            .Select(p => p.Code)
+            .ToListAsync(ct);
+    }
+
     private async Task WritePurchasingImportActivityAsync(
         WarehouseTransaction t,
         string action,
         string message,
         CancellationToken ct)
     {
-        var isPurchasingLinked = !string.IsNullOrWhiteSpace(t.PurchasePlanCode)
-            || (!string.IsNullOrWhiteSpace(t.ReferenceCode)
-                && t.ReferenceCode.StartsWith("PO-", StringComparison.OrdinalIgnoreCase));
-        if (!isPurchasingLinked)
+        if (!IsPurchasingLinked(t))
             return;
 
         await activity.WriteAsync(new ActivityEventWriteRequest(

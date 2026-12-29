@@ -82,6 +82,8 @@ public sealed partial class PurchaseOrderService
                     $"Số lượng dòng {planLine.LineNo} vượt phần còn lại ({remaining}).");
             if (reqLine.UnitPrice < 0)
                 throw new PurchasingConflictException($"Đơn giá dòng {planLine.LineNo} không hợp lệ.");
+            if (reqLine.VatPercent is < 0m or > 100m)
+                throw new PurchasingConflictException($"Thuế suất VAT dòng {planLine.LineNo} phải từ 0% đến 100%.");
         }
 
         await TicketCodeAllocator.AcquireNamedLockAsync(db, "pur_po_code", ct);
@@ -145,6 +147,7 @@ public sealed partial class PurchaseOrderService
                     Ordered = reqLine.Qty,
                     Received = 0,
                     PoPrice = reqLine.UnitPrice,
+                    VatPercent = Math.Round(reqLine.VatPercent, 2, MidpointRounding.AwayFromZero),
                     EstPrice = ResolvePlanLineEstPrice(planLine),
                     ExpectedDeliveryDate = reqLine.ExpectedDeliveryDate,
                     Note = string.IsNullOrWhiteSpace(reqLine.Note) ? null : reqLine.Note.Trim(),
@@ -168,6 +171,7 @@ public sealed partial class PurchaseOrderService
                     Ordered = reqLine.Qty,
                     Received = 0,
                     PoPrice = reqLine.UnitPrice,
+                    VatPercent = Math.Round(reqLine.VatPercent, 2, MidpointRounding.AwayFromZero),
                     EstPrice = ResolvePlanLineEstPrice(planLine),
                     ExpectedDeliveryDate = reqLine.ExpectedDeliveryDate,
                     Note = string.IsNullOrWhiteSpace(reqLine.Note) ? null : reqLine.Note.Trim(),
@@ -290,6 +294,10 @@ public sealed partial class PurchaseOrderService
             if (reqLine.Qty > remaining)
                 throw new PurchasingConflictException(
                     $"Số lượng dòng {planLine.LineNo} vượt phần còn lại ({remaining}).");
+            if (reqLine.UnitPrice < 0)
+                throw new PurchasingConflictException($"Đơn giá dòng {planLine.LineNo} không hợp lệ.");
+            if (reqLine.VatPercent is < 0m or > 100m)
+                throw new PurchasingConflictException($"Thuế suất VAT dòng {planLine.LineNo} phải từ 0% đến 100%.");
         }
 
         if (request.Note is not null)
@@ -325,6 +333,7 @@ public sealed partial class PurchaseOrderService
                     Ordered = reqLine.Qty,
                     Received = 0,
                     PoPrice = reqLine.UnitPrice,
+                    VatPercent = Math.Round(reqLine.VatPercent, 2, MidpointRounding.AwayFromZero),
                     EstPrice = ResolvePlanLineEstPrice(planLine),
                     ExpectedDeliveryDate = reqLine.ExpectedDeliveryDate,
                     Note = string.IsNullOrWhiteSpace(reqLine.Note) ? null : reqLine.Note.Trim(),
@@ -348,6 +357,7 @@ public sealed partial class PurchaseOrderService
                     Ordered = reqLine.Qty,
                     Received = 0,
                     PoPrice = reqLine.UnitPrice,
+                    VatPercent = Math.Round(reqLine.VatPercent, 2, MidpointRounding.AwayFromZero),
                     EstPrice = ResolvePlanLineEstPrice(planLine),
                     ExpectedDeliveryDate = reqLine.ExpectedDeliveryDate,
                     Note = string.IsNullOrWhiteSpace(reqLine.Note) ? null : reqLine.Note.Trim(),

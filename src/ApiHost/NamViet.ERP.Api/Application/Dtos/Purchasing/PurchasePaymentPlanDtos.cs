@@ -38,4 +38,5 @@ public record PurchasePaymentNextStageDto(
     IReadOnlyList<string> MissingDocTypes,
     decimal PreVatAmount = 0m,
     decimal? VatPercent = null,
-    decimal VatAmount = 0m);
+    decimal VatAmount = 0m,
+    IReadOnlyList<PurchasePaymentVatLineDto>? DefaultVatLines = null);

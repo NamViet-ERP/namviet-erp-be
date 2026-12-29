@@ -20,7 +20,10 @@ public record ImportItemDto(
     decimal? ShortageQty = null,
     string? DefectLineReason = null,
     string? ShortageLineReason = null,
-    decimal? KgPerUnit = null);
+    decimal? KgPerUnit = null,
+    decimal VatPercent = 0m,
+    decimal VatAmount = 0m,
+    decimal TotalAfterVat = 0m);
 public record ImportAttachmentDto(
     Guid Id,
     string Kind,
@@ -50,9 +53,18 @@ public record ImportDto(
     string? InvoiceNumber = null,
     bool IsInvoiced = false,
     string? InvoicedBy = null,
-    string? InvoicedAt = null);
+    string? InvoicedAt = null,
+    DateOnly? InvoiceDate = null,
+    string? DnttNumber = null,
+    List<string>? SuggestedDnttNumbers = null,
+    decimal VatAmount = 0m,
+    decimal TotalAfterVat = 0m);
 
-public record UpdateImportInvoiceRequest(string? InvoiceNumber, bool? IsInvoiced = null);
+public record UpdateImportInvoiceRequest(
+    string? InvoiceNumber,
+    bool? IsInvoiced = null,
+    DateOnly? InvoiceDate = null,
+    string? DnttNumber = null);
 
 public record ApproveImportLineSettlementRequest(
     int LineId,
@@ -111,7 +123,7 @@ public record ExportParseResultDto(
     int TotalRows,
     int ValidRows);
 
-public record ExportItemDto(string ProductId, string Sku, string Name, decimal Qty, string Unit);
+public record ExportItemDto(string ProductId, string Sku, string Name, decimal Qty, string Unit, string? Notes = null);
 public record ExportDto(
     string Id, string VoucherCode, string Date, string SoCode, string Customer,
     string WarehouseId, string WarehouseName, List<ExportItemDto> Items,
@@ -134,7 +146,8 @@ public record TransferItemDto(
     string? ConstructionPhase = null,
     decimal UnitPrice = 0m,
     decimal TotalAmount = 0m,
-    int? PurchasePlanLineId = null);
+    int? PurchasePlanLineId = null,
+    decimal? KgPerUnit = null);
 public record TransferDto(
     string Id, string VoucherCode, string Date, string FromWarehouseId, string FromWarehouseName,
     string ToWarehouseId, string ToWarehouseName, List<TransferItemDto> Items,

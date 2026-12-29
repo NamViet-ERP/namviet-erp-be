@@ -7,6 +7,9 @@ public record ReservationResult(decimal ReservedFromStock, decimal Shortfall);
 /// <summary>Phiếu HL nguồn tồn kho, trạng thái chờ duyệt - giữ chỗ khả dụng kho dự án.</summary>
 public readonly record struct PendingStockDefectHold(string ProjectCode, string MaterialCode, decimal Quantity);
 
+/// <summary>Giá nhập gần nhất giữ nguyên cặp (Đơn giá theo kg/đvt gốc, Kg/ĐVT).</summary>
+public readonly record struct LatestImportPricing(decimal UnitPrice, decimal? KgPerUnit);
+
 public interface IInventoryDomainService
 {
     /// <summary>
@@ -97,6 +100,16 @@ public interface IInventoryDomainService
     Task EnsureFactoryWarehouseAsync(string? warehouseId = null, CancellationToken ct = default);
     Task<decimal> GetFactoryLatestImportPriceAsync(string materialCode, CancellationToken ct = default);
     Task<IReadOnlyDictionary<string, decimal>> GetFactoryLatestImportPricesBatchAsync(
+        IEnumerable<string> materialCodes,
+        CancellationToken ct = default);
+    Task<IReadOnlyDictionary<string, LatestImportPricing>> GetFactoryLatestImportPricingBatchAsync(
+        IEnumerable<string> materialCodes,
+        CancellationToken ct = default);
+    Task<IReadOnlyDictionary<string, LatestImportPricing>> GetGeneralLatestImportPricingBatchAsync(
+        IEnumerable<string> materialCodes,
+        CancellationToken ct = default);
+    Task<IReadOnlyDictionary<string, LatestImportPricing>> GetProjectLatestImportPricingBatchAsync(
+        string sourceProjectCode,
         IEnumerable<string> materialCodes,
         CancellationToken ct = default);
     Task<IReadOnlyDictionary<string, decimal>> GetGeneralTransferUnitPricesBatchAsync(

@@ -327,34 +327,38 @@ public sealed class WmsPurchasingUpgradeTests : IDisposable
             "pending", "Admin", "", null, "DA-01",
             IsFactoryDirectIssue: false, ExportPurpose: null)));
 
-        // 2. New IsFactoryDirectIssue = true on Create -> DomainRuleException
+        // 2. General -> Project MUST reject IsFactoryDirectIssue = true (Kho tồn goes via Kho dự án)
         await Assert.ThrowsAsync<DomainRuleException>(() => _transfers.CreateAsync(new CreateTransferDto(
-            "", "15/12/2026", WmsWarehouseIds.Factory, "",
+            "", "15/12/2026", WmsWarehouseIds.General, "",
             [new TransferItemDto("VT-BULONG", "VT-BULONG", "Bu lông M12", 10m, "Cái")],
             "pending", "Admin", "", null, "DA-01",
-            IsFactoryDirectIssue: true, ExportPurpose: FactoryExportPurposes.Manufacture)));
+            IsFactoryDirectIssue: true, ExportPurpose: null)));
 
-        // 3. Create valid pending with "LẮP ĐẶT" label (normalized to "lap_dat")
+        // 3. Create valid pending Factory -> Project with "LẮP ĐẶT" label (Cách B: IsFactoryDirectIssue = true)
         var created = await _transfers.CreateAsync(new CreateTransferDto(
             "", "15/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-BULONG", "VT-BULONG", "Bu lông M12", 10m, "Cái")],
             "pending", "Admin", "", null, "DA-01",
-            IsFactoryDirectIssue: false, ExportPurpose: "LẮP ĐẶT"));
+            IsFactoryDirectIssue: true, ExportPurpose: "LẮP ĐẶT"));
+        Assert.True(created.IsFactoryDirectIssue);
         Assert.Equal("lap_dat", created.ExportPurpose);
         Assert.Equal("LẮP ĐẶT", created.ExportPurposeLabel);
 
-        // 4. Reject IsFactoryDirectIssue = true and invalid ExportPurpose on Update
-        await Assert.ThrowsAsync<DomainRuleException>(() => _transfers.UpdateAsync(created.Id, new CreateTransferDto(
+        // 4. Reject invalid ExportPurpose on Update; IsFactoryDirectIssue stays true for Factory -> Project
+        var updated = await _transfers.UpdateAsync(created.Id, new CreateTransferDto(
             created.VoucherCode, "15/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-BULONG", "VT-BULONG", "Bu lông M12", 10m, "Cái")],
             "pending", "Admin", "", null, "DA-01",
-            IsFactoryDirectIssue: true, ExportPurpose: FactoryExportPurposes.Manufacture)));
+            IsFactoryDirectIssue: false, ExportPurpose: FactoryExportPurposes.Manufacture));
+        Assert.NotNull(updated);
+        Assert.True(updated!.IsFactoryDirectIssue);
+        Assert.Equal("che_tao", updated.ExportPurpose);
 
         await Assert.ThrowsAsync<DomainRuleException>(() => _transfers.UpdateAsync(created.Id, new CreateTransferDto(
             created.VoucherCode, "15/12/2026", WmsWarehouseIds.Factory, "",
             [new TransferItemDto("VT-BULONG", "VT-BULONG", "Bu lông M12", 10m, "Cái")],
             "pending", "Admin", "", null, "DA-01",
-            IsFactoryDirectIssue: false, ExportPurpose: "other")));
+            IsFactoryDirectIssue: true, ExportPurpose: "other")));
 
         // 5. Legacy DB pending factory transfer with NULL ExportPurpose must fail ApproveAsync cleanly
         var legacyPending = new WarehouseTransaction
@@ -539,7 +543,7 @@ public sealed class WmsPurchasingUpgradeTests : IDisposable
         var approved = await _transfers.ApproveAsync(pending.Id);
         Assert.NotNull(approved);
         Assert.Equal("approved", approved!.Status);
-        Assert.Equal(1600m, approved.Items.Single(i => i.Sku == "VT-BULONG").UnitPrice);
+        Assert.Equal(2000m, approved.Items.Single(i => i.Sku == "VT-BULONG").UnitPrice);
         Assert.Equal(9000m, approved.Items.Single(i => i.Sku == "VT-THEP").UnitPrice);
         Assert.Equal(0m, approved.Items.Single(i => i.Sku == "VT-ZERO").UnitPrice);
 
@@ -798,30 +802,26 @@ public sealed class WmsPurchasingUpgradeTests : IDisposable
             Assert.DoesNotContain("Thành tiền", cellTexts);
         }
 
-        // 2. 2-Sheet Import Workbook (prices visible vs masked)
-        var importDtos = await _imports.ListAsync(null, null, CancellationToken.None);
+        // 2. Single-Sheet MISA Import Workbook ("File nhập kho misa", 11 cols with prices / 9 cols without)
+        var importDtos = await _imports.ListApprovedForExportAsync(null, null, CancellationToken.None);
         using (var ms = new MemoryStream(_excel.BuildImportWorkbook(importDtos, includePrices: true)))
         using (var wb = new XLWorkbook(ms))
         {
-            Assert.Equal(2, wb.Worksheets.Count);
-            Assert.Equal("Tong hop phieu nhap", wb.Worksheet(1).Name);
-            Assert.Equal("Chi tiet vat tu nhap", wb.Worksheet(2).Name);
-            var s1Headers = Enumerable.Range(1, 15).Select(c => wb.Worksheet(1).Cell(1, c).GetString()).ToList();
-            Assert.Contains("Số hóa đơn", s1Headers);
-            Assert.Contains("Trạng thái hóa đơn", s1Headers);
-            Assert.Contains("Tổng GT", s1Headers);
-            var s2Headers = Enumerable.Range(1, 18).Select(c => wb.Worksheet(2).Cell(1, c).GetString()).ToList();
-            Assert.Contains("Đơn giá", s2Headers);
-            Assert.Contains("Thành tiền", s2Headers);
+            Assert.Equal(1, wb.Worksheets.Count);
+            var ws = wb.Worksheet(1);
+            Assert.Equal("File nhập kho misa", ws.Name);
+            var headers = Enumerable.Range(1, 11).Select(c => ws.Cell(1, c).GetString()).ToList();
+            Assert.Equal(["Ngày", "Phiếu NK", "Nhà cung cấp", "Số hóa đơn", "Tên hàng hóa", "Mã hàng hóa", "ĐVT", "S.LG", "Đơn giá", "Thành tiền", "Công trình"], headers);
         }
         using (var ms = new MemoryStream(_excel.BuildImportWorkbook(importDtos, includePrices: false)))
         using (var wb = new XLWorkbook(ms))
         {
-            var s1Headers = Enumerable.Range(1, 15).Select(c => wb.Worksheet(1).Cell(1, c).GetString()).ToList();
-            Assert.DoesNotContain("Tổng GT", s1Headers);
-            var s2Headers = Enumerable.Range(1, 18).Select(c => wb.Worksheet(2).Cell(1, c).GetString()).ToList();
-            Assert.DoesNotContain("Đơn giá", s2Headers);
-            Assert.DoesNotContain("Thành tiền", s2Headers);
+            Assert.Equal(1, wb.Worksheets.Count);
+            var ws = wb.Worksheet(1);
+            var headers = Enumerable.Range(1, 9).Select(c => ws.Cell(1, c).GetString()).ToList();
+            Assert.Equal(["Ngày", "Phiếu NK", "Nhà cung cấp", "Số hóa đơn", "Tên hàng hóa", "Mã hàng hóa", "ĐVT", "S.LG", "Công trình"], headers);
+            Assert.DoesNotContain("Đơn giá", headers);
+            Assert.DoesNotContain("Thành tiền", headers);
         }
 
         // 3. Company Total ("Kho tổng") + Price Masking + Accounting Workbook Sheet 4 + Detail metadata

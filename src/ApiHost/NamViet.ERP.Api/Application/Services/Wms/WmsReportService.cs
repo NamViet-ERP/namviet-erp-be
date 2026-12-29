@@ -626,7 +626,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         var r2 = 2;
         foreach (var row in projectSummary)
         {
-            var sourceLabel = row.SourceType == "direct" ? "Đưa thẳng công trình" : "Qua kho";
+            var sourceLabel = row.SourceType == "direct" ? "Xuất thẳng công trình" : "Qua kho";
             if (includeValues)
             {
                 WriteTypedRow(s2, r2++,
@@ -664,7 +664,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         var r3 = 2;
         foreach (var row in projectDetail)
         {
-            var sourceLabel = row.SourceType == "direct" ? "Đưa thẳng công trình" : "Qua kho";
+            var sourceLabel = row.SourceType == "direct" ? "Xuất thẳng công trình" : "Qua kho";
             if (includeValues)
             {
                 WriteTypedRow(s3, r3++,
@@ -868,7 +868,7 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                     if (string.IsNullOrWhiteSpace(targetProj)) continue;
 
                     var whName = t.IsDirectProcurement
-                        ? "Đưa thẳng công trình"
+                        ? "Xuất thẳng công trình"
                         : (!string.IsNullOrWhiteSpace(t.WarehouseId) ? ResolveWhName(t.WarehouseId) : "Nhập kho dự án");
 
                     var emitBoth = t.IsDirectProcurement && !linkedDirectImports.Contains(t.TicketCode);

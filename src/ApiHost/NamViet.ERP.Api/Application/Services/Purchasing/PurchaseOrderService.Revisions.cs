@@ -302,7 +302,8 @@ public sealed partial class PurchaseOrderService
                 l.Note,
                 l.WarrantyMonths,
                 string.IsNullOrWhiteSpace(l.WarrantyAnchorType) ? "delivery" : l.WarrantyAnchorType,
-                l.KgPerUnit))
+                l.KgPerUnit,
+                l.VatPercent))
             .ToList();
 
         if (activeReqLines.Count == 0)
@@ -370,6 +371,7 @@ public sealed partial class PurchaseOrderService
 
                 existingItem.Ordered = revLine.Ordered;
                 existingItem.PoPrice = revLine.PoPrice;
+                existingItem.VatPercent = Math.Round(revLine.VatPercent, 2, MidpointRounding.AwayFromZero);
                 existingItem.KgPerUnit = revLine.KgPerUnit;
                 existingItem.ExpectedDeliveryDate = revLine.ExpectedDeliveryDate;
                 existingItem.Note = revLine.Note;
@@ -404,6 +406,7 @@ public sealed partial class PurchaseOrderService
                     Defected = 0m,
                     AcceptedServiceQty = 0m,
                     PoPrice = revLine.PoPrice,
+                    VatPercent = Math.Round(revLine.VatPercent, 2, MidpointRounding.AwayFromZero),
                     EstPrice = revLine.EstPrice,
                     ExpectedDeliveryDate = revLine.ExpectedDeliveryDate,
                     Note = revLine.Note,
@@ -651,7 +654,10 @@ public sealed partial class PurchaseOrderService
                 throw new PurchasingConflictException("Số lượng dòng PO sửa đổi phải lớn hơn 0.");
             if (reqLine.UnitPrice < 0)
                 throw new PurchasingConflictException("Đơn giá dòng PO sửa đổi không được âm.");
+            if (reqLine.VatPercent is < 0m or > 100m)
+                throw new PurchasingConflictException("Thuế suất VAT dòng PO sửa đổi phải từ 0% đến 100%.");
 
+            var vatPercent = Math.Round(reqLine.VatPercent, 2, MidpointRounding.AwayFromZero);
             var warrantyMonths = Math.Clamp(reqLine.WarrantyMonths, 0, 120);
             var warrantyAnchor = NormalizeWarrantyAnchor(reqLine.WarrantyAnchorType);
             var note = string.IsNullOrWhiteSpace(reqLine.Note) ? null : reqLine.Note.Trim();
@@ -691,9 +697,12 @@ public sealed partial class PurchaseOrderService
                 var kgPerUnit = reqLine.KgPerUnit is > 0m ? reqLine.KgPerUnit : item.KgPerUnit;
                 var prevAmount = PurchasingMapper.ComputePoLineAmount(item.Ordered, item.PoPrice, item.KgPerUnit);
                 var newAmount = PurchasingMapper.ComputePoLineAmount(reqLine.Qty, reqLine.UnitPrice, kgPerUnit);
+                var lineVatAmount = PurchasingMapper.ComputeLineVatAmount(newAmount, vatPercent);
+                var lineTotalAfterVat = Math.Round(newAmount + lineVatAmount, 2);
 
                 var isModified = item.Ordered != reqLine.Qty
                     || item.PoPrice != reqLine.UnitPrice
+                    || item.VatPercent != vatPercent
                     || item.KgPerUnit != kgPerUnit
                     || item.ExpectedDeliveryDate != reqLine.ExpectedDeliveryDate
                     || item.WarrantyMonths != warrantyMonths
@@ -725,7 +734,11 @@ public sealed partial class PurchaseOrderService
                     PrevLineAmount: prevAmount,
                     ChangeType: isModified
                         ? PurchaseOrderRevisionChangeTypes.Modified
-                        : PurchaseOrderRevisionChangeTypes.Unchanged));
+                        : PurchaseOrderRevisionChangeTypes.Unchanged,
+                    VatPercent: vatPercent,
+                    VatAmount: lineVatAmount,
+                    TotalAfterVat: lineTotalAfterVat,
+                    PrevVatPercent: item.VatPercent));
             }
             else
             {
@@ -771,6 +784,8 @@ public sealed partial class PurchaseOrderService
                     ? reqLine.KgPerUnit
                     : PurchasingMapper.ResolvePlanLineKgPerUnit(planLine);
                 var newAmount = PurchasingMapper.ComputePoLineAmount(reqLine.Qty, reqLine.UnitPrice, kgPerUnit);
+                var lineVatAmount = PurchasingMapper.ComputeLineVatAmount(newAmount, vatPercent);
+                var lineTotalAfterVat = Math.Round(newAmount + lineVatAmount, 2);
 
                 result.Add(new PurchaseOrderRevisionLineDto(
                     PoItemId: null,
@@ -795,7 +810,11 @@ public sealed partial class PurchaseOrderService
                     PrevOrdered: null,
                     PrevPoPrice: null,
                     PrevLineAmount: null,
-                    ChangeType: PurchaseOrderRevisionChangeTypes.Added));
+                    ChangeType: PurchaseOrderRevisionChangeTypes.Added,
+                    VatPercent: vatPercent,
+                    VatAmount: lineVatAmount,
+                    TotalAfterVat: lineTotalAfterVat,
+                    PrevVatPercent: null));
             }
         }
 
@@ -841,7 +860,11 @@ public sealed partial class PurchaseOrderService
                 PrevOrdered: item.Ordered,
                 PrevPoPrice: item.PoPrice,
                 PrevLineAmount: prevAmount,
-                ChangeType: PurchaseOrderRevisionChangeTypes.Removed));
+                ChangeType: PurchaseOrderRevisionChangeTypes.Removed,
+                VatPercent: item.VatPercent,
+                VatAmount: 0m,
+                TotalAfterVat: 0m,
+                PrevVatPercent: item.VatPercent));
         }
 
         return result;
@@ -851,6 +874,8 @@ public sealed partial class PurchaseOrderService
         items.Select(i =>
         {
             var lineAmount = PurchasingMapper.ComputePoLineAmount(i.Ordered, i.PoPrice, i.KgPerUnit);
+            var lineVatAmount = PurchasingMapper.ComputeLineVatAmount(lineAmount, i.VatPercent);
+            var lineTotalAfterVat = Math.Round(lineAmount + lineVatAmount, 2);
             return new PurchaseOrderRevisionLineDto(
                 PoItemId: i.Id,
                 PlanLineId: i.PlanLineId,
@@ -874,7 +899,11 @@ public sealed partial class PurchaseOrderService
                 PrevOrdered: i.Ordered,
                 PrevPoPrice: i.PoPrice,
                 PrevLineAmount: lineAmount,
-                ChangeType: PurchaseOrderRevisionChangeTypes.Unchanged);
+                ChangeType: PurchaseOrderRevisionChangeTypes.Unchanged,
+                VatPercent: i.VatPercent,
+                VatAmount: lineVatAmount,
+                TotalAfterVat: lineTotalAfterVat,
+                PrevVatPercent: i.VatPercent);
         }).ToList();
 
     private static List<PurchaseOrderRevisionLineDto> DeserializeRevisionLines(string json)
@@ -890,30 +919,43 @@ public sealed partial class PurchaseOrderService
         }
     }
 
-    private static PurchaseOrderRevisionDto ToRevisionDto(PurchaseOrderRevision r) => new(
-        r.Id,
-        r.PoCode,
-        r.RevisionNumber,
-        r.Status,
-        r.Reason,
-        r.OrderDate,
-        r.Note,
-        r.TotalAmount,
-        r.PreviousTotalAmount,
-        DeserializeRevisionLines(r.LinesJson),
-        r.CreatedById,
-        r.CreatedByName,
-        r.CreatedAt,
-        r.SubmittedAt,
-        r.L1ApprovedById,
-        r.L1ApprovedByName,
-        r.L1ApprovedAt,
-        r.L2ApprovedById,
-        r.L2ApprovedByName,
-        r.L2ApprovedAt,
-        r.RejectedById,
-        r.RejectedByName,
-        r.RejectedAt,
-        r.RejectReason,
-        r.UpdatedAt);
+    private static PurchaseOrderRevisionDto ToRevisionDto(PurchaseOrderRevision r)
+    {
+        var lines = DeserializeRevisionLines(r.LinesJson);
+        var vatAmount = Math.Round(
+            lines
+                .Where(l => !string.Equals(l.ChangeType, PurchaseOrderRevisionChangeTypes.Removed, StringComparison.OrdinalIgnoreCase))
+                .Sum(l => l.VatAmount),
+            2);
+        var totalAfterVat = Math.Round(r.TotalAmount + vatAmount, 2);
+
+        return new(
+            r.Id,
+            r.PoCode,
+            r.RevisionNumber,
+            r.Status,
+            r.Reason,
+            r.OrderDate,
+            r.Note,
+            r.TotalAmount,
+            r.PreviousTotalAmount,
+            lines,
+            r.CreatedById,
+            r.CreatedByName,
+            r.CreatedAt,
+            r.SubmittedAt,
+            r.L1ApprovedById,
+            r.L1ApprovedByName,
+            r.L1ApprovedAt,
+            r.L2ApprovedById,
+            r.L2ApprovedByName,
+            r.L2ApprovedAt,
+            r.RejectedById,
+            r.RejectedByName,
+            r.RejectedAt,
+            r.RejectReason,
+            r.UpdatedAt,
+            vatAmount,
+            totalAfterVat);
+    }
 }
