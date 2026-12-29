@@ -8,6 +8,7 @@ using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Common;
 using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Application.Services.Wms;
@@ -250,7 +251,7 @@ public sealed partial class OpeningStockImportService(
             : null;
 
         var ticketCode = await TicketCodeAllocator.NextAsync(db, TransactionType.Import, ct);
-        var userName = !string.IsNullOrWhiteSpace(currentUser.Name) ? currentUser.Name : "Admin";
+        var userName = CreatedByResolver.Resolve(currentUser);
         var generalWarehouseId = await inventory.GetGeneralWarehouseIdAsync(ct);
         if (project == null)
             await inventory.EnsureGeneralWarehouseAsync(generalWarehouseId, ct);
@@ -261,7 +262,7 @@ public sealed partial class OpeningStockImportService(
             TransactionType = TransactionType.Import,
             ProjectCode = project?.ProjectCode,
             InvoiceNumber = "OPENING-STOCK",
-            CreatedById = currentUser.IsAuthenticated ? currentUser.Id : Guid.Empty,
+            CreatedById = CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty,
             CreatedByName = userName,
             ApprovalStatus = ApprovalStatus.Approved,
             WarehouseApprovalStatus = WarehouseKeeperApprovalStatus.Approved,

@@ -4,6 +4,7 @@ using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.SharedKernel.Authorization;
+using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
@@ -144,10 +145,6 @@ public sealed partial class PurchaseEstimateService
         header.UpdatedAt = DateTime.UtcNow;
     }
 
-    private (Guid Id, string Name) Actor()
-    {
-        var name = string.IsNullOrWhiteSpace(currentUser.Name) ? currentUser.Email : currentUser.Name;
-        if (string.IsNullOrWhiteSpace(name)) name = "Hệ thống";
-        return (currentUser.IsAuthenticated ? currentUser.Id : Guid.Empty, name);
-    }
+    private (Guid Id, string Name) Actor() =>
+        (CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty, CreatedByResolver.Resolve(currentUser));
 }

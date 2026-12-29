@@ -86,7 +86,9 @@ public record WmsProjectXntDetailRowDto(
     string? SupplierName = null,
     string? InvoiceNumber = null,
     string? ExportPurpose = null,
-    string? ExportPurposeLabel = null);
+    string? ExportPurposeLabel = null,
+    string? CreatedBy = null,
+    string? ApprovedBy = null);
 
 public record WmsCompanyTotalRowDto(
     string MaterialCode,

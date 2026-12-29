@@ -52,9 +52,19 @@ public class VoucherDeleteAuditHistoryTests
         Assert.True(deleted);
         var afterDeleteUtc = DateTime.UtcNow.AddSeconds(2);
 
-        var importEvent = await harness.Db.ActivityEvents.AsNoTracking()
-            .SingleAsync(e => e.Module == ActivityModules.Wms && e.EntityCode == createdImport.VoucherCode);
-        Assert.Equal(ActivityActions.ImportDeleted, importEvent.Action);
+        var importEvents = await harness.Db.ActivityEvents.AsNoTracking()
+            .Where(e => e.Module == ActivityModules.Wms && e.EntityCode == createdImport.VoucherCode)
+            .OrderBy(e => e.Id)
+            .ToListAsync();
+        Assert.Equal(2, importEvents.Count);
+
+        var createdEvent = Assert.Single(importEvents, e => e.Action == ActivityActions.ImportCreated);
+        Assert.Equal(ActivityCategories.Import, createdEvent.CategoryLabel);
+        Assert.Equal("warehouse_import", createdEvent.EntityType);
+        Assert.Equal("Nguyễn Văn Thủ Kho", createdEvent.ActorName);
+        Assert.Equal($"Tạo phiếu nhập kho [{createdImport.VoucherCode}]", createdEvent.Message);
+
+        var importEvent = Assert.Single(importEvents, e => e.Action == ActivityActions.ImportDeleted);
         Assert.Equal(ActivityCategories.Import, importEvent.CategoryLabel);
         Assert.Equal("warehouse_import", importEvent.EntityType);
         Assert.Equal("Nguyễn Văn Thủ Kho", importEvent.ActorName);
@@ -62,8 +72,12 @@ public class VoucherDeleteAuditHistoryTests
         Assert.InRange(importEvent.OccurredAt, beforeDeleteUtc, afterDeleteUtc);
 
         var history = await harness.Notifications.GetHistoryAsync(["wms.imports.view:all"]);
-        var importItem = Assert.Single(history.Items, i => i.VoucherCode == createdImport.VoucherCode);
-        Assert.Equal("Hủy phiếu nhập kho", importItem.Title);
+        var importHistoryItems = history.Items.Where(i => i.VoucherCode == createdImport.VoucherCode).ToList();
+        Assert.Equal(2, importHistoryItems.Count);
+        var createdHistItem = Assert.Single(importHistoryItems, i => i.Title == "Tạo phiếu nhập kho");
+        Assert.Equal("Nguyễn Văn Thủ Kho", createdHistItem.CreatedByName);
+
+        var importItem = Assert.Single(importHistoryItems, i => i.Title == "Hủy phiếu nhập kho");
         Assert.Equal("Nguyễn Văn Thủ Kho", importItem.CreatedByName);
         Assert.Equal(createdImport.VoucherCode, importItem.VoucherCode);
         Assert.Matches(@"^\d{2}/\d{2}/\d{4} \d{2}:\d{2}$", importItem.TimeLabel);

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Api.Services.Storage;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
@@ -44,7 +45,8 @@ public sealed partial class PurchaseDefectApplicationService(
     WarehouseDbContext db,
     ICurrentUser currentUser,
     IFileStorage fileStorage,
-    IInventoryDomainService inventory) : IPurchaseDefectApplicationService
+    IInventoryDomainService inventory,
+    IActivityEventWriter? activity = null) : IPurchaseDefectApplicationService
 {
     public const string PoItemNotePrefix = PurchaseOrderReceiptService.PoItemNotePrefix;
 
@@ -201,8 +203,8 @@ public sealed partial class PurchaseDefectApplicationService(
             Status = PurchaseDefectStatuses.Draft,
             Reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim(),
             Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
-            CreatedById = currentUser.Id,
-            CreatedByName = currentUser.Name ?? "System",
+            CreatedById = CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty,
+            CreatedByName = CreatedByResolver.Resolve(currentUser),
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
             Items = defectItems,
@@ -213,6 +215,7 @@ public sealed partial class PurchaseDefectApplicationService(
 
         db.PurchaseDefects.Add(defect);
         await db.SaveChangesAsync(ct);
+        await WriteDefectCreatedActivityAsync(defect.TicketCode, ct);
         return ToDto(await FindAsync(ticket, ct) ?? defect);
     }
 
@@ -330,8 +333,8 @@ public sealed partial class PurchaseDefectApplicationService(
             Status = PurchaseDefectStatuses.Draft,
             Reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim(),
             Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
-            CreatedById = currentUser.Id,
-            CreatedByName = currentUser.Name ?? "System",
+            CreatedById = CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty,
+            CreatedByName = CreatedByResolver.Resolve(currentUser),
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
             Items = defectItems,
@@ -342,6 +345,7 @@ public sealed partial class PurchaseDefectApplicationService(
 
         db.PurchaseDefects.Add(defect);
         await db.SaveChangesAsync(ct);
+        await WriteDefectCreatedActivityAsync(defect.TicketCode, ct);
         return ToDto(await FindAsync(ticket, ct) ?? defect);
     }
 
@@ -499,4 +503,16 @@ public sealed partial class PurchaseDefectApplicationService(
             fileName,
             FileUploadValidator.DefectAttachmentExtensions,
             msg => new PurchasingConflictException(msg));
+
+    private async Task WriteDefectCreatedActivityAsync(string ticketCode, CancellationToken ct)
+    {
+        if (activity is null) return;
+        await activity.WriteAsync(new ActivityEventWriteRequest(
+            ActivityModules.Wms,
+            ActivityActions.DefectCreated,
+            $"Tạo phiếu hàng lỗi [{ticketCode}]",
+            ActivityCategories.Defect,
+            EntityType: "purchase_defect",
+            EntityCode: ticketCode), ct);
+    }
 }

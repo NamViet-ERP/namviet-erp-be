@@ -48,8 +48,8 @@ public class CreateTransactionHandler(
                 InvoiceNumber = req.InvoiceNumber,
                 DnttNumber = req.DnttNumber,
                 Notes = req.Notes,
-                CreatedById = currentUser.Id,
-                CreatedByName = currentUser.Name,
+                CreatedById = CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty,
+                CreatedByName = CreatedByResolver.Resolve(currentUser),
                 ApprovalStatus = ApprovalStatus.Pending,
                 Items = req.Items.Select(i =>
                 {

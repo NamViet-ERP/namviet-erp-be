@@ -7,6 +7,7 @@ using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.SupplierEvaluation;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Helpers;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Services;
+using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
@@ -73,8 +74,8 @@ public sealed partial class PurchasePlanService
                 "Kế hoạch đang có một phiên bản điều chỉnh chưa hoàn tất (nháp hoặc chờ duyệt). Vui lòng xử lý hoặc xóa trước khi tạo mới.");
 
         var now = DateTime.UtcNow;
-        var actorId = currentUser.IsAuthenticated ? currentUser.Id : (Guid?)null;
-        var actorName = CurrentPlanActorName();
+        var actorId = CreatedByResolver.ResolveId(currentUser);
+        var actorName = CreatedByResolver.Resolve(currentUser);
         var baselineLines = BuildPlanBaselineLines(plan.Lines);
         var baselineJson = JsonSerializer.Serialize(baselineLines, PlanRevisionJsonOptions);
 
@@ -223,8 +224,8 @@ public sealed partial class PurchasePlanService
             throw new PurchasingConflictException("Bản điều chỉnh phải có ít nhất một dòng.");
 
         var now = DateTime.UtcNow;
-        var actorId = currentUser.IsAuthenticated ? currentUser.Id : (Guid?)null;
-        var actorName = CurrentPlanActorName();
+        var actorId = CreatedByResolver.ResolveId(currentUser);
+        var actorName = CreatedByResolver.Resolve(currentUser);
 
         revision.Status = PurchasePlanRevisionStatuses.PendingL1;
         revision.SubmittedById = actorId;
@@ -534,8 +535,8 @@ public sealed partial class PurchasePlanService
         }
 
         var now = DateTime.UtcNow;
-        var actorId = currentUser.IsAuthenticated ? currentUser.Id : (Guid?)null;
-        var actorName = CurrentPlanActorName();
+        var actorId = CreatedByResolver.ResolveId(currentUser);
+        var actorName = CreatedByResolver.Resolve(currentUser);
 
         if (revision.Note is not null)
             plan.Note = revision.Note;

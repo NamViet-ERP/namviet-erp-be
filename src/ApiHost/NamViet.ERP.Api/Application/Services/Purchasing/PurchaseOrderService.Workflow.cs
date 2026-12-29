@@ -118,8 +118,8 @@ public sealed partial class PurchaseOrderService
             SupplierPaymentTermsDays = terms,
             SupplierNameSnapshot = supplier.SupplierName,
             PaymentDueDate = orderDate.AddDays(terms),
-            CreatedById = currentUser.IsAuthenticated ? currentUser.Id : null,
-            CreatedByName = currentUser.IsAuthenticated ? currentUser.Name : null,
+            CreatedById = CreatedByResolver.ResolveId(currentUser),
+            CreatedByName = CreatedByResolver.Resolve(currentUser),
             CreatedAt = now,
             UpdatedAt = now,
         };

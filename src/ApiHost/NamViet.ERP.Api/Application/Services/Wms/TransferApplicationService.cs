@@ -63,7 +63,7 @@ public sealed class TransferApplicationService(
 
         var approvalStatus = WmsMapper.FromClientApprovalStatus(dto.Status);
 
-        return await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
+        var created = await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
         {
             db.ChangeTracker.Clear();
 
@@ -90,6 +90,19 @@ public sealed class TransferApplicationService(
 
             return await MapTransferResponseAsync(transaction, ct);
         }, ct: ct);
+
+        if (activity is not null)
+        {
+            await activity.WriteAsync(new ActivityEventWriteRequest(
+                ActivityModules.Wms,
+                ActivityActions.TransferCreated,
+                $"Tạo phiếu chuyển kho [{created.VoucherCode}]",
+                ActivityCategories.Transfer,
+                EntityType: "warehouse_transfer",
+                EntityCode: created.VoucherCode), ct);
+        }
+
+        return created;
     }
 
     public async Task<TransferDto?> UpdateAsync(string id, CreateTransferDto dto, CancellationToken ct = default)
@@ -437,8 +450,8 @@ public sealed class TransferApplicationService(
             IsFactoryDirectIssue = isFromFactory,
             ExportPurpose = isFromFactory ? FactoryExportPurposes.Normalize(dto.ExportPurpose) : null,
             Notes = dto.Note,
-            CreatedById = currentUser.Id,
-            CreatedByName = string.IsNullOrEmpty(dto.CreatedBy) ? currentUser.Name : dto.CreatedBy,
+            CreatedById = CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty,
+            CreatedByName = CreatedByResolver.Resolve(currentUser, dto.CreatedBy),
             ApprovalStatus = approvalStatus,
             Items = MapItems(dto.Items, ticketCode),
         };

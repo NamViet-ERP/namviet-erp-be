@@ -237,8 +237,8 @@ public sealed class PurchasePaymentService(
                 DueDate = request.DueDate,
                 Status = PurchasePaymentStatuses.Draft,
                 Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
-                CreatedById = currentUser.IsAuthenticated ? currentUser.Id : null,
-                CreatedByName = currentUser.IsAuthenticated ? currentUser.Name : null,
+                CreatedById = CreatedByResolver.ResolveId(currentUser),
+                CreatedByName = CreatedByResolver.Resolve(currentUser),
                 CreatedAt = now,
                 UpdatedAt = now,
             };

@@ -889,6 +889,7 @@ public class WarehouseDbContext(DbContextOptions<WarehouseDbContext> options) : 
             e.Property(c => c.FileName).HasMaxLength(255);
             e.Property(c => c.StorageKey).HasMaxLength(500);
             e.Property(c => c.UploadedByName).HasMaxLength(200);
+            e.Property(c => c.CreatedByName).HasMaxLength(200);
             e.HasIndex(c => c.Code).IsUnique().HasFilter("\"DeletedAt\" IS NULL");
             e.HasIndex(c => c.ProjectCode);
             e.HasIndex(c => c.SupplierId);

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
+using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
@@ -81,8 +82,8 @@ public sealed partial class PurchaseDefectApplicationService
                 ? $"Tạo từ kiểm nhận {import.TicketCode}"
                 : defectReason.Trim(),
             Note = string.IsNullOrWhiteSpace(import.ShortageReport) ? null : $"Thiếu hàng (NK): {import.ShortageReport}",
-            CreatedById = currentUser.Id,
-            CreatedByName = currentUser.Name ?? "System",
+            CreatedById = CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty,
+            CreatedByName = CreatedByResolver.Resolve(currentUser),
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
             Items = defectItems,

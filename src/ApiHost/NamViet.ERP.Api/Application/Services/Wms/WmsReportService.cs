@@ -488,7 +488,9 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                     m.SupplierName,
                     m.InvoiceNumber,
                     m.ExportPurpose,
-                    m.ExportPurposeLabel);
+                    m.ExportPurposeLabel,
+                    m.CreatedBy,
+                    m.ApprovedBy);
             })
             .ToList();
     }
@@ -653,12 +655,14 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 "Mã dự án", "Tên dự án", "Ngày duyệt", "Số chứng từ", "NCC", "Số hóa đơn", "Mục đích xuất",
                 "Mã vật tư", "Tên vật tư", "ĐVT", "Kho", "Nguồn",
                 "SL nhập", "Đơn giá nhập", "Thành tiền nhập",
-                "SL xuất", "Đơn giá xuất", "Thành tiền xuất"
+                "SL xuất", "Đơn giá xuất", "Thành tiền xuất",
+                "Người lập", "Người duyệt"
             }
             : new[]
             {
                 "Mã dự án", "Tên dự án", "Ngày duyệt", "Số chứng từ", "NCC", "Số hóa đơn", "Mục đích xuất",
-                "Mã vật tư", "Tên vật tư", "ĐVT", "Kho", "Nguồn", "SL nhập", "SL xuất"
+                "Mã vật tư", "Tên vật tư", "ĐVT", "Kho", "Nguồn", "SL nhập", "SL xuất",
+                "Người lập", "Người duyệt"
             };
         WriteStyledHeaders(s3, s3Headers);
         var r3 = 2;
@@ -672,7 +676,8 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                     row.SupplierName ?? "", row.InvoiceNumber ?? "", row.ExportPurposeLabel ?? "",
                     row.MaterialCode, row.MaterialName, row.Unit, row.WarehouseName, sourceLabel,
                     row.ImportQty, row.ImportUnitPrice, row.ImportAmount,
-                    row.ExportQty, row.ExportUnitPrice, row.ExportAmount);
+                    row.ExportQty, row.ExportUnitPrice, row.ExportAmount,
+                    row.CreatedBy ?? "", row.ApprovedBy ?? "");
             }
             else
             {
@@ -680,7 +685,8 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                     row.ProjectCode, row.ProjectName, row.ApprovedDate, row.TicketCode,
                     row.SupplierName ?? "", row.InvoiceNumber ?? "", row.ExportPurposeLabel ?? "",
                     row.MaterialCode, row.MaterialName, row.Unit, row.WarehouseName, sourceLabel,
-                    row.ImportQty, row.ExportQty);
+                    row.ImportQty, row.ExportQty,
+                    row.CreatedBy ?? "", row.ApprovedBy ?? "");
             }
         }
         s3.Columns().AdjustToContents();
@@ -829,6 +835,8 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
             var invoiceNumber = string.IsNullOrWhiteSpace(t.InvoiceNumber) ? null : t.InvoiceNumber.Trim();
             var exportPurpose = FactoryExportPurposes.Normalize(t.ExportPurpose);
             var exportPurposeLabel = FactoryExportPurposes.DisplayLabel(exportPurpose);
+            var createdBy = string.IsNullOrWhiteSpace(t.CreatedByName) ? null : t.CreatedByName.Trim();
+            var approvedBy = string.IsNullOrWhiteSpace(t.ApprovedByName) ? null : t.ApprovedByName.Trim();
 
             result.Add(new ProjectMovementLine(
                 trimmedProj,
@@ -849,7 +857,9 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
                 supplierName,
                 invoiceNumber,
                 exportPurpose,
-                exportPurposeLabel));
+                exportPurposeLabel,
+                createdBy,
+                approvedBy));
         }
 
         foreach (var t in txs)
@@ -1028,7 +1038,9 @@ public sealed class WmsReportService(WarehouseDbContext db) : IWmsReportService
         string? SupplierName,
         string? InvoiceNumber,
         string? ExportPurpose,
-        string? ExportPurposeLabel);
+        string? ExportPurposeLabel,
+        string? CreatedBy,
+        string? ApprovedBy);
 
     private sealed class CompanyTotalAccumulator(
         string materialCode,

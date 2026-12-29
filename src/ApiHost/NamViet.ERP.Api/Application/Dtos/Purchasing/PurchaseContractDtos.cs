@@ -19,7 +19,8 @@ public record PurchaseContractDto(
     bool HasFile,
     DateTime? UploadedAt,
     string? UploadedByName,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string? CreatedByName = null);
 
 public record PurchaseContractPagedResponse(
     IReadOnlyList<PurchaseContractDto> Items,

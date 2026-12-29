@@ -405,8 +405,8 @@ public sealed partial class PurchasePlanService(
                 Kind = kind,
                 Status = PurchasePlanStatuses.Draft,
                 Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
-                CreatedById = currentUser.IsAuthenticated ? currentUser.Id : null,
-                CreatedByName = currentUser.IsAuthenticated ? currentUser.Name : null,
+                CreatedById = CreatedByResolver.ResolveId(currentUser),
+                CreatedByName = CreatedByResolver.Resolve(currentUser),
                 CreatedAt = now,
                 UpdatedAt = now,
             };

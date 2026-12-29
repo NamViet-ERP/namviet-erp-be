@@ -25,6 +25,8 @@ public class PurchaseContract : BaseEntity
     public string? StorageKey { get; set; }
     public DateTime? UploadedAt { get; set; }
     public string? UploadedByName { get; set; }
+    public Guid? CreatedById { get; set; }
+    public string? CreatedByName { get; set; }
 
     public PurchaseOrder? PurchaseOrder { get; set; }
     public Supplier? Supplier { get; set; }

@@ -71,7 +71,7 @@ public sealed class ExportApplicationService(
         var approvalStatus = WmsMapper.FromClientApprovalStatus(dto.Status);
         var customCode = string.IsNullOrWhiteSpace(dto.VoucherCode) ? null : dto.VoucherCode.Trim();
 
-        return await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
+        var created = await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
         {
             db.ChangeTracker.Clear();
 
@@ -115,6 +115,19 @@ public sealed class ExportApplicationService(
             var projectName = await ResolveProjectNameAsync(transaction, ct);
             return WmsMapper.ToExport(transaction, projectName, projectName);
         }, ct: ct);
+
+        if (activity is not null)
+        {
+            await activity.WriteAsync(new ActivityEventWriteRequest(
+                ActivityModules.Wms,
+                ActivityActions.ExportCreated,
+                $"Tạo phiếu xuất kho [{created.VoucherCode}]",
+                ActivityCategories.Export,
+                EntityType: "warehouse_export",
+                EntityCode: created.VoucherCode), ct);
+        }
+
+        return created;
     }
 
     public async Task<ExportDto?> UpdateAsync(string id, CreateExportDto dto, CancellationToken ct = default)
@@ -351,8 +364,8 @@ public sealed class ExportApplicationService(
             ProjectCode = dto.Project,
             BeneficiaryProjectCode = dto.Project,
             Notes = dto.Note,
-            CreatedById = currentUser.Id,
-            CreatedByName = string.IsNullOrEmpty(dto.CreatedBy) ? currentUser.Name : dto.CreatedBy,
+            CreatedById = CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty,
+            CreatedByName = CreatedByResolver.Resolve(currentUser, dto.CreatedBy),
             ApprovalStatus = approvalStatus,
             Items = dto.Items.Select(i => new WarehouseTransactionItem
             {

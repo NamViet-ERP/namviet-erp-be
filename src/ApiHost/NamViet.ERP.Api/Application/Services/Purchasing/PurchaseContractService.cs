@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Api.Services.Storage;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -45,7 +46,8 @@ public interface IPurchaseContractService
 public sealed class PurchaseContractService(
     WarehouseDbContext db,
     IFileStorage fileStorage,
-    ICurrentUser currentUser) : IPurchaseContractService
+    ICurrentUser currentUser,
+    IActivityEventWriter? activity = null) : IPurchaseContractService
 {
     public async Task<PurchaseContractPagedResponse> ListAsync(
         int page,
@@ -131,7 +133,7 @@ public sealed class PurchaseContractService(
             ct);
 
         var status = NormalizeStatus(request.Status) ?? PurchaseContractStatuses.Draft;
-        return await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
+        var created = await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
         {
             db.ChangeTracker.Clear();
             var codes = await db.PurchaseContracts.IgnoreQueryFilters()
@@ -153,6 +155,8 @@ public sealed class PurchaseContractService(
                 EffectiveTo = request.EffectiveTo,
                 Amount = request.Amount is > 0 ? request.Amount : null,
                 Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
+                CreatedById = CreatedByResolver.ResolveId(currentUser),
+                CreatedByName = CreatedByResolver.Resolve(currentUser),
             };
             entity.RefreshStatus(VietnamClock.Today);
 
@@ -160,6 +164,19 @@ public sealed class PurchaseContractService(
             await db.SaveChangesAsync(ct);
             return ToDto(entity);
         }, ct: ct);
+
+        if (activity is not null)
+        {
+            await activity.WriteAsync(new ActivityEventWriteRequest(
+                ActivityModules.Purchasing,
+                ActivityActions.ContractCreated,
+                $"Tạo hợp đồng mua hàng [{created.Code}]",
+                ActivityCategories.Contract,
+                EntityType: "purchase_contract",
+                EntityCode: created.Code), ct);
+        }
+
+        return created;
     }
 
     public async Task<PurchaseContractDto?> UpdateAsync(
@@ -288,6 +305,7 @@ public sealed class PurchaseContractService(
         var imported = 0;
         var skipped = 0;
         var seqBase = await db.PurchaseContracts.IgnoreQueryFilters().CountAsync(ct);
+        var createdContracts = new List<PurchaseContract>();
 
         foreach (var att in attachments)
         {
@@ -320,16 +338,35 @@ public sealed class PurchaseContractService(
                 StorageKey = att.StorageKey,
                 UploadedAt = att.UploadedAt,
                 UploadedByName = att.UploadedByName,
+                CreatedById = CreatedByResolver.ResolveId(currentUser),
+                CreatedByName = CreatedByResolver.Resolve(currentUser),
                 Note = "Nhập từ đính kèm PO (docType=contract).",
             };
             entity.RefreshStatus(VietnamClock.Today);
             db.PurchaseContracts.Add(entity);
+            createdContracts.Add(entity);
             existing.Add(key);
             imported++;
         }
 
         if (imported > 0)
+        {
             await db.SaveChangesAsync(ct);
+
+            if (activity is not null)
+            {
+                foreach (var contract in createdContracts)
+                {
+                    await activity.WriteAsync(new ActivityEventWriteRequest(
+                        ActivityModules.Purchasing,
+                        ActivityActions.ContractCreated,
+                        $"Tạo hợp đồng mua hàng [{contract.Code}]",
+                        ActivityCategories.Contract,
+                        EntityType: "purchase_contract",
+                        EntityCode: contract.Code), ct);
+                }
+            }
+        }
 
         return new ImportPurchaseContractsFromPoResult(imported, skipped);
     }
@@ -406,5 +443,6 @@ public sealed class PurchaseContractService(
         !string.IsNullOrWhiteSpace(c.StorageKey),
         c.UploadedAt,
         c.UploadedByName,
-        c.CreatedAt);
+        c.CreatedAt,
+        CreatedByName: c.CreatedByName);
 }

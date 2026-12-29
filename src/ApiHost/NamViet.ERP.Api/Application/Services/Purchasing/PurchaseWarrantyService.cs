@@ -394,8 +394,8 @@ public sealed class PurchaseWarrantyService(
             SupplierContact = string.IsNullOrWhiteSpace(request.SupplierContact) ? null : request.SupplierContact.Trim(),
             ExpectedReturnDate = request.ExpectedReturnDate,
             Resolution = resolution,
-            CreatedById = currentUser.Id,
-            CreatedByName = currentUser.IsAuthenticated ? (currentUser.Name ?? "-") : "-",
+            CreatedById = CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty,
+            CreatedByName = CreatedByResolver.Resolve(currentUser),
             Status = PurchaseWarrantyClaimStatuses.Draft,
         };
 

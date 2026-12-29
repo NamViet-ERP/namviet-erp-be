@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Mappers.Wms;
+using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Domain.Services;
@@ -36,7 +37,8 @@ public sealed class ExportReturnApplicationService(
     IInventoryDomainService inventory,
     IStocktakeFreezeGuard stocktakeFreeze,
     ICurrentUser currentUser,
-    NamViet.ERP.Api.Services.Storage.IFileStorage fileStorage) : IExportReturnApplicationService
+    NamViet.ERP.Api.Services.Storage.IFileStorage fileStorage,
+    IActivityEventWriter? activity = null) : IExportReturnApplicationService
 {
     private static readonly ApprovalStatus[] ActiveReturnStatuses =
     [
@@ -173,7 +175,7 @@ public sealed class ExportReturnApplicationService(
 
         var approvalStatus = WmsMapper.FromClientApprovalStatus(dto.Status);
 
-        return await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
+        var created = await SequentialCodeHelper.ExecuteWithUniqueRetryAsync(async () =>
         {
             db.ChangeTracker.Clear();
 
@@ -197,8 +199,8 @@ public sealed class ExportReturnApplicationService(
                 BeneficiaryProjectCode = projectCode,
                 LinkedTicketCode = sourceExport.TicketCode,
                 Notes = dto.Note,
-                CreatedById = currentUser.Id,
-                CreatedByName = string.IsNullOrEmpty(dto.CreatedBy) ? currentUser.Name : dto.CreatedBy,
+                CreatedById = CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty,
+                CreatedByName = CreatedByResolver.Resolve(currentUser, dto.CreatedBy),
                 ApprovalStatus = approvalStatus,
                 Items = MapItems(dto.Items, sourceExport, ticketCode),
             };
@@ -216,6 +218,19 @@ public sealed class ExportReturnApplicationService(
 
             return await MapReturnResponseAsync(transaction, ct);
         }, ct: ct);
+
+        if (activity is not null)
+        {
+            await activity.WriteAsync(new ActivityEventWriteRequest(
+                ActivityModules.Wms,
+                ActivityActions.ReturnCreated,
+                $"Tạo phiếu hoàn trả [{created.VoucherCode}]",
+                ActivityCategories.ExportReturn,
+                EntityType: "warehouse_return",
+                EntityCode: created.VoucherCode), ct);
+        }
+
+        return created;
     }
 
     public async Task<ExportReturnDto?> UpdateAsync(string id, CreateExportReturnDto dto, CancellationToken ct = default)

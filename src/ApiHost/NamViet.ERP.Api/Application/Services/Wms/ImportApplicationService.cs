@@ -157,11 +157,24 @@ public sealed class ImportApplicationService(
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
 
-            await WritePurchasingImportActivityAsync(
-                transaction,
-                ActivityActions.ImportCreated,
-                $"Tạo phiếu nhập hàng [{transaction.TicketCode}]",
-                ct);
+            if (IsPurchasingLinked(transaction))
+            {
+                await WritePurchasingImportActivityAsync(
+                    transaction,
+                    ActivityActions.ImportCreated,
+                    $"Tạo phiếu nhập hàng [{transaction.TicketCode}]",
+                    ct);
+            }
+            else
+            {
+                await activity.WriteAsync(new ActivityEventWriteRequest(
+                    ActivityModules.Wms,
+                    ActivityActions.ImportCreated,
+                    $"Tạo phiếu nhập kho [{transaction.TicketCode}]",
+                    ActivityCategories.Import,
+                    EntityType: "warehouse_import",
+                    EntityCode: transaction.TicketCode), ct);
+            }
 
             await db.Entry(transaction).Collection(t => t.Items).LoadAsync(ct);
             foreach (var item in transaction.Items)
@@ -938,8 +951,8 @@ public sealed class ImportApplicationService(
             IsDirectProcurement = dto.IsDirectProcurement ?? false,
             BeneficiaryProjectCode = string.IsNullOrWhiteSpace(dto.Project) ? null : dto.Project.Trim(),
             Notes = dto.Note,
-            CreatedById = currentUser.Id,
-            CreatedByName = string.IsNullOrEmpty(dto.CreatedBy) ? currentUser.Name : dto.CreatedBy,
+            CreatedById = CreatedByResolver.ResolveId(currentUser) ?? Guid.Empty,
+            CreatedByName = CreatedByResolver.Resolve(currentUser, dto.CreatedBy),
             ApprovalStatus = approvalStatus,
             Items = dto.Items.Select(i => new WarehouseTransactionItem
             {

@@ -114,7 +114,7 @@ public sealed class WmsVoucherExcelExportService : IWmsVoucherExcelExportService
     public byte[] BuildExportWorkbook(IReadOnlyList<ExportDto> rows) =>
         BuildWorkbook(
             "Phieu xuat",
-            ["Mã chứng từ", "Ngày", "Kho dự án", "Khách hàng", "Mã đơn hàng", "Trạng thái", "Người tạo", "Ghi chú"],
+            ["Mã chứng từ", "Ngày", "Kho dự án", "Khách hàng", "Mã đơn hàng", "Trạng thái", "Người tạo", "Người duyệt", "Ghi chú"],
             rows.Select(r => new object?[]
             {
                 r.VoucherCode,
@@ -124,6 +124,7 @@ public sealed class WmsVoucherExcelExportService : IWmsVoucherExcelExportService
                 r.SoCode,
                 r.Status,
                 r.CreatedBy,
+                r.ApprovedBy ?? "",
                 r.Note,
             }));
 
@@ -155,6 +156,7 @@ public sealed class WmsVoucherExcelExportService : IWmsVoucherExcelExportService
             ("Mã đơn hàng", voucher.SoCode),
             ("Khách hàng", voucher.Customer),
             ("Người lập", voucher.CreatedBy),
+            ("Người duyệt", voucher.ApprovedBy ?? ""),
             ("Ngày", voucher.Date),
             ("Ghi chú", voucher.Note),
         };
@@ -216,6 +218,7 @@ public sealed class WmsVoucherExcelExportService : IWmsVoucherExcelExportService
             sheet.Cell(rowIndex, col).Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
 
         rowIndex += 2;
+        var sigRow = rowIndex;
         var signatures = new (int StartCol, int EndCol, string Label)[]
         {
             (1, 2, "Người lập phiếu"),
@@ -224,12 +227,22 @@ public sealed class WmsVoucherExcelExportService : IWmsVoucherExcelExportService
         };
         foreach (var (startCol, endCol, label) in signatures)
         {
-            sheet.Cell(rowIndex, startCol).Value = label;
-            var sigRange = sheet.Range(rowIndex, startCol, rowIndex, endCol).Merge();
+            sheet.Cell(sigRow, startCol).Value = label;
+            var sigRange = sheet.Range(sigRow, startCol, sigRow, endCol).Merge();
             sigRange.Style.Font.Bold = true;
             sigRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
             sigRange.Style.Alignment.WrapText = true;
+
+            sheet.Cell(sigRow + 1, startCol).Value = "(Ký, ghi rõ họ tên)";
+            var hintRange = sheet.Range(sigRow + 1, startCol, sigRow + 1, endCol).Merge();
+            hintRange.Style.Font.Italic = true;
+            hintRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         }
+
+        sheet.Cell(sigRow + 4, 1).Value = voucher.CreatedBy?.Trim() ?? "";
+        var creatorSigRange = sheet.Range(sigRow + 4, 1, sigRow + 4, 2).Merge();
+        creatorSigRange.Style.Font.Bold = true;
+        creatorSigRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
         sheet.Columns().AdjustToContents();
         using var stream = new MemoryStream();
@@ -240,7 +253,7 @@ public sealed class WmsVoucherExcelExportService : IWmsVoucherExcelExportService
     public byte[] BuildTransferWorkbook(IReadOnlyList<TransferDto> rows) =>
         BuildWorkbook(
             "Phieu chuyen",
-            ["Mã chứng từ", "Ngày", "Kho nguồn", "Kho đích", "Dự án nguồn", "Dự án đích", "Mục đích xuất", "Trạng thái", "Người tạo", "Ghi chú"],
+            ["Mã chứng từ", "Ngày", "Kho nguồn", "Kho đích", "Dự án nguồn", "Dự án đích", "Mục đích xuất", "Trạng thái", "Người tạo", "Người duyệt", "Ghi chú"],
             rows.Select(r => new object?[]
             {
                 r.VoucherCode,
@@ -252,6 +265,7 @@ public sealed class WmsVoucherExcelExportService : IWmsVoucherExcelExportService
                 r.ExportPurposeLabel ?? "",
                 r.Status,
                 r.CreatedBy,
+                r.ApprovedBy ?? "",
                 r.Note,
             }));
 

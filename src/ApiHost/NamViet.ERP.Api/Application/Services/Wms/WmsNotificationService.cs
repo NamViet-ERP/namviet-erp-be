@@ -741,6 +741,7 @@ public sealed class WmsNotificationService(
         "purchasing.estimates.view",
         "purchasing.estimates.approve_l1",
         "purchasing.payments.view",
+        "purchasing.contracts.view",
     ];
 
     public async Task<WmsNotificationHistoryDto> GetHistoryAsync(
@@ -805,9 +806,12 @@ public sealed class WmsNotificationService(
                 "purchase_plan" => "plan",
                 "purchase_payment" => "payment",
                 "purchase_estimate" => "estimate",
+                "purchase_contract" => "contract",
+                "purchase_defect" => "defect",
                 "warehouse_import" => "import",
                 "warehouse_export" => "export",
                 "warehouse_transfer" => "transfer",
+                "warehouse_return" => "return",
                 "warehouse_stocktake" or "stocktake" => "stocktake",
                 _ => ResolveHistoryKindFromAction(action),
             };
@@ -822,9 +826,12 @@ public sealed class WmsNotificationService(
         if (action.StartsWith("plan.", StringComparison.OrdinalIgnoreCase)) return "plan";
         if (action.StartsWith("payment.", StringComparison.OrdinalIgnoreCase)) return "payment";
         if (action.StartsWith("estimate.", StringComparison.OrdinalIgnoreCase)) return "estimate";
+        if (action.StartsWith("contract.", StringComparison.OrdinalIgnoreCase)) return "contract";
+        if (action.StartsWith("defect.", StringComparison.OrdinalIgnoreCase)) return "defect";
         if (action.StartsWith("import.", StringComparison.OrdinalIgnoreCase)) return "import";
         if (action.StartsWith("export.", StringComparison.OrdinalIgnoreCase)) return "export";
         if (action.StartsWith("transfer.", StringComparison.OrdinalIgnoreCase)) return "transfer";
+        if (action.StartsWith("return.", StringComparison.OrdinalIgnoreCase)) return "return";
         if (action.StartsWith("stocktake.", StringComparison.OrdinalIgnoreCase)) return "stocktake";
         return "activity";
     }
@@ -866,8 +873,22 @@ public sealed class WmsNotificationService(
             ActivityActions.ImportUnapproved => "Hủy duyệt phiếu nhập kho",
             ActivityActions.ImportCancelledToDraft => "Hủy chờ duyệt phiếu nhập kho",
             ActivityActions.ImportDeleted => "Hủy phiếu nhập kho",
+            ActivityActions.ExportCreated => "Tạo phiếu xuất kho",
+            ActivityActions.ExportSubmitted => "Chốt dự kiến phiếu xuất kho",
+            ActivityActions.ExportApproved => "Duyệt phiếu xuất kho",
             ActivityActions.ExportDeleted => "Hủy phiếu xuất kho",
+            ActivityActions.TransferCreated => "Tạo phiếu chuyển kho",
+            ActivityActions.TransferSubmitted => "Chốt dự kiến phiếu chuyển kho",
+            ActivityActions.TransferApproved => "Duyệt phiếu chuyển kho",
             ActivityActions.TransferDeleted => "Hủy phiếu chuyển kho",
+            ActivityActions.ReturnCreated => "Tạo phiếu hoàn trả",
+            ActivityActions.ReturnApproved => "Duyệt phiếu hoàn trả",
+            ActivityActions.StocktakeCreated => "Tạo phiếu kiểm kê",
+            ActivityActions.StocktakeApproved => "Duyệt phiếu kiểm kê",
+            ActivityActions.DefectCreated => "Tạo phiếu hàng lỗi",
+            ActivityActions.DefectApproved => "Duyệt phiếu hàng lỗi",
+            ActivityActions.ContractCreated => "Tạo hợp đồng mua hàng",
+            ActivityActions.EstimateCreated => "Tạo dự toán mua hàng",
             _ => !string.IsNullOrWhiteSpace(fallbackCategory) ? fallbackCategory : "Hoạt động hệ thống",
         };
     }
@@ -886,9 +907,12 @@ public sealed class WmsNotificationService(
                     : "/purchasing/plans",
             "purchase_payment" => hasCode ? $"/purchasing/payments/{code}" : "/purchasing/payments",
             "purchase_estimate" => hasCode ? $"/purchasing/estimates/{code}" : "/purchasing/estimates",
+            "purchase_contract" => "/purchasing/contracts",
+            "purchase_defect" => "/warehouse/defects",
             "warehouse_import" => "/warehouse/import",
             "warehouse_export" => "/warehouse/export",
             "warehouse_transfer" => "/warehouse/transfer",
+            "warehouse_return" => "/warehouse/returns",
             "warehouse_stocktake" or "stocktake" => "/stocktake/list",
             _ => string.Equals(module, ActivityModules.Purchasing, StringComparison.OrdinalIgnoreCase)
                 ? "/purchasing/orders"

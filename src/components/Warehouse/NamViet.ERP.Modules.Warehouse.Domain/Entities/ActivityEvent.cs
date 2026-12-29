@@ -55,8 +55,22 @@ public static class ActivityActions
     public const string ImportUnapproved = "import.unapproved";
     public const string ImportCancelledToDraft = "import.cancelled_to_draft";
     public const string ImportDeleted = "import.deleted";
+    public const string ExportCreated = "export.created";
+    public const string ExportSubmitted = "export.submitted";
+    public const string ExportApproved = "export.approved";
     public const string ExportDeleted = "export.deleted";
+    public const string TransferCreated = "transfer.created";
+    public const string TransferSubmitted = "transfer.submitted";
+    public const string TransferApproved = "transfer.approved";
     public const string TransferDeleted = "transfer.deleted";
+    public const string ReturnCreated = "return.created";
+    public const string ReturnApproved = "return.approved";
+    public const string StocktakeCreated = "stocktake.created";
+    public const string StocktakeApproved = "stocktake.approved";
+    public const string DefectCreated = "defect.created";
+    public const string DefectApproved = "defect.approved";
+    public const string ContractCreated = "contract.created";
+    public const string EstimateCreated = "estimate.created";
     public const string PaymentCreated = "payment.created";
     public const string PaymentSubmitted = "payment.submitted";
     public const string PaymentPaid = "payment.paid";
@@ -70,5 +84,10 @@ public static class ActivityCategories
     public const string Import = "Phiếu nhập hàng";
     public const string Export = "Phiếu xuất kho";
     public const string Transfer = "Phiếu chuyển kho";
+    public const string ExportReturn = "Phiếu hoàn trả";
+    public const string Stocktake = "Phiếu kiểm kê";
+    public const string Defect = "Phiếu hàng lỗi";
+    public const string Contract = "Hợp đồng";
+    public const string Estimate = "Dự toán";
     public const string Payment = "DNTT";
 }

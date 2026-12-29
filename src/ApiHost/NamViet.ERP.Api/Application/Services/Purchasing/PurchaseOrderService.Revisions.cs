@@ -4,6 +4,7 @@ using NamViet.ERP.Api.Application.Dtos.Purchasing;
 using NamViet.ERP.Api.Application.Mappers.Purchasing;
 using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
+using NamViet.ERP.SharedKernel.Common;
 
 namespace NamViet.ERP.Api.Application.Services.Purchasing;
 
@@ -53,8 +54,8 @@ public sealed partial class PurchaseOrderService
                 "PO đang có một phiên bản sửa đổi chưa hoàn tất (nháp hoặc chờ duyệt). Vui lòng xử lý hoặc xóa trước khi tạo mới.");
 
         var now = DateTime.UtcNow;
-        var actorId = currentUser.IsAuthenticated ? currentUser.Id : (Guid?)null;
-        var actorName = CurrentActorName();
+        var actorId = CreatedByResolver.ResolveId(currentUser);
+        var actorName = CreatedByResolver.Resolve(currentUser);
         var baselineLines = BuildBaselineLines(order.Items);
         var baselineJson = JsonSerializer.Serialize(baselineLines, RevisionJsonOptions);
 
@@ -449,8 +450,8 @@ public sealed partial class PurchaseOrderService
         }
 
         var now = DateTime.UtcNow;
-        var actorId = currentUser.IsAuthenticated ? currentUser.Id : (Guid?)null;
-        var actorName = CurrentActorName();
+        var actorId = CreatedByResolver.ResolveId(currentUser);
+        var actorName = CreatedByResolver.Resolve(currentUser);
 
         order.TotalAmount = newTotalAmount;
         order.DeliveryStatus = PurchaseOrderReceiptService.ResolveDeliveryStatus(order.Items);

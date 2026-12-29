@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Purchasing;
+using NamViet.ERP.Api.Application.Services.Shared;
 using NamViet.ERP.Modules.Identity.Infrastructure.Persistence;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
@@ -49,7 +50,8 @@ public sealed partial class PurchaseEstimateService(
     IdentityDbContext identity,
     ICurrentUser currentUser,
     IPurchasePlanCodeGenerator planCodes,
-    IPurchasePlanService plans) : IPurchaseEstimateService
+    IPurchasePlanService plans,
+    IActivityEventWriter? activity = null) : IPurchaseEstimateService
 {
     private static readonly (int Level, string Name)[] ApprovalTemplate =
     [
@@ -168,6 +170,18 @@ public sealed partial class PurchaseEstimateService(
 
         await AddLinesAsync(version.Id, previous: null, request.Lines, now, ct);
         await db.SaveChangesAsync(ct);
+
+        if (activity is not null)
+        {
+            await activity.WriteAsync(new ActivityEventWriteRequest(
+                ActivityModules.Purchasing,
+                ActivityActions.EstimateCreated,
+                $"Tạo dự toán mua hàng [{header.Code}]",
+                ActivityCategories.Estimate,
+                EntityType: "purchase_estimate",
+                EntityCode: header.Code), ct);
+        }
+
         return (await GetByIdAsync(header.Id, 1, ct))!;
     }
 
@@ -431,7 +445,7 @@ public sealed partial class PurchaseEstimateService(
             throw new PurchasingConflictException("Dự toán chưa có dòng số lượng để chuyển KHMH.");
 
         var now = DateTime.UtcNow;
-        var (userId, userName) = Actor();
+        var (_, userName) = Actor();
         var code = await planCodes.NextAsync(PurchasePlanKinds.Plan, PurchaseTargetScopes.Project, ct);
         var plan = new PurchasePlan
         {
@@ -440,7 +454,7 @@ public sealed partial class PurchaseEstimateService(
             Kind = PurchasePlanKinds.Plan,
             Status = PurchasePlanStatuses.Draft,
             Note = $"Từ dự toán {header.Code}",
-            CreatedById = userId,
+            CreatedById = CreatedByResolver.ResolveId(currentUser),
             CreatedByName = userName,
             CreatedAt = now,
             UpdatedAt = now,
