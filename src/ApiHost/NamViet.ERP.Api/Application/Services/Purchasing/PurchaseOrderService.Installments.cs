@@ -119,6 +119,25 @@ public sealed partial class PurchaseOrderService
         if (document is null) return false;
 
         db.PurchaseOrderInstallmentDocuments.Remove(document);
+
+        if (!string.IsNullOrWhiteSpace(document.StoragePath))
+        {
+            var isReferencedElsewhere = await db.PurchaseOrderInstallmentDocuments
+                .AnyAsync(d =>
+                    d.Id != document.Id
+                    && d.Installment.PoCode == installment.PoCode
+                    && d.StoragePath == document.StoragePath, ct);
+
+            if (!isReferencedElsewhere)
+            {
+                var matchingAttachments = await db.PurchaseOrderAttachments
+                    .Where(a => a.PoCode == installment.PoCode && a.StorageKey == document.StoragePath)
+                    .ToListAsync(ct);
+                if (matchingAttachments.Count > 0)
+                    db.PurchaseOrderAttachments.RemoveRange(matchingAttachments);
+            }
+        }
+
         installment.PurchaseOrder.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return true;

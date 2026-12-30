@@ -109,7 +109,7 @@ public sealed class Wave2MisaAndVoucherTests : IDisposable
         var actor = new FakeCurrentUser
         {
             Roles = [RolePermissionTemplates.AccountantRole],
-            Permissions = [.. permissions],
+            Permissions = [.. permissions, ProjectWarehouseAccessService.OperateAllProjectsPermission],
         };
         var claims = permissions.Select(p => new Claim(PermissionCatalog.ClaimType, p)).ToList();
         if (canViewPrices && !permissions.Contains(PriceVisibility.Permission, StringComparer.Ordinal))

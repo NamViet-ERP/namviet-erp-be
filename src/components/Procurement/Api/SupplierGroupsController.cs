@@ -48,6 +48,7 @@ public class SupplierGroupsController(
         Ok(await groups.UpdateAsync(id, request, ct));
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("wms.suppliers.delete")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {

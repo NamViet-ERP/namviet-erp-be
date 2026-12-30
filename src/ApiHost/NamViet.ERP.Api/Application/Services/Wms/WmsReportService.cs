@@ -311,6 +311,40 @@ public sealed class WmsReportService(
             .ToDictionaryAsync(m => m.MaterialCode, StringComparer.OrdinalIgnoreCase, ct);
 
         var buckets = new Dictionary<(string WarehouseId, string MaterialCode), CompanyStockAccumulator>();
+        var companyImportPrices = new Dictionary<(string WarehouseId, string MaterialCode), List<(DateTime EffectiveAt, decimal UnitCost)>>();
+        var anyImportPrices = new Dictionary<string, List<(DateTime EffectiveAt, decimal UnitCost)>>(StringComparer.OrdinalIgnoreCase);
+
+        static decimal EffectiveItemUnitCost(WarehouseTransactionItem item) =>
+            item.UnitPrice > 0m
+                ? item.UnitPrice * (item.KgPerUnit is > 0m ? item.KgPerUnit.Value : 1m)
+                : 0m;
+
+        static void AddPricePoint(
+            Dictionary<(string WarehouseId, string MaterialCode), List<(DateTime EffectiveAt, decimal UnitCost)>> map,
+            string whId,
+            string matCode,
+            DateTime at,
+            decimal cost)
+        {
+            var key = (whId, matCode.ToUpperInvariant());
+            if (!map.TryGetValue(key, out var list))
+            {
+                list = [];
+                map[key] = list;
+            }
+            list.Add((at, cost));
+        }
+
+        static decimal ResolveLatestUnitCost(List<(DateTime EffectiveAt, decimal UnitCost)>? points, DateTime at)
+        {
+            if (points is null || points.Count == 0) return 0m;
+            var prior = points
+                .Where(p => p.EffectiveAt <= at)
+                .OrderByDescending(p => p.EffectiveAt)
+                .FirstOrDefault();
+            if (prior.UnitCost > 0m) return prior.UnitCost;
+            return points.OrderByDescending(p => p.EffectiveAt).First().UnitCost;
+        }
 
         CompanyStockAccumulator GetBucket(
             string warehouseId, string materialCode, string? preferredName = null, string? preferredUnit = null)
@@ -342,6 +376,16 @@ public sealed class WmsReportService(
             {
                 if (item.Quantity <= 0m || string.IsNullOrWhiteSpace(item.MaterialCode)) continue;
                 var amount = item.TotalAmount;
+                var itemUnitCost = EffectiveItemUnitCost(item);
+                if (t.TransactionType == TransactionType.Import && itemUnitCost > 0m)
+                {
+                    if (!anyImportPrices.TryGetValue(item.MaterialCode, out var anyList))
+                    {
+                        anyList = [];
+                        anyImportPrices[item.MaterialCode] = anyList;
+                    }
+                    anyList.Add((effectiveAt, itemUnitCost));
+                }
 
                 if (t.TransactionType == TransactionType.Import)
                 {
@@ -351,6 +395,13 @@ public sealed class WmsReportService(
                     {
                         var acc = GetBucket(t.WarehouseId.Trim(), item.MaterialCode, item.MaterialNameSnapshot, item.UnitSnapshot);
                         acc.AddImport(isOpening, item.Quantity, amount);
+                        if (itemUnitCost > 0m)
+                        {
+                            var canonicalWh = string.Equals(t.WarehouseId.Trim(), generalId, StringComparison.OrdinalIgnoreCase)
+                                ? generalId
+                                : factoryId;
+                            AddPricePoint(companyImportPrices, canonicalWh, item.MaterialCode, effectiveAt, itemUnitCost);
+                        }
                     }
                     else if (t.IsDirectProcurement
                              && !string.IsNullOrWhiteSpace(t.WarehouseId) && companyIds.Contains(t.WarehouseId.Trim()))
@@ -407,6 +458,7 @@ public sealed class WmsReportService(
                         && s.Status == "approved"
                         && companyIds.Contains(s.WarehouseId))
             .Where(s => !toUtc.HasValue || s.UpdatedAt < toUtc.Value)
+            .OrderBy(s => s.UpdatedAt)
             .ToListAsync(ct);
 
         foreach (var s in stocktakes)
@@ -420,10 +472,28 @@ public sealed class WmsReportService(
 
                 var fallbackName = materials.ContainsKey(item.MaterialCode) ? null : item.Name;
                 var acc = GetBucket(s.WarehouseId.Trim(), item.MaterialCode, fallbackName);
+                var unitCost = acc.GetCurrentUnitCost(isOpening);
+                if (unitCost <= 0m)
+                {
+                    var canonicalWh = string.Equals(s.WarehouseId.Trim(), generalId, StringComparison.OrdinalIgnoreCase)
+                        ? generalId
+                        : factoryId;
+                    unitCost = ResolveLatestUnitCost(
+                        companyImportPrices.GetValueOrDefault((canonicalWh, item.MaterialCode.ToUpperInvariant())),
+                        effectiveAt);
+                }
+                if (unitCost <= 0m)
+                {
+                    unitCost = ResolveLatestUnitCost(
+                        anyImportPrices.GetValueOrDefault(item.MaterialCode),
+                        effectiveAt);
+                }
+
+                var stocktakeVal = Math.Round(Math.Abs(item.Diff) * unitCost, 2, MidpointRounding.AwayFromZero);
                 if (item.Diff > 0m)
-                    acc.AddImport(isOpening, item.Diff, 0m);
+                    acc.AddImport(isOpening, item.Diff, stocktakeVal);
                 else
-                    acc.AddExport(isOpening, -item.Diff, 0m);
+                    acc.AddExport(isOpening, -item.Diff, stocktakeVal);
             }
         }
 
@@ -946,6 +1016,148 @@ public sealed class WmsReportService(
             }
         }
 
+        var projectUnitPrices = new Dictionary<(string ProjectCode, string MaterialCode), List<(DateTime EffectiveAt, decimal UnitCost)>>();
+        var companyFallbackPrices = new Dictionary<string, List<(DateTime EffectiveAt, decimal UnitCost)>>(StringComparer.OrdinalIgnoreCase);
+
+        static void AddProjectPrice(
+            Dictionary<(string ProjectCode, string MaterialCode), List<(DateTime EffectiveAt, decimal UnitCost)>> map,
+            string proj,
+            string matCode,
+            DateTime at,
+            decimal cost)
+        {
+            var key = (proj.ToUpperInvariant(), matCode.ToUpperInvariant());
+            if (!map.TryGetValue(key, out var list))
+            {
+                list = [];
+                map[key] = list;
+            }
+            list.Add((at, cost));
+        }
+
+        foreach (var t in txs)
+        {
+            var effectiveAt = t.ApprovedAt ?? t.CreatedAt;
+            foreach (var item in t.Items)
+            {
+                if (item.Quantity <= 0m || string.IsNullOrWhiteSpace(item.MaterialCode)) continue;
+                var unitCost = item.UnitPrice > 0m
+                    ? item.UnitPrice * (item.KgPerUnit is > 0m ? item.KgPerUnit.Value : 1m)
+                    : 0m;
+                if (unitCost <= 0m) continue;
+
+                if (t.TransactionType == TransactionType.Import
+                    && !string.IsNullOrWhiteSpace(t.WarehouseId)
+                    && companyIds.Contains(t.WarehouseId.Trim())
+                    && string.IsNullOrWhiteSpace(t.ProjectCode)
+                    && string.IsNullOrWhiteSpace(t.BeneficiaryProjectCode))
+                {
+                    if (!companyFallbackPrices.TryGetValue(item.MaterialCode, out var list))
+                    {
+                        list = [];
+                        companyFallbackPrices[item.MaterialCode] = list;
+                    }
+                    list.Add((effectiveAt, unitCost));
+                }
+
+                var targetProj = t.ProjectCode ?? t.BeneficiaryProjectCode;
+                if (!string.IsNullOrWhiteSpace(targetProj) && !companyIds.Contains(targetProj.Trim()))
+                    AddProjectPrice(projectUnitPrices, targetProj.Trim(), item.MaterialCode, effectiveAt, unitCost);
+
+                if (t.TransactionType == TransactionType.Transfer)
+                {
+                    var toProj = !string.IsNullOrWhiteSpace(t.ToWarehouseId) && !companyIds.Contains(t.ToWarehouseId.Trim())
+                        ? t.ToWarehouseId.Trim()
+                        : null;
+                    if (!string.IsNullOrWhiteSpace(toProj))
+                        AddProjectPrice(projectUnitPrices, toProj, item.MaterialCode, effectiveAt, unitCost);
+                }
+            }
+        }
+
+        static decimal PickLatestUnitCost(List<(DateTime EffectiveAt, decimal UnitCost)>? list, DateTime at)
+        {
+            if (list is null || list.Count == 0) return 0m;
+            var prior = list
+                .Where(p => p.EffectiveAt <= at)
+                .OrderByDescending(p => p.EffectiveAt)
+                .FirstOrDefault();
+            if (prior.UnitCost > 0m) return prior.UnitCost;
+            return list.OrderByDescending(p => p.EffectiveAt).First().UnitCost;
+        }
+
+        var projectStocktakes = await db.Stocktakes
+            .AsNoTracking()
+            .Include(s => s.Items)
+            .Where(s => s.DeletedAt == null
+                        && s.Status == "approved"
+                        && !companyIds.Contains(s.WarehouseId)
+                        && (!toUtc.HasValue || s.UpdatedAt < toUtc.Value))
+            .OrderBy(s => s.UpdatedAt)
+            .ToListAsync(ct);
+
+        foreach (var s in projectStocktakes)
+        {
+            var trimmedProj = s.WarehouseId?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(trimmedProj) || companyIds.Contains(trimmedProj))
+                continue;
+
+            if (!string.IsNullOrWhiteSpace(projectCode)
+                && !string.Equals(trimmedProj, projectCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (!string.IsNullOrWhiteSpace(sourceType)
+                && !string.Equals("warehouse", sourceType.Trim(), StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            projects.TryGetValue(trimmedProj, out var projName);
+            var effectiveAt = s.UpdatedAt;
+            var isOpening = fromUtc.HasValue && effectiveAt < fromUtc.Value;
+            var createdBy = string.IsNullOrWhiteSpace(s.CreatedByName) ? null : s.CreatedByName.Trim();
+
+            foreach (var item in s.Items)
+            {
+                if (item.Diff == 0m || string.IsNullOrWhiteSpace(item.MaterialCode)) continue;
+
+                materials.TryGetValue(item.MaterialCode, out var mat);
+                var unitCost = PickLatestUnitCost(
+                    projectUnitPrices.GetValueOrDefault((trimmedProj.ToUpperInvariant(), item.MaterialCode.ToUpperInvariant())),
+                    effectiveAt);
+                if (unitCost <= 0m)
+                {
+                    unitCost = PickLatestUnitCost(
+                        companyFallbackPrices.GetValueOrDefault(item.MaterialCode),
+                        effectiveAt);
+                }
+
+                var qty = Math.Abs(item.Diff);
+                var amount = Math.Round(qty * unitCost, 2, MidpointRounding.AwayFromZero);
+
+                result.Add(new ProjectMovementLine(
+                    trimmedProj,
+                    projName ?? (string.IsNullOrWhiteSpace(s.WarehouseName) ? trimmedProj : s.WarehouseName.Trim()),
+                    mat?.MaterialCode ?? item.MaterialCode.Trim(),
+                    mat?.MaterialName ?? item.Name,
+                    mat?.Unit ?? "",
+                    "warehouse",
+                    "Kiểm kê kho dự án",
+                    s.VoucherCode,
+                    item.Id,
+                    effectiveAt,
+                    isOpening,
+                    IsImport: item.Diff > 0m,
+                    IsExport: item.Diff < 0m,
+                    qty,
+                    amount,
+                    SupplierName: null,
+                    InvoiceNumber: null,
+                    ExportPurpose: null,
+                    ExportPurposeLabel: null,
+                    createdBy,
+                    ApprovedBy: null));
+            }
+        }
+
         return result;
     }
 
@@ -960,6 +1172,7 @@ public sealed class WmsReportService(
         private decimal _openImportVal;
         private decimal _openExportQty;
         private decimal _openExportVal;
+        private decimal _openUnvaluedExportQty;
         private decimal _importQty;
         private decimal _importVal;
         private decimal _exportQty;
@@ -983,7 +1196,10 @@ public sealed class WmsReportService(
             if (isOpening)
             {
                 _openExportQty += qty;
-                _openExportVal += val;
+                if (val > 0m)
+                    _openExportVal += val;
+                else
+                    _openUnvaluedExportQty += qty;
             }
             else
             {
@@ -991,22 +1207,40 @@ public sealed class WmsReportService(
             }
         }
 
-        public WmsAccountingStockRowDto ToRow()
+        public decimal GetCurrentUnitCost(bool isOpening)
+        {
+            if (isOpening)
+                return _openImportQty > 0m && _openImportVal > 0m ? _openImportVal / _openImportQty : 0m;
+
+            var (openQty, openVal) = ComputeOpening();
+            var totalQty = openQty + _importQty;
+            var totalVal = openVal + _importVal;
+            return totalQty > 0m && totalVal > 0m ? totalVal / totalQty : 0m;
+        }
+
+        private (decimal OpenQty, decimal OpenVal) ComputeOpening()
         {
             var openQty = _openImportQty - _openExportQty;
-            decimal openVal;
             if (openQty <= 0m)
+                return (openQty, 0m);
+
+            decimal openVal;
+            if (_openUnvaluedExportQty > 0m && _openImportQty > 0m)
             {
-                openVal = 0m;
-            }
-            else if (_openExportQty > 0m && _openExportVal == 0m && _openImportQty > 0m)
-            {
-                openVal = Math.Round((_openImportVal / _openImportQty) * openQty, 2, MidpointRounding.AwayFromZero);
+                var unvaluedExportVal = (_openImportVal / _openImportQty) * _openUnvaluedExportQty;
+                openVal = Math.Max(0m, Math.Round(_openImportVal - _openExportVal - unvaluedExportVal, 2, MidpointRounding.AwayFromZero));
             }
             else
             {
                 openVal = Math.Max(0m, Math.Round(_openImportVal - _openExportVal, 2, MidpointRounding.AwayFromZero));
             }
+
+            return (openQty, openVal);
+        }
+
+        public WmsAccountingStockRowDto ToRow()
+        {
+            var (openQty, openVal) = ComputeOpening();
 
             var totalAvailQty = openQty + _importQty;
             var totalAvailVal = openVal + _importVal;

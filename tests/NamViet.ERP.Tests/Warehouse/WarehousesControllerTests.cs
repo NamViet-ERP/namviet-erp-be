@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
@@ -6,6 +8,7 @@ using NamViet.ERP.Api.Controllers.Wms;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Authorization;
 
 namespace NamViet.ERP.Tests.Warehouse;
 
@@ -22,7 +25,18 @@ public class WarehousesControllerTests : IDisposable
             .Options;
         _db = new WarehouseDbContext(options);
         _catalog = new WmsCatalogQueryService(_db);
-        _controller = new WarehousesController(_db, _catalog);
+        _controller = new WarehousesController(_db, _catalog)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                        [new Claim(ClaimTypes.Role, RolePermissionTemplates.AdminRole)],
+                        "Test"))
+                }
+            }
+        };
     }
 
     public void Dispose()

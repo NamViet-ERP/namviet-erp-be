@@ -75,7 +75,28 @@ public sealed partial class PurchaseOrderService(
         if (!string.IsNullOrWhiteSpace(projectCode))
             q = q.Where(o => o.ProjectCode == projectCode.Trim());
         if (!string.IsNullOrWhiteSpace(approvalStatus))
-            q = q.Where(o => o.ApprovalStatus == approvalStatus.Trim());
+        {
+            var st = approvalStatus.Trim();
+            var lower = st.ToLowerInvariant();
+            if (lower is PurchaseOrderApprovalStatuses.Draft
+                or PurchaseOrderApprovalStatuses.PendingL1
+                or PurchaseOrderApprovalStatuses.PendingL2)
+            {
+                q = q.Where(o => o.ApprovalStatus == lower
+                    || o.Revisions.Any(r => r.Status == lower));
+            }
+            else if (lower == PurchaseOrderApprovalStatuses.Rejected)
+            {
+                q = q.Where(o => o.ApprovalStatus == lower
+                    || o.Revisions.Any(r =>
+                        r.Status == lower
+                        && !o.Revisions.Any(newer => newer.RevisionNumber > r.RevisionNumber)));
+            }
+            else
+            {
+                q = q.Where(o => o.ApprovalStatus == st);
+            }
+        }
         if (!string.IsNullOrWhiteSpace(orderPlacementStatus))
             q = q.Where(o => o.OrderPlacementStatus == orderPlacementStatus.Trim());
         if (!string.IsNullOrWhiteSpace(deliveryStatus))
@@ -101,9 +122,52 @@ public sealed partial class PurchaseOrderService(
             .Take(pageSize)
             .ToListAsync(ct);
 
+        var poCodes = items.Select(o => o.Code).Distinct().ToList();
+        var revRows = poCodes.Count == 0
+            ? []
+            : await db.PurchaseOrderRevisions.AsNoTracking()
+                .Where(r => poCodes.Contains(r.PoCode))
+                .Select(r => new { r.Id, r.PoCode, r.RevisionNumber, r.Status })
+                .ToListAsync(ct);
+
+        var revByPo = revRows
+            .GroupBy(r => r.PoCode)
+            .ToDictionary(
+                g => g.Key,
+                g =>
+                {
+                    var ordered = g.OrderByDescending(r => r.RevisionNumber).ToList();
+                    var activePending = ordered.FirstOrDefault(r =>
+                        r.Status is PurchaseOrderRevisionStatuses.Draft
+                            or PurchaseOrderRevisionStatuses.PendingL1
+                            or PurchaseOrderRevisionStatuses.PendingL2);
+                    if (activePending is null)
+                    {
+                        var latest = ordered.FirstOrDefault();
+                        if (latest is not null && string.Equals(latest.Status, PurchaseOrderRevisionStatuses.Rejected, StringComparison.OrdinalIgnoreCase))
+                            activePending = latest;
+                    }
+                    return (Count: ordered.Count, Active: activePending);
+                });
+
+        var dtos = items.Select(o =>
+        {
+            var dto = PurchasingMapper.ToOrderDto(o);
+            if (!revByPo.TryGetValue(o.Code, out var rev))
+                return dto;
+
+            return dto with
+            {
+                RevisionCount = Math.Max(1, rev.Count),
+                PendingRevisionId = rev.Active?.Id,
+                PendingRevisionNumber = rev.Active?.RevisionNumber,
+                PendingRevisionStatus = rev.Active?.Status,
+            };
+        }).ToList();
+
         var totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
         return new PurchaseOrderPagedResponse(
-            items.Select(PurchasingMapper.ToOrderDto).ToList(),
+            dtos,
             total, page, pageSize, totalPages);
     }
 

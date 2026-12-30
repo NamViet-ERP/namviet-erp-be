@@ -24,8 +24,9 @@ internal static class MaterialCeilingSync
         foreach (var material in materials)
         {
             if (!byCode.TryGetValue(material.MaterialCode, out var price)) continue;
-            if (material.CeilingPrice is > 0 && material.CeilingPrice >= price) continue;
-            material.CeilingPrice = price;
+            var roundedPrice = Math.Round(price, 2, MidpointRounding.AwayFromZero);
+            if (material.CeilingPrice is > 0 && material.CeilingPrice >= roundedPrice) continue;
+            material.CeilingPrice = roundedPrice;
             material.UpdatedAt = now;
         }
     }

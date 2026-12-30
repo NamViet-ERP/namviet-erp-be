@@ -894,5 +894,285 @@ public class PurchasePlanInPlaceRevisionTests : IDisposable
         Assert.Equal("Thép hình", reloadedC.MaterialGroup);
     }
 
+    [Fact]
+    public async Task ApproveRevisionL2_DeletingLineReferencedBySoftDeletedPo_SeversLinkAndSucceeds()
+    {
+        var plan = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+        [
+            new CreatePurchasePlanLineRequest("MAT-A", "Thép H200", "cây", 10m, BudgetUnitPrice: 100000m, BudgetAmount: 1000000m, SelectedSupplierName: "NCC Thép Miền Nam"),
+            new CreatePurchasePlanLineRequest("MAT-B", "Bulong neo M20", "bộ", 5m, BudgetUnitPrice: 50000m, BudgetAmount: 250000m, SelectedSupplierName: "NCC Thép Miền Nam"),
+        ]);
+
+        var lineA = plan.Lines.First(l => l.MaterialCode == "MAT-A");
+        var lineB = plan.Lines.First(l => l.MaterialCode == "MAT-B");
+
+        var po = await CreateDraftPoAsync(plan.Code, (lineB.Id, 2m, 50000m));
+        var trackedPo = await _db.PurchaseOrders.FirstAsync(o => o.Code == po.Code);
+        trackedPo.ApprovalStatus = PurchaseOrderApprovalStatuses.Approved;
+        trackedPo.DeletedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync();
+
+        var rev = (await _planService.CreateRevisionAsync(plan.Code, new CreatePurchasePlanRevisionRequest("Bỏ dòng có PO đã xóa mềm")))!;
+        await _planService.UpdateRevisionAsync(
+            plan.Code,
+            rev.Id,
+            new UpdatePurchasePlanRevisionRequest(
+                Reason: "Chỉ giữ lại MAT-A",
+                Note: null,
+                Lines:
+                [
+                    new UpdatePurchasePlanRevisionLineRequest(
+                        PlanLineId: lineA.Id,
+                        MaterialCode: "MAT-A",
+                        ProductName: "Thép H200",
+                        Unit: "cây",
+                        Quantity: 10m,
+                        BudgetUnitPrice: 100000m),
+                ]));
+
+        await _planService.SubmitRevisionAsync(plan.Code, rev.Id);
+        await _planService.ApproveRevisionL1Async(plan.Code, rev.Id);
+        var approved = await _planService.ApproveRevisionL2Async(plan.Code, rev.Id);
+
+        Assert.NotNull(approved);
+        Assert.Equal(PurchasePlanRevisionStatuses.Approved, approved!.Status);
+
+        var poItem = await _db.PurchaseOrderItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.PoCode == po.Code);
+        Assert.Null(poItem.PlanLineId);
+
+        var reloaded = (await _planService.GetByCodeAsync(plan.Code))!;
+        Assert.Single(reloaded.Lines);
+        Assert.Equal(lineA.Id, reloaded.Lines[0].Id);
+    }
+
+    [Fact]
+    public async Task ApproveRevisionL2_ReorderingAndDeletingLines_UpdatesLineNumbersCleanlyAndSyncsMaterialCeiling()
+    {
+        var plan = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+        [
+            new CreatePurchasePlanLineRequest("MAT-A", "Thép H200", "cây", 10m, BudgetUnitPrice: 100000m, BudgetAmount: 1000000m),
+            new CreatePurchasePlanLineRequest("MAT-B", "Bulong neo M20", "bộ", 5m, BudgetUnitPrice: 50000m, BudgetAmount: 250000m),
+            new CreatePurchasePlanLineRequest("MAT-C", "Bản mã thép 10mm", "tấm", 4m, BudgetUnitPrice: 80000m, BudgetAmount: 320000m),
+        ]);
+
+        var lineB = plan.Lines.First(l => l.MaterialCode == "MAT-B");
+        var lineC = plan.Lines.First(l => l.MaterialCode == "MAT-C");
+
+        var rev = (await _planService.CreateRevisionAsync(plan.Code, new CreatePurchasePlanRevisionRequest("Xóa dòng 1 và đảo thứ tự")))!;
+        await _planService.UpdateRevisionAsync(
+            plan.Code,
+            rev.Id,
+            new UpdatePurchasePlanRevisionRequest(
+                Reason: "Xóa MAT-A, đảo MAT-C lên Line 1",
+                Note: null,
+                Lines:
+                [
+                    new UpdatePurchasePlanRevisionLineRequest(
+                        PlanLineId: lineC.Id,
+                        MaterialCode: "MAT-C",
+                        ProductName: "Bản mã thép 10mm",
+                        Unit: "tấm",
+                        Quantity: 4m,
+                        BudgetUnitPrice: 125000.456m),
+                    new UpdatePurchasePlanRevisionLineRequest(
+                        PlanLineId: lineB.Id,
+                        MaterialCode: "MAT-B",
+                        ProductName: "Bulong neo M20",
+                        Unit: "bộ",
+                        Quantity: 5m,
+                        BudgetUnitPrice: 60000m),
+                ]));
+
+        await _planService.SubmitRevisionAsync(plan.Code, rev.Id);
+        await _planService.ApproveRevisionL1Async(plan.Code, rev.Id);
+        await _planService.ApproveRevisionL2Async(plan.Code, rev.Id);
+
+        var dbLines = await _db.PurchasePlanLines.AsNoTracking()
+            .Where(l => l.PlanCode == plan.Code)
+            .OrderBy(l => l.LineNo)
+            .ToListAsync();
+        Assert.Equal(2, dbLines.Count);
+        Assert.Equal(1, dbLines[0].LineNo);
+        Assert.Equal(lineC.Id, dbLines[0].Id);
+        Assert.Equal(2, dbLines[1].LineNo);
+        Assert.Equal(lineB.Id, dbLines[1].Id);
+
+        var matC = await _db.Materials.AsNoTracking().SingleAsync(m => m.MaterialCode == "MAT-C");
+        Assert.Equal(125000.46m, matC.CeilingPrice);
+    }
+
+    [Fact]
+    public async Task ApproveRevisionL2_WithLinkedEstimateAndLongProductName_TruncatesSafelyWithoutCrash()
+    {
+        var plan = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+        [
+            new CreatePurchasePlanLineRequest("MAT-A", "Thép H200", "cây", 10m, BudgetUnitPrice: 100000m, BudgetAmount: 1000000m),
+        ]);
+        var lineA = plan.Lines[0];
+
+        var estId = Guid.NewGuid();
+        var v1Id = Guid.NewGuid();
+        var softDeletedV2Id = Guid.NewGuid();
+        _db.PurchaseEstimates.Add(new PurchaseEstimate
+        {
+            Id = estId,
+            Code = "DT-IP-01",
+            ProjectCode = "DA-IP-01",
+            Title = "Dự toán test",
+            CurrentVersion = 1,
+            Status = PurchaseEstimateStatuses.Approved,
+            ConvertedPlanCode = plan.Code,
+            CreatedByName = "User",
+            UpdatedByName = "User",
+        });
+        _db.PurchaseEstimateVersions.AddRange(
+            new PurchaseEstimateVersion
+            {
+                Id = v1Id,
+                EstimateId = estId,
+                VersionNumber = 1,
+                UpdatedByName = "User",
+                Lines =
+                [
+                    new PurchaseEstimateLine
+                    {
+                        VersionId = v1Id,
+                        MaterialCode = "MAT-A",
+                        MaterialName = "Thép H200",
+                        Unit = "cây",
+                        OldQty = 0m,
+                        NewQty = 10m,
+                        EstimateUnitPrice = 100000m,
+                    },
+                ],
+            },
+            new PurchaseEstimateVersion
+            {
+                Id = softDeletedV2Id,
+                EstimateId = estId,
+                VersionNumber = 2,
+                UpdatedByName = "User",
+                DeletedAt = DateTime.UtcNow,
+            });
+        await _db.SaveChangesAsync();
+
+        var longName = new string('A', 600);
+        var longNote = new string('N', 2500);
+        var longSpec = new string('S', 1200);
+        var longReason = new string('R', 2500);
+        var longSelectionReason = new string('K', 1200);
+
+        var rev = (await _planService.CreateRevisionAsync(plan.Code, new CreatePurchasePlanRevisionRequest(longReason)))!;
+        await _planService.UpdateRevisionAsync(
+            plan.Code,
+            rev.Id,
+            new UpdatePurchasePlanRevisionRequest(
+                Reason: longReason,
+                Note: longNote,
+                Lines:
+                [
+                    new UpdatePurchasePlanRevisionLineRequest(
+                        PlanLineId: lineA.Id,
+                        MaterialCode: "MAT-A",
+                        ProductName: longName,
+                        Spec: longSpec,
+                        Unit: "cây",
+                        Quantity: 12m,
+                        BudgetUnitPrice: 110000.555m,
+                        LineNote: longNote,
+                        SelectionReason: longSelectionReason),
+                ]));
+
+        await _planService.SubmitRevisionAsync(plan.Code, rev.Id);
+        await _planService.ApproveRevisionL1Async(plan.Code, rev.Id);
+        var approved = await _planService.ApproveRevisionL2Async(plan.Code, rev.Id);
+
+        Assert.NotNull(approved);
+        var dbLine = await _db.PurchasePlanLines.AsNoTracking().SingleAsync(l => l.Id == lineA.Id);
+        Assert.Equal(500, dbLine.ProductName.Length);
+        Assert.Equal(1000, dbLine.Spec!.Length);
+        Assert.Equal(2000, dbLine.LineNote!.Length);
+        Assert.Equal(1000, dbLine.SelectionReason!.Length);
+
+        var reloadedPlan = await _db.PurchasePlans.AsNoTracking().SingleAsync(p => p.Code == plan.Code);
+        Assert.Equal(2000, reloadedPlan.Note!.Length);
+
+        var reloadedEst = await _db.PurchaseEstimates.AsNoTracking().SingleAsync(e => e.Id == estId);
+        Assert.Equal(3, reloadedEst.CurrentVersion);
+
+        var v3Line = await _db.PurchaseEstimateLines.AsNoTracking()
+            .SingleAsync(l => l.Version!.EstimateId == estId && l.Version.VersionNumber == 3);
+        Assert.True(v3Line.MaterialName.Length <= 255);
+        Assert.Equal(110000.56m, v3Line.EstimateUnitPrice);
+    }
+
+    [Fact]
+    public async Task ListAsync_IncludesApprovedPlansWithPendingInPlaceRevisions_InStatusFiltersAndGroupedView()
+    {
+        var planDraft = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+            [new CreatePurchasePlanLineRequest("MAT-A", "Thép H200", "cây", 10m, BudgetUnitPrice: 100000m)]);
+        var revDraft = (await _planService.CreateRevisionAsync(planDraft.Code, new CreatePurchasePlanRevisionRequest("Nháp")))!;
+
+        var planL1 = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+            [new CreatePurchasePlanLineRequest("MAT-A", "Thép H200", "cây", 10m, BudgetUnitPrice: 100000m)]);
+        var revL1 = (await _planService.CreateRevisionAsync(planL1.Code, new CreatePurchasePlanRevisionRequest("Chờ L1")))!;
+        await _planService.SubmitRevisionAsync(planL1.Code, revL1.Id);
+
+        var adhocL2 = await CreateAndApprovePlanAsync(PurchasePlanKinds.Adhoc,
+            [new CreatePurchasePlanLineRequest("MAT-B", "Bulong neo M20", "bộ", 5m, BudgetUnitPrice: 50000m)]);
+        var revL2 = (await _planService.CreateRevisionAsync(adhocL2.Code, new CreatePurchasePlanRevisionRequest("Chờ L2")))!;
+        await _planService.SubmitRevisionAsync(adhocL2.Code, revL2.Id);
+        await _planService.ApproveRevisionL1Async(adhocL2.Code, revL2.Id);
+
+        var planRejected = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+            [new CreatePurchasePlanLineRequest("MAT-A", "Thép H200", "cây", 10m, BudgetUnitPrice: 100000m)]);
+        var revRejected = (await _planService.CreateRevisionAsync(planRejected.Code, new CreatePurchasePlanRevisionRequest("Từ chối")))!;
+        await _planService.SubmitRevisionAsync(planRejected.Code, revRejected.Id);
+        await _planService.RejectRevisionAsync(planRejected.Code, revRejected.Id, "Không hợp lệ");
+
+        // Historical rejected v2 superseded by an approved v3: must NOT show in "rejected" filter.
+        var planHistoricalRejected = await CreateAndApprovePlanAsync(PurchasePlanKinds.Plan,
+            [new CreatePurchasePlanLineRequest("MAT-A", "Thép H200", "cây", 10m, BudgetUnitPrice: 100000m)]);
+        var revHistRej = (await _planService.CreateRevisionAsync(planHistoricalRejected.Code, new CreatePurchasePlanRevisionRequest("Từ chối cũ")))!;
+        await _planService.SubmitRevisionAsync(planHistoricalRejected.Code, revHistRej.Id);
+        await _planService.RejectRevisionAsync(planHistoricalRejected.Code, revHistRej.Id, "Lần 1 chưa đạt");
+        var revHistApproved = (await _planService.CreateRevisionAsync(planHistoricalRejected.Code, new CreatePurchasePlanRevisionRequest("Duyệt v3")))!;
+        await _planService.SubmitRevisionAsync(planHistoricalRejected.Code, revHistApproved.Id);
+        await _planService.ApproveRevisionL1Async(planHistoricalRejected.Code, revHistApproved.Id);
+        await _planService.ApproveRevisionL2Async(planHistoricalRejected.Code, revHistApproved.Id);
+
+        var draftRes = await _planService.ListAsync(1, 20, null, null, PurchasePlanStatuses.Draft, null, null, null);
+        var draftDto = Assert.Single(draftRes.Items, i => i.Code == planDraft.Code);
+        Assert.Equal(revDraft.Id, draftDto.PendingRevisionId);
+        Assert.Equal(2, draftDto.PendingRevisionNumber);
+        Assert.Equal(PurchasePlanRevisionStatuses.Draft, draftDto.PendingRevisionStatus);
+        Assert.Equal(planDraft.Code, draftDto.PendingRevisionCode);
+        Assert.Equal(2, draftDto.RevisionCount);
+
+        var l1Res = await _planService.ListAsync(1, 20, null, null, PurchasePlanStatuses.PendingL1, null, null, null);
+        var l1Dto = Assert.Single(l1Res.Items, i => i.Code == planL1.Code);
+        Assert.Equal(revL1.Id, l1Dto.PendingRevisionId);
+        Assert.Equal(PurchasePlanRevisionStatuses.PendingL1, l1Dto.PendingRevisionStatus);
+
+        var l2AdhocRes = await _planService.ListAsync(1, 20, null, null, PurchasePlanStatuses.PendingL2, null, null, null, kind: PurchasePlanKinds.Adhoc);
+        var l2Dto = Assert.Single(l2AdhocRes.Items, i => i.Code == adhocL2.Code);
+        Assert.Equal(revL2.Id, l2Dto.PendingRevisionId);
+        Assert.Equal(PurchasePlanRevisionStatuses.PendingL2, l2Dto.PendingRevisionStatus);
+
+        var rejRes = await _planService.ListAsync(1, 20, null, null, PurchasePlanStatuses.Rejected, null, null, null);
+        Assert.Contains(rejRes.Items, i => i.Code == planRejected.Code && i.PendingRevisionId == revRejected.Id);
+        Assert.DoesNotContain(rejRes.Items, i => i.Code == planHistoricalRejected.Code);
+
+        var groupedRes = await _planService.ListAsync(1, 20, null, null, null, null, null, null, groupByRoot: true);
+        var groupedDraft = Assert.Single(groupedRes.Items, i => i.Code == planDraft.Code);
+        Assert.Equal(revDraft.Id, groupedDraft.PendingRevisionId);
+        Assert.Equal(2, groupedDraft.RevisionCount);
+
+        var groupedHist = Assert.Single(groupedRes.Items, i => i.Code == planHistoricalRejected.Code);
+        Assert.Null(groupedHist.PendingRevisionId);
+        Assert.Null(groupedHist.PendingRevisionStatus);
+        Assert.Equal(3, groupedHist.RevisionCount);
+    }
+
     public void Dispose() => _db.Dispose();
 }

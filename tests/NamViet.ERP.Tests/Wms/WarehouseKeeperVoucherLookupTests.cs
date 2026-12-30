@@ -288,8 +288,9 @@ public sealed class WarehouseKeeperVoucherLookupTests
             ctx.Db,
             restrictedKeeper);
 
-        await Assert.ThrowsAsync<ForbiddenException>(
-            () => restrictedController.Delete(unassignedExport.Id, default));
+        var forbiddenResult = await restrictedController.Delete(unassignedExport.Id, default);
+        var forbiddenObj = Assert.IsType<ObjectResult>(forbiddenResult);
+        Assert.Equal(403, forbiddenObj.StatusCode);
         Assert.NotNull(await ctx.Exports.GetByIdAsync(unassignedExport.Id));
 
         var assignedResult = await restrictedController.Delete(assignedExport.Id, default);

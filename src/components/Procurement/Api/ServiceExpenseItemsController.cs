@@ -316,6 +316,7 @@ public class ServiceExpenseItemsController(
     }
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequireAnyPermission("wms.services.delete", "wms.materials.delete", "wms.projects.update", "purchasing.plans.update")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {

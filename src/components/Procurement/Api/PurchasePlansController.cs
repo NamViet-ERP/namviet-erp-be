@@ -86,6 +86,7 @@ public class PurchasePlansController(
     }
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("purchasing.plans.update")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {

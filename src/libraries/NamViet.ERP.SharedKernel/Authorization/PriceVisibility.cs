@@ -5,8 +5,8 @@ namespace NamViet.ERP.SharedKernel.Authorization;
 
 /// <summary>
 /// Single rule for "may this user see money on warehouse screens".
-/// Thủ kho (<see cref="RolePermissionTemplates.WarehouseRole"/>) không bao giờ thấy
-/// đơn giá / thành tiền / giá trị tồn — kể cả khi claim bị gán nhầm.
+/// Admin bypasses; all non-Admin roles (including <see cref="RolePermissionTemplates.WarehouseRole"/>
+/// and custom roles) are governed purely by the <see cref="Permission"/> claim.
 /// Every controller and service must go through here — do not re-derive the rule.
 /// </summary>
 public static class PriceVisibility
@@ -17,8 +17,6 @@ public static class PriceVisibility
     {
         if (user.IsInRole(RolePermissionTemplates.AdminRole))
             return true;
-        if (user.IsInRole(RolePermissionTemplates.WarehouseRole))
-            return false;
         return user.HasPermission(Permission);
     }
 
@@ -28,8 +26,6 @@ public static class PriceVisibility
             return false;
         if (user.IsInRole(RolePermissionTemplates.AdminRole))
             return true;
-        if (user.IsInRole(RolePermissionTemplates.WarehouseRole))
-            return false;
         return user.HasClaim(PermissionCatalog.ClaimType, Permission);
     }
 

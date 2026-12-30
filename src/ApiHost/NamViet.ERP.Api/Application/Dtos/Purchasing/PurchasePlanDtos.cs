@@ -33,7 +33,9 @@ public record PurchasePlanDto(
     string TargetScope = PurchaseTargetScopes.Project,
     string? TargetWarehouseId = null,
     bool IsUsed = false,
-    int CurrentRevisionNumber = 1);
+    int CurrentRevisionNumber = 1,
+    int? PendingRevisionId = null,
+    int? PendingRevisionNumber = null);
 
 public record PurchasePlanRevisionSummaryDto(
     string Code,

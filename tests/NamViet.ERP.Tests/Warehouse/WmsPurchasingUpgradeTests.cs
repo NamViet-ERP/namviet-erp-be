@@ -1089,7 +1089,13 @@ public sealed class WmsPurchasingUpgradeTests : IDisposable
         var exportPermsOnlyUser = new FakeCurrentUser
         {
             Roles = [RolePermissionTemplates.PmRole],
-            Permissions = ["wms.exports.approve", "wms.exports.unapprove", "wms.exports.update"],
+            Permissions =
+            [
+                "wms.exports.approve",
+                "wms.exports.unapprove",
+                "wms.exports.update",
+                ProjectWarehouseAccessService.OperateAllProjectsPermission,
+            ],
         };
         var access = new ProjectWarehouseAccessService(_db, exportPermsOnlyUser);
         var ctrl = new ImportsController(
@@ -1306,7 +1312,6 @@ public sealed class WmsPurchasingUpgradeTests : IDisposable
             Roles = [RolePermissionTemplates.WarehouseRole],
             Permissions =
             [
-                PriceVisibility.Permission, // mis-assigned claim MUST still be ignored for WarehouseRole
                 "wms.transfers.view:all",
                 "wms.transfers.create",
                 "wms.transfers.approve",
@@ -1323,7 +1328,6 @@ public sealed class WmsPurchasingUpgradeTests : IDisposable
         var keeperPrincipal = new ClaimsPrincipal(new ClaimsIdentity(
         [
             new Claim(ClaimTypes.Role, RolePermissionTemplates.WarehouseRole),
-            new Claim(PermissionCatalog.ClaimType, PriceVisibility.Permission),
             new Claim(PermissionCatalog.ClaimType, "wms.transfers.view:all"),
             new Claim(PermissionCatalog.ClaimType, "wms.transfers.create"),
             new Claim(PermissionCatalog.ClaimType, "wms.transfers.approve"),

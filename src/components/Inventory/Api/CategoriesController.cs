@@ -89,6 +89,7 @@ public class CategoriesController(WarehouseDbContext db, ICurrentUser? currentUs
     }
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("wms.categories.delete")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {

@@ -232,7 +232,7 @@ public sealed class Wave2TransferPricingAndDirectIssueTests : IDisposable
         var keeperUser = new FakeCurrentUser
         {
             Roles = [RolePermissionTemplates.WarehouseRole],
-            Permissions = ["wms.transfers.view:all"],
+            Permissions = ["wms.transfers.view:all", ProjectWarehouseAccessService.OperateAllProjectsPermission],
         };
         var keeperCtrl = new TransfersController(
             _transfers,

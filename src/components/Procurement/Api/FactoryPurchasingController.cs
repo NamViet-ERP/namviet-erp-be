@@ -13,7 +13,7 @@ namespace NamViet.ERP.Api.Controllers.Purchasing;
 public class FactoryPurchasingController(IPurchasingDashboardService dashboard) : ControllerBase
 {
     [HttpGet("summary")]
-    [RequirePermission("purchasing.plans.view")]
+    [RequireAnyPermission("purchasing.factory.view", "purchasing.plans.view")]
     public async Task<ActionResult<FactoryPurchasingSummaryDto>> Summary(CancellationToken ct) =>
         Ok(await dashboard.GetFactorySummaryAsync(ct));
 

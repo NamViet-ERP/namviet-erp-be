@@ -24,6 +24,7 @@ public sealed partial class PurchasePlanService
             .Include(p => p.Lines)
             .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
         if (plan is null) return null;
+        EnsureCanAccessPlanScope(plan, "purchasing.plans.view", "purchasing.factory.view");
 
         var rows = await db.PurchasePlanRevisions.AsNoTracking()
             .Where(r => r.PlanCode == trimmed)
@@ -61,6 +62,7 @@ public sealed partial class PurchasePlanService
             .Include(p => p.Lines)
             .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
         if (plan is null) return null;
+        EnsureCanAccessPlanScope(plan, "purchasing.plans.update", "purchasing.factory.update");
 
         EnsurePlanAllowsInPlaceRevision(plan);
 
@@ -121,8 +123,8 @@ public sealed partial class PurchasePlanService
             PlanCode = plan.Code,
             RevisionNumber = nextRevNumber,
             Status = PurchasePlanRevisionStatuses.Draft,
-            Reason = string.IsNullOrWhiteSpace(request?.Reason) ? null : request.Reason.Trim(),
-            Note = plan.Note,
+            Reason = ClampLength(request?.Reason, 2000),
+            Note = ClampLength(plan.Note, 2000),
             BudgetTotal = plan.BudgetTotal,
             PreviousBudgetTotal = plan.BudgetTotal,
             LinesJson = baselineJson,
@@ -159,6 +161,7 @@ public sealed partial class PurchasePlanService
             .Include(p => p.Lines)
             .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
         if (plan is null) return null;
+        EnsureCanAccessPlanScope(plan, "purchasing.plans.update", "purchasing.factory.update");
 
         var revision = await db.PurchasePlanRevisions
             .FirstOrDefaultAsync(r => r.Id == revisionId && r.PlanCode == plan.Code, ct);
@@ -175,8 +178,8 @@ public sealed partial class PurchasePlanService
         var validatedLines = await ValidateAndBuildPlanRevisionLinesAsync(plan, request.Lines, ct);
         var newBudgetTotal = Math.Round(validatedLines.Sum(l => l.BudgetAmount ?? 0m), 2);
 
-        revision.Reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
-        revision.Note = request.Note is null ? revision.Note : (string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim());
+        revision.Reason = ClampLength(request.Reason, 2000);
+        revision.Note = request.Note is null ? ClampLength(revision.Note, 2000) : ClampLength(request.Note, 2000);
         revision.PreviousBudgetTotal = plan.BudgetTotal;
         revision.BudgetTotal = newBudgetTotal;
         revision.LinesJson = JsonSerializer.Serialize(validatedLines, PlanRevisionJsonOptions);
@@ -211,6 +214,7 @@ public sealed partial class PurchasePlanService
             .Include(p => p.Lines)
             .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
         if (plan is null) return null;
+        EnsureCanAccessPlanScope(plan, "purchasing.plans.submit", "purchasing.factory.update");
 
         var revision = await db.PurchasePlanRevisions
             .FirstOrDefaultAsync(r => r.Id == revisionId && r.PlanCode == trimmed, ct);
@@ -385,6 +389,7 @@ public sealed partial class PurchasePlanService
         {
             var deletedIds = deletedLines.Select(l => l.Id).ToList();
             var refPoItems = await db.PurchaseOrderItems
+                .IgnoreQueryFilters()
                 .Include(i => i.PurchaseOrder)
                     .ThenInclude(o => o.Items)
                 .Where(i => i.PlanLineId.HasValue && deletedIds.Contains(i.PlanLineId.Value))
@@ -395,6 +400,12 @@ public sealed partial class PurchasePlanService
             foreach (var poItem in refPoItems)
             {
                 var po = poItem.PurchaseOrder;
+                if (po is null || po.DeletedAt is not null)
+                {
+                    poItem.PlanLineId = null;
+                    continue;
+                }
+
                 var isCancelledOrRejected =
                     string.Equals(po.ApprovalStatus, PurchaseOrderApprovalStatuses.Cancelled, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(po.ApprovalStatus, PurchaseOrderApprovalStatuses.Rejected, StringComparison.OrdinalIgnoreCase);
@@ -442,6 +453,37 @@ public sealed partial class PurchasePlanService
                 plan.Lines.Remove(dl);
                 db.PurchasePlanLines.Remove(dl);
             }
+        }
+
+        // Two-phase LineNo update inside tx to avoid IX_purchase_plan_lines_PlanCode_LineNo collisions
+        // when lines are deleted or reordered (e.g. MaterialSortOrder).
+        var needsLineNoPhase = deletedLines.Count > 0;
+        if (!needsLineNoPhase)
+        {
+            for (var idx = 0; idx < validatedLines.Count; idx++)
+            {
+                if (validatedLines[idx].PlanLineId is int existingId
+                    && existingById.TryGetValue(existingId, out var existing)
+                    && existing.LineNo != idx + 1)
+                {
+                    needsLineNoPhase = true;
+                    break;
+                }
+            }
+        }
+
+        if (needsLineNoPhase)
+        {
+            for (var idx = 0; idx < validatedLines.Count; idx++)
+            {
+                if (validatedLines[idx].PlanLineId is int existingId
+                    && existingById.TryGetValue(existingId, out var existing))
+                {
+                    existing.LineNo = -(idx + 1);
+                }
+            }
+            // Phase 1 flush: deletes removed lines, severs PO FKs, moves surviving LineNo out of 1..N.
+            await db.SaveChangesAsync(ct);
         }
 
         // IN-PLACE reconciliation: update matched lines preserving Id & execution fields; insert new lines.
@@ -546,7 +588,9 @@ public sealed partial class PurchasePlanService
         var actorName = CreatedByResolver.Resolve(currentUser);
 
         if (revision.Note is not null)
-            plan.Note = revision.Note;
+            plan.Note = ClampLength(revision.Note, 2000);
+        revision.Reason = ClampLength(revision.Reason, 2000);
+        revision.Note = ClampLength(revision.Note, 2000);
 
         RecalcTotals(plan);
         plan.CurrentRevisionNumber = revision.RevisionNumber;
@@ -560,9 +604,12 @@ public sealed partial class PurchasePlanService
         revision.UpdatedAt = now;
 
         await SyncEstimateOnRevisionApprovedAsync(plan.Code, plan, now, ct);
-        await MaterialCeilingSync.ApplyFromPlanAsync(db, plan.Code, ct);
 
+        // Phase 2 flush: writes final LineNo, new lines, estimate sync, and revision approval.
         await db.SaveChangesAsync(ct);
+
+        // Sync material ceiling AFTER Phase 2 SaveChangesAsync so DB reflects updated lines.
+        await MaterialCeilingSync.ApplyFromPlanAsync(db, plan.Code, ct);
 
         if (addedLineMap.Count > 0)
         {
@@ -571,8 +618,10 @@ public sealed partial class PurchasePlanService
                 validatedLines[idx] = validatedLines[idx] with { PlanLineId = entity.Id, LineNo = entity.LineNo };
             }
             revision.LinesJson = JsonSerializer.Serialize(validatedLines, PlanRevisionJsonOptions);
-            await db.SaveChangesAsync(ct);
         }
+
+        if (addedLineMap.Count > 0 || db.ChangeTracker.HasChanges())
+            await db.SaveChangesAsync(ct);
 
         if (tx is not null) await tx.CommitAsync(ct);
 
@@ -636,6 +685,11 @@ public sealed partial class PurchasePlanService
         string code, int revisionId, CancellationToken ct = default)
     {
         var trimmed = code.Trim();
+        var plan = await db.PurchasePlans.AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Code == trimmed, ct);
+        if (plan is not null)
+            EnsureCanAccessPlanScope(plan, "purchasing.plans.update", "purchasing.factory.update");
+
         var revision = await db.PurchasePlanRevisions
             .FirstOrDefaultAsync(r => r.Id == revisionId && r.PlanCode == trimmed, ct);
         if (revision is null) return false;
@@ -757,7 +811,9 @@ public sealed partial class PurchasePlanService
             var blockingPo = await db.PurchaseOrderItems.AsNoTracking()
                 .Include(i => i.PurchaseOrder)
                 .Where(i => i.PlanLineId.HasValue && deletedIds.Contains(i.PlanLineId.Value))
-                .Where(i => i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled
+                .Where(i => i.PurchaseOrder != null
+                            && i.PurchaseOrder.DeletedAt == null
+                            && i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Cancelled
                             && i.PurchaseOrder.ApprovalStatus != PurchaseOrderApprovalStatuses.Rejected
                             && !(i.PurchaseOrder.ApprovalStatus == PurchaseOrderApprovalStatuses.Draft
                                  && i.PurchaseOrder.OrderPlacementStatus == PurchaseOrderPlacementStatuses.NotPlaced))
@@ -913,20 +969,20 @@ public sealed partial class PurchasePlanService
                 PlanLineId: req.PlanLineId,
                 LineNo: lineNo,
                 LineType: lineType,
-                SystemName: TrimOrNull(req.SystemName),
-                Category: category,
-                MaterialCode: rawCode,
-                ProductName: productName,
-                Spec: spec,
-                Description: description,
-                Unit: unit,
+                SystemName: ClampLength(req.SystemName, 200),
+                Category: ClampLength(category, 200),
+                MaterialCode: ClampLength(rawCode, 100),
+                ProductName: ClampLength(productName, 500)!,
+                Spec: ClampLength(spec, 1000),
+                Description: ClampLength(description, 2000),
+                Unit: ClampLength(unit, 50)!,
                 Quantity: qty,
                 KgPerUnit: req.KgPerUnit,
                 BudgetUnitPrice: req.BudgetUnitPrice,
                 BudgetAmount: budgetAmount,
                 RequiredDate: req.RequiredDate,
                 ExpectedDeliveryDate: req.ExpectedDeliveryDate,
-                LineNote: TrimOrNull(req.LineNote),
+                LineNote: ClampLength(req.LineNote, 2000),
                 OrderedQty: orderedQty,
                 ReceivedQty: receivedQty,
                 DefectQty: defectQty,
@@ -934,21 +990,21 @@ public sealed partial class PurchasePlanService
                 ProposalKgPerUnit: req.ProposalKgPerUnit,
                 ProposalUnitPrice: req.ProposalUnitPrice,
                 ProposalAmount: proposalAmount,
-                ProposalSupplierName: TrimOrNull(req.ProposalSupplierName),
-                ProposalNote: TrimOrNull(req.ProposalNote),
-                ProposalStatus: TrimOrNull(req.ProposalStatus),
+                ProposalSupplierName: ClampLength(req.ProposalSupplierName, 300),
+                ProposalNote: ClampLength(req.ProposalNote, 2000),
+                ProposalStatus: ClampLength(req.ProposalStatus, 100),
                 PurchaseKgPerUnit: purchaseKgPerUnit,
                 PurchaseUnitPrice: purchaseUnitPrice,
                 PurchaseAmount: purchaseAmount,
-                PurchaseSupplierName: purchaseSupplierName,
-                PurchaseNote: purchaseNote,
+                PurchaseSupplierName: ClampLength(purchaseSupplierName, 300),
+                PurchaseNote: ClampLength(purchaseNote, 2000),
                 SelectedUnitPrice: req.SelectedUnitPrice,
                 SelectedKgPerUnit: req.SelectedKgPerUnit,
                 SelectedAmount: selectedAmount,
-                SelectedSupplierName: TrimOrNull(req.SelectedSupplierName),
-                SelectionReason: TrimOrNull(req.SelectionReason),
+                SelectedSupplierName: ClampLength(req.SelectedSupplierName, 300),
+                SelectionReason: ClampLength(req.SelectionReason, 1000),
                 GeneralIssuedQty: generalIssuedQty,
-                MaterialGroup: materialGroup));
+                MaterialGroup: ClampLength(materialGroup, 200)));
         }
 
         return result;
@@ -956,6 +1012,13 @@ public sealed partial class PurchasePlanService
 
     private static string? TrimOrNull(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string? ClampLength(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
+    }
 
     private static void ValidateStageUnitPrice(decimal? unitPrice, int lineNo, string stageLabel)
     {

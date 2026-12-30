@@ -191,6 +191,7 @@ public class SuppliersController(
         ToActionResult(await Directory.RemoveFromBlacklistAsync(id, ct));
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("wms.suppliers.delete")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {

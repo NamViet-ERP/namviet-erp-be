@@ -38,4 +38,19 @@ public record SystemErrorLogDetailDto(
     string? ResolutionNote,
     DateTime CreatedAt);
 
-public record ResolveSystemErrorLogRequest(string? Note = null);
+public record AdminErrorLogSummaryCountsDto(
+    int Total,
+    int Unresolved,
+    int Resolved);
+
+public record AdminErrorLogPagedResponse(
+    IReadOnlyList<SystemErrorLogSummaryDto> Items,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    AdminErrorLogSummaryCountsDto Summary);
+
+public record ResolveSystemErrorLogRequest(
+    string? Note = null,
+    string? ResolutionNote = null);

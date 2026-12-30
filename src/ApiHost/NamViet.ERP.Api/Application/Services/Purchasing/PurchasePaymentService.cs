@@ -412,7 +412,7 @@ public sealed class PurchasePaymentService(
             .Distinct()
             .Count();
 
-        var paidAmount = payments.Sum(p => p.PreVatAmount > 0 ? p.PreVatAmount : p.Amount);
+        var paidAmount = payments.Sum(p => p.PreVatAmount > 0 ? p.PreVatAmount : Math.Max(0m, p.Amount - p.VatAmount));
 
         if (paidStages <= 0 && paidAmount <= 0)
         {

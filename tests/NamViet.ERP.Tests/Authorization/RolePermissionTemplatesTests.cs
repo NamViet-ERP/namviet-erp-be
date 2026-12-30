@@ -38,13 +38,15 @@ public class RolePermissionTemplatesTests
         Assert.Contains("hrm.recruitment.costs.view", permSet);
         Assert.Contains("hrm.recruitment.reports.view", permSet);
 
-        // High-level executive approvals
+        // High-level executive approvals (SoD: BOD approves, does NOT pay or create supplier price book)
         Assert.Contains("purchasing.plans.approve_l2", permSet);
         Assert.Contains("purchasing.plans.reject", permSet);
         Assert.Contains("wms.suppliers.approve", permSet);
         Assert.Contains("purchasing.orders.approve_l2", permSet);
         Assert.Contains("purchasing.orders.reject", permSet);
-        Assert.Contains("purchasing.payments.pay", permSet);
+        Assert.Contains("wms.warehouse_projects.operate_all", permSet);
+        Assert.DoesNotContain("purchasing.payments.pay", permSet);
+        Assert.DoesNotContain("purchasing.supplier_price_book.create", permSet);
 
         // STRICTLY NO IT admin permissions
         Assert.DoesNotContain("admin.users.create", permSet);
@@ -224,11 +226,36 @@ public class RolePermissionTemplatesTests
         Assert.Contains("wms.imports.invoice_confirm", accountant);
         Assert.Contains("wms.reports.export", accountant);
         Assert.Contains("wms.prices.view", accountant);
+        Assert.Contains("purchasing.payments.pay", accountant);
+        Assert.Contains("wms.warehouse_projects.operate_all", accountant);
 
         var warehouse = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.WarehouseRole);
         Assert.DoesNotContain("wms.imports.invoice", warehouse);
         Assert.DoesNotContain("wms.imports.invoice_confirm", warehouse);
         Assert.DoesNotContain("wms.prices.view", warehouse);
+        Assert.DoesNotContain("wms.warehouse_projects.operate_all", warehouse);
+        Assert.DoesNotContain("wms.services.delete", warehouse);
+        Assert.DoesNotContain("wms.suppliers.delete", warehouse);
+        Assert.DoesNotContain("wms.categories.delete", warehouse);
+        Assert.DoesNotContain("wms.material_units.delete", warehouse);
+        Assert.DoesNotContain("wms.material_origins.delete", warehouse);
+
+        var pm = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.PmRole);
+        Assert.Contains("wms.warehouse_projects.operate_all", pm);
+        Assert.Contains("purchasing.plans.view", pm);
+        Assert.Contains("purchasing.orders.view", pm);
+        Assert.Contains("purchasing.estimates.approve_l1", pm);
+        Assert.Contains("wms.stocktakes.approve", pm);
+
+        var procurement = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementRole);
+        Assert.Contains("wms.warehouse_projects.operate_all", procurement);
+        Assert.DoesNotContain("purchasing.payments.pay", procurement);
+        Assert.DoesNotContain("purchasing.orders.unapprove", procurement);
+        Assert.DoesNotContain("purchasing.settings.update", procurement);
+        Assert.DoesNotContain("wms.services.delete", procurement);
+
+        Assert.Contains("wms.warehouse_projects.operate_all", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProjectRole));
+        Assert.DoesNotContain("wms.warehouse_projects.operate_all", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProductionRole));
 
         var admin = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.AdminRole);
         Assert.Contains("wms.imports.invoice", admin);

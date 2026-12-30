@@ -21,6 +21,11 @@ public sealed partial class PurchasePlanService
             throw new PurchasingConflictException($"Phạm vi kế hoạch không hợp lệ: {request.TargetScope}.");
 
         var targetScope = PurchaseTargetScopes.Normalize(request.TargetScope);
+        if (IsFactoryOnlyCaller("purchasing.plans.import", "purchasing.factory.create")
+            && !string.Equals(targetScope, PurchaseTargetScopes.Factory, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ForbiddenException("Bạn chỉ có quyền nhập Excel đề nghị mua hàng Nhà máy.");
+        }
         string? projectCode = null;
         string? targetWarehouseId = null;
 
@@ -125,6 +130,7 @@ public sealed partial class PurchasePlanService
     {
         var plan = await db.PurchasePlans.Include(p => p.Lines).FirstOrDefaultAsync(p => p.Code == code, ct);
         if (plan is null) return null;
+        EnsureCanAccessPlanScope(plan, "purchasing.plans.submit", "purchasing.factory.update");
         if (!string.Equals(plan.Status, PurchasePlanStatuses.Draft, StringComparison.OrdinalIgnoreCase))
             throw new PurchasingConflictException("Chỉ gửi duyệt được phiếu nháp.");
         if (plan.Lines.Count == 0)
@@ -339,13 +345,18 @@ public sealed partial class PurchasePlanService
             ? (string.IsNullOrWhiteSpace(currentUser.Email) ? "Hệ thống" : currentUser.Email)
             : currentUser.Name;
 
-        var nextVersionNo = estimate.CurrentVersion + 1;
+        var maxExistingVersion = await db.PurchaseEstimateVersions
+            .IgnoreQueryFilters()
+            .Where(v => v.EstimateId == estimate.Id)
+            .MaxAsync(v => (int?)v.VersionNumber, ct) ?? 0;
+        var nextVersionNo = Math.Max(estimate.CurrentVersion, maxExistingVersion) + 1;
+        var clampedActorName = actorName.Length <= 200 ? actorName : actorName[..200];
         var newVersion = new PurchaseEstimateVersion
         {
             EstimateId = estimate.Id,
             VersionNumber = nextVersionNo,
             UpdatedById = actorId,
-            UpdatedByName = actorName,
+            UpdatedByName = clampedActorName,
             CreatedAt = now,
             UpdatedAt = now,
         };
@@ -361,12 +372,22 @@ public sealed partial class PurchasePlanService
         var matCodes = materialLines.Select(g => g.Key).ToList();
         var materialsByCode = matCodes.Count == 0
             ? new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase)
-            : await db.Materials.AsNoTracking()
+            : (await db.Materials.AsNoTracking()
                 .Where(m => matCodes.Contains(m.MaterialCode))
-                .ToDictionaryAsync(m => m.MaterialCode, StringComparer.OrdinalIgnoreCase, ct);
+                .ToListAsync(ct))
+                .Where(m => !string.IsNullOrWhiteSpace(m.MaterialCode))
+                .GroupBy(m => m.MaterialCode.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         var cats = matCodes.Count == 0
             ? new Dictionary<int, MaterialCategory>()
             : await db.MaterialCategories.AsNoTracking().ToDictionaryAsync(c => c.Id, ct);
+
+        static string? ClampStr(string? val, int maxLen)
+        {
+            if (string.IsNullOrWhiteSpace(val)) return null;
+            var t = val.Trim();
+            return t.Length <= maxLen ? t : t[..maxLen];
+        }
 
         foreach (var grp in materialLines)
         {
@@ -383,15 +404,15 @@ public sealed partial class PurchasePlanService
 
             prevQtyByCode.TryGetValue(matCode, out var oldQty);
             prevPriceByCode.TryGetValue(matCode, out var prevPrice);
-            var estPrice = first.BudgetUnitPrice ?? first.ProposalUnitPrice ?? prevPrice;
+            var estPrice = Math.Round(first.BudgetUnitPrice ?? first.ProposalUnitPrice ?? prevPrice, 2, MidpointRounding.AwayFromZero);
 
             db.PurchaseEstimateLines.Add(new PurchaseEstimateLine
             {
                 VersionId = newVersion.Id,
-                MaterialCode = matCode,
-                MaterialName = mat?.MaterialName ?? first.ProductName,
-                CategoryName = categoryName,
-                Unit = mat?.Unit ?? first.Unit,
+                MaterialCode = ClampStr(matCode, 100) ?? matCode,
+                MaterialName = ClampStr(mat?.MaterialName ?? first.ProductName, 255) ?? matCode,
+                CategoryName = ClampStr(categoryName, 200),
+                Unit = ClampStr(mat?.Unit ?? first.Unit, 50) ?? string.Empty,
                 OldQty = oldQty,
                 NewQty = grp.Sum(l => l.Quantity),
                 EstimateUnitPrice = estPrice,
@@ -401,9 +422,9 @@ public sealed partial class PurchasePlanService
         }
 
         estimate.CurrentVersion = nextVersionNo;
-        estimate.ConvertedPlanCode = revision.Code;
+        estimate.ConvertedPlanCode = ClampStr(revision.Code, 30);
         estimate.UpdatedById = actorId;
-        estimate.UpdatedByName = actorName;
+        estimate.UpdatedByName = clampedActorName;
         estimate.UpdatedAt = now;
     }
 
@@ -510,6 +531,7 @@ public sealed partial class PurchasePlanService
                 .ThenInclude(l => l.Quotes)
             .FirstOrDefaultAsync(p => p.Code == code, ct)
             ?? throw new KeyNotFoundException($"Không tìm thấy phiếu {code}.");
+        EnsureCanAccessPlanScope(source, "purchasing.plans.remake", "purchasing.factory.update");
 
         if (!string.Equals(source.Status, PurchasePlanStatuses.Rejected, StringComparison.OrdinalIgnoreCase))
             throw new PurchasingConflictException("Chỉ lập phiếu mới từ phiếu bị từ chối.");
@@ -573,6 +595,7 @@ public sealed partial class PurchasePlanService
                     .ThenInclude(l => l.Quotes)
                 .FirstOrDefaultAsync(p => p.Code == code, ct)
                 ?? throw new KeyNotFoundException($"Không tìm thấy phiếu {code}.");
+            EnsureCanAccessPlanScope(source, "purchasing.plans.update", "purchasing.factory.update");
 
             if (!PurchasePlanStatuses.CanCreatePurchaseOrder(source.Status) || !source.IsLatestRevision)
                 throw new PurchasingConflictException(
@@ -667,6 +690,9 @@ public sealed partial class PurchasePlanService
         var q = db.PurchasePlans.AsNoTracking()
             .Include(p => p.Lines)
             .AsQueryable();
+
+        if (IsFactoryOnlyCaller("purchasing.plans.view", "purchasing.factory.view"))
+            q = q.Where(p => p.TargetScope == PurchaseTargetScopes.Factory);
 
         if (!string.IsNullOrWhiteSpace(planCode))
             q = q.Where(p => p.Code == planCode.Trim());

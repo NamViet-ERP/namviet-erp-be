@@ -76,13 +76,18 @@ public class ExceptionMiddleware(
         for (var current = ex; current is not null; current = current.InnerException)
         {
             var sqlState = ReadStringProperty(current, "SqlState");
-            if (!string.IsNullOrEmpty(sqlState) && (sqlState.StartsWith("23") || sqlState.StartsWith("42")))
+            if (!string.IsNullOrEmpty(sqlState)
+                && (sqlState.StartsWith("22", StringComparison.Ordinal)
+                    || sqlState.StartsWith("23", StringComparison.Ordinal)
+                    || sqlState.StartsWith("42", StringComparison.Ordinal)))
             {
                 return false;
             }
 
             var message = current.Message ?? string.Empty;
-            if (message.Contains("23505", StringComparison.Ordinal)
+            if (message.Contains("22001", StringComparison.Ordinal)
+                || message.Contains("22003", StringComparison.Ordinal)
+                || message.Contains("23505", StringComparison.Ordinal)
                 || message.Contains("23503", StringComparison.Ordinal)
                 || message.Contains("23502", StringComparison.Ordinal)
                 || message.Contains("42703", StringComparison.Ordinal))
@@ -228,6 +233,18 @@ public class ExceptionMiddleware(
             || (sqlState is null && msg.Contains("23502", StringComparison.Ordinal)))
         {
             return MapNotNullViolation(info.ConstraintName, info.ColumnName);
+        }
+
+        if (string.Equals(sqlState, "22001", StringComparison.Ordinal)
+            || (sqlState is null && msg.Contains("22001", StringComparison.Ordinal)))
+        {
+            return MapStringTruncationViolation(info.ConstraintName, info.ColumnName);
+        }
+
+        if (string.Equals(sqlState, "22003", StringComparison.Ordinal)
+            || (sqlState is null && msg.Contains("22003", StringComparison.Ordinal)))
+        {
+            return MapNumericOverflowViolation(info.ConstraintName, info.ColumnName);
         }
 
         return null;
@@ -408,6 +425,38 @@ public class ExceptionMiddleware(
             detail,
             "ERR_DB_NOT_NULL",
             "Vui lòng điền đầy đủ các trường bắt buộc trước khi lưu.",
+            IsDbError: true,
+            ConstraintName: constraintName);
+    }
+
+    private static MappedError MapStringTruncationViolation(string? constraintName, string? columnName)
+    {
+        var detail = string.IsNullOrWhiteSpace(columnName)
+            ? "Giá trị văn bản vượt quá độ dài tối đa cho phép."
+            : $"Giá trị tại trường '{columnName}' vượt quá độ dài tối đa cho phép.";
+
+        return new MappedError(
+            StatusCodes.Status400BadRequest,
+            "Dữ liệu quá dài",
+            detail,
+            "ERR_DB_STRING_TOO_LONG",
+            "Vui lòng rút gọn nội dung hoặc tên các trường trước khi lưu.",
+            IsDbError: true,
+            ConstraintName: constraintName);
+    }
+
+    private static MappedError MapNumericOverflowViolation(string? constraintName, string? columnName)
+    {
+        var detail = string.IsNullOrWhiteSpace(columnName)
+            ? "Giá trị số vượt quá giới hạn cho phép của hệ thống."
+            : $"Giá trị số tại trường '{columnName}' vượt quá giới hạn cho phép của hệ thống.";
+
+        return new MappedError(
+            StatusCodes.Status400BadRequest,
+            "Giá trị số vượt giới hạn",
+            detail,
+            "ERR_DB_NUMERIC_OVERFLOW",
+            "Vui lòng kiểm tra lại số lượng, đơn giá hoặc thành tiền trước khi lưu.",
             IsDbError: true,
             ConstraintName: constraintName);
     }

@@ -47,6 +47,19 @@ public class StocktakesController(
             .Where(s => s.DeletedAt == null)
             .OrderByDescending(s => s.CreatedAt)
             .ToListAsync(ct);
+        var scoped = projectAccess is null ? null : await projectAccess.GetScopedProjectCodesOrNullAsync(ct);
+        if (scoped is not null)
+        {
+            var companyIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var whId in items.Select(s => s.WarehouseId).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (await Inventory.IsCompanyWarehouseIdAsync(whId, ct))
+                    companyIds.Add(whId);
+            }
+            items = items
+                .Where(s => companyIds.Contains(s.WarehouseId) || scoped.Contains(s.WarehouseId))
+                .ToList();
+        }
         var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
         return Ok(items.Select(s => WmsMapper.ToStocktake(s, sortPlan)).ToList());
     }
@@ -57,6 +70,21 @@ public class StocktakesController(
     {
         var s = await FindAsync(id, ct);
         if (s is null) return NotFound();
+        if (projectAccess is not null && !await Inventory.IsCompanyWarehouseIdAsync(s.WarehouseId, ct))
+        {
+            try
+            {
+                await projectAccess.EnsureCanOperateOnProjectAsync(s.WarehouseId, ct);
+            }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+        }
         var sortPlan = await SortOrderService.GetSortPlanAsync(ct);
         return Ok(WmsMapper.ToStocktake(s, sortPlan));
     }
@@ -85,6 +113,10 @@ public class StocktakesController(
             try
             {
                 await projectAccess.EnsureCanOperateOnProjectAsync(projectCode, ct);
+            }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
             }
             catch (UnauthorizedAccessException ex)
             {
@@ -238,6 +270,10 @@ public class StocktakesController(
             {
                 await projectAccess.EnsureCanOperateOnProjectAsync(s.WarehouseId, ct);
             }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
             catch (UnauthorizedAccessException ex)
             {
                 return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
@@ -348,6 +384,10 @@ public class StocktakesController(
             {
                 await projectAccess.EnsureCanOperateOnProjectAsync(s.WarehouseId, ct);
             }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
             catch (UnauthorizedAccessException ex)
             {
                 return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
@@ -366,6 +406,7 @@ public class StocktakesController(
     }
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("wms.stocktakes.create")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {
@@ -432,6 +473,10 @@ public class StocktakesController(
             try
             {
                 await projectAccess.EnsureCanOperateOnProjectAsync(s.WarehouseId, ct);
+            }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
             }
             catch (UnauthorizedAccessException ex)
             {

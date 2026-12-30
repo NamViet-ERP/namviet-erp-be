@@ -41,7 +41,11 @@ public record PurchaseOrderDto(
     decimal? PriceVariancePercent = null,
     int CurrentRevisionNumber = 1,
     decimal VatAmount = 0m,
-    decimal TotalAfterVat = 0m);
+    decimal TotalAfterVat = 0m,
+    int RevisionCount = 1,
+    int? PendingRevisionId = null,
+    int? PendingRevisionNumber = null,
+    string? PendingRevisionStatus = null);
 
 public record PurchaseOrderDetailDto(
     string Code,

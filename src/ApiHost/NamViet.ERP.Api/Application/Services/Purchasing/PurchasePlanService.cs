@@ -75,6 +75,22 @@ public sealed partial class PurchasePlanService(
     private IInventoryDomainService Inventory => inventory ?? new InventoryDomainService(db);
     private IMaterialSortOrderService SortOrderService => materialSortOrder ?? new MaterialSortOrderService(db, currentUser);
 
+    private bool IsFactoryOnlyCaller(string planPermission, string factoryPermission) =>
+        currentUser.IsAuthenticated
+        && !AdminRoleCheck.IsAdmin(currentUser, null)
+        && !currentUser.HasPermission(planPermission)
+        && currentUser.HasPermission(factoryPermission);
+
+    private void EnsureCanAccessPlanScope(PurchasePlan plan, string planPermission, string factoryPermission)
+    {
+        if (!IsFactoryOnlyCaller(planPermission, factoryPermission))
+            return;
+
+        if (!string.Equals(plan.TargetScope, PurchaseTargetScopes.Factory, StringComparison.OrdinalIgnoreCase))
+            throw new ForbiddenException(
+                $"Bạn chỉ có quyền thao tác đề nghị mua hàng Nhà máy (không có quyền truy cập kế hoạch dự án '{plan.Code}').");
+    }
+
     public async Task<PurchasePlanPagedResponse> ListAsync(
         int page,
         int pageSize,
@@ -93,6 +109,9 @@ public sealed partial class PurchasePlanService(
         (page, pageSize) = Paging.Normalize(page, pageSize);
 
         var q = db.PurchasePlans.AsNoTracking().Include(p => p.Project).AsQueryable();
+
+        if (IsFactoryOnlyCaller("purchasing.plans.view", "purchasing.factory.view"))
+            q = q.Where(p => p.TargetScope == PurchaseTargetScopes.Factory);
 
         if (!string.IsNullOrWhiteSpace(targetScope))
         {
@@ -117,7 +136,28 @@ public sealed partial class PurchasePlanService(
         if (!string.IsNullOrWhiteSpace(projectCode))
             q = q.Where(p => p.ProjectCode == projectCode.Trim());
         if (!string.IsNullOrWhiteSpace(status))
-            q = q.Where(p => p.Status == status.Trim());
+        {
+            var st = status.Trim();
+            var lower = st.ToLowerInvariant();
+            if (lower is PurchasePlanStatuses.Draft
+                or PurchasePlanStatuses.PendingL1
+                or PurchasePlanStatuses.PendingL2)
+            {
+                q = q.Where(p => p.Status == lower
+                    || (p.SupersededByPlanCode == null && p.Revisions.Any(r => r.Status == lower)));
+            }
+            else if (lower == PurchasePlanStatuses.Rejected)
+            {
+                q = q.Where(p => p.Status == lower
+                    || (p.SupersededByPlanCode == null && p.Revisions.Any(r =>
+                        r.Status == lower
+                        && !p.Revisions.Any(newer => newer.RevisionNumber > r.RevisionNumber))));
+            }
+            else
+            {
+                q = q.Where(p => p.Status == st);
+            }
+        }
         if (dateFrom is not null)
         {
             var from = dateFrom.Value.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
@@ -197,6 +237,7 @@ public sealed partial class PurchasePlanService(
 
             var groupedPaidByPlan = await LoadPaidTotalsByPlanCodesAsync(repCodes, ct);
             var groupedUsedPlans = await LoadUsedPlanCodesAsync(plansByCode.Values.ToList(), ct);
+            var inPlaceByCode = await LoadInPlaceRevisionSummariesAsync(repCodes, ct);
 
             var familyMembers = await db.PurchasePlans.AsNoTracking()
                 .Where(p =>
@@ -226,7 +267,8 @@ public sealed partial class PurchasePlanService(
                     ? members.Where(m => m.Kind == rep.Kind).ToList()
                     : [];
 
-                var revisionCount = Math.Max(1, sameKindFamily.Count);
+                var hasInPlace = inPlaceByCode.TryGetValue(plan.Code, out var inPlace);
+                var revisionCount = Math.Max(Math.Max(1, sameKindFamily.Count), hasInPlace ? inPlace!.Count : 0);
                 var pendingRev = sameKindFamily
                     .Where(m => m.Code != rep.Code &&
                         (m.RevisionNumber > rep.RevisionNumber ||
@@ -237,12 +279,15 @@ public sealed partial class PurchasePlanService(
                     .ThenByDescending(m => m.CreatedAt)
                     .FirstOrDefault();
 
+                var hasActiveInPlace = hasInPlace && inPlace!.PendingRevisionId.HasValue;
                 var paid = groupedPaidByPlan.TryGetValue(plan.Code, out var pAmt) ? pAmt : 0m;
                 groupedDtos.Add(PurchasingMapper.ToPlanDto(plan, paid, groupedUsedPlans.Contains(plan.Code)) with
                 {
                     RevisionCount = revisionCount,
-                    PendingRevisionCode = pendingRev?.Code,
-                    PendingRevisionStatus = pendingRev?.Status,
+                    PendingRevisionCode = hasActiveInPlace ? plan.Code : pendingRev?.Code,
+                    PendingRevisionStatus = hasActiveInPlace ? inPlace!.PendingRevisionStatus : pendingRev?.Status,
+                    PendingRevisionId = hasActiveInPlace ? inPlace!.PendingRevisionId : null,
+                    PendingRevisionNumber = hasActiveInPlace ? inPlace!.PendingRevisionNumber : null,
                 });
             }
 
@@ -258,20 +303,83 @@ public sealed partial class PurchasePlanService(
 
         var paidByPlan = await LoadPaidTotalsByPlanCodesAsync(items.Select(p => p.Code), ct);
         var usedPlans = await LoadUsedPlanCodesAsync(items, ct);
+        var pagedInPlaceByCode = await LoadInPlaceRevisionSummariesAsync(items.Select(p => p.Code), ct);
 
         var totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
         return new PurchasePlanPagedResponse(
-            items.Select(p => PurchasingMapper.ToPlanDto(
-                p,
-                paidByPlan.TryGetValue(p.Code, out var paid) ? paid : 0m,
-                usedPlans.Contains(p.Code))).ToList(),
+            items.Select(p =>
+            {
+                var dto = PurchasingMapper.ToPlanDto(
+                    p,
+                    paidByPlan.TryGetValue(p.Code, out var paid) ? paid : 0m,
+                    usedPlans.Contains(p.Code));
+                if (!pagedInPlaceByCode.TryGetValue(p.Code, out var inPlace))
+                    return dto;
+
+                return dto with
+                {
+                    RevisionCount = Math.Max(1, inPlace.Count),
+                    PendingRevisionCode = inPlace.PendingRevisionId.HasValue ? p.Code : dto.PendingRevisionCode,
+                    PendingRevisionStatus = inPlace.PendingRevisionStatus ?? dto.PendingRevisionStatus,
+                    PendingRevisionId = inPlace.PendingRevisionId,
+                    PendingRevisionNumber = inPlace.PendingRevisionNumber,
+                };
+            }).ToList(),
             total, page, pageSize, totalPages);
+    }
+
+    private sealed record InPlaceRevisionSummary(
+        int Count,
+        int? PendingRevisionId,
+        int? PendingRevisionNumber,
+        string? PendingRevisionStatus);
+
+    private async Task<Dictionary<string, InPlaceRevisionSummary>> LoadInPlaceRevisionSummariesAsync(
+        IEnumerable<string> planCodes,
+        CancellationToken ct)
+    {
+        var codes = planCodes
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct()
+            .ToList();
+        if (codes.Count == 0) return [];
+
+        var rows = await db.PurchasePlanRevisions.AsNoTracking()
+            .Where(r => codes.Contains(r.PlanCode))
+            .Select(r => new { r.Id, r.PlanCode, r.RevisionNumber, r.Status })
+            .ToListAsync(ct);
+
+        return rows
+            .GroupBy(r => r.PlanCode)
+            .ToDictionary(
+                g => g.Key,
+                g =>
+                {
+                    var ordered = g.OrderByDescending(r => r.RevisionNumber).ToList();
+                    var activePending = ordered.FirstOrDefault(r =>
+                        r.Status is PurchasePlanRevisionStatuses.Draft
+                            or PurchasePlanRevisionStatuses.PendingL1
+                            or PurchasePlanRevisionStatuses.PendingL2);
+                    if (activePending is null)
+                    {
+                        var latest = ordered.FirstOrDefault();
+                        if (latest is not null && string.Equals(latest.Status, PurchasePlanRevisionStatuses.Rejected, StringComparison.OrdinalIgnoreCase))
+                            activePending = latest;
+                    }
+
+                    return new InPlaceRevisionSummary(
+                        ordered.Count,
+                        activePending?.Id,
+                        activePending?.RevisionNumber,
+                        activePending?.Status);
+                });
     }
 
     public async Task<PurchasePlanDetailDto?> GetByCodeAsync(string code, CancellationToken ct = default)
     {
         var plan = await LoadDetailAsync(code, ct);
         if (plan is null) return null;
+        EnsureCanAccessPlanScope(plan, "purchasing.plans.view", "purchasing.factory.view");
 
         if (IsOpenRevision(plan))
         {
@@ -367,6 +475,11 @@ public sealed partial class PurchasePlanService(
             throw new PurchasingConflictException($"Phạm vi kế hoạch không hợp lệ: {request.TargetScope}.");
 
         var targetScope = PurchaseTargetScopes.Normalize(request.TargetScope);
+        if (IsFactoryOnlyCaller("purchasing.plans.create", "purchasing.factory.create")
+            && !string.Equals(targetScope, PurchaseTargetScopes.Factory, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ForbiddenException("Bạn chỉ có quyền tạo đề nghị mua hàng Nhà máy.");
+        }
         string? projectCode = null;
         string? targetWarehouseId = null;
 
@@ -490,6 +603,7 @@ public sealed partial class PurchasePlanService(
                 .FirstOrDefaultAsync(p => p.Code == code, ct)
             : await db.PurchasePlans.FirstOrDefaultAsync(p => p.Code == code, ct);
         if (plan is null) return null;
+        EnsureCanAccessPlanScope(plan, "purchasing.plans.update", "purchasing.factory.update");
 
         var isStatusOnly =
             request.Lines is null
@@ -647,6 +761,7 @@ public sealed partial class PurchasePlanService(
             .Include(p => p.Lines)
             .FirstOrDefaultAsync(p => p.Code == code, ct);
         if (plan is null) return false;
+        EnsureCanAccessPlanScope(plan, "purchasing.plans.update", "purchasing.factory.update");
 
         var isAdmin = AdminRoleCheck.IsAdmin(currentUser, null);
         if (!isAdmin && !string.Equals(plan.Status, PurchasePlanStatuses.Draft, StringComparison.OrdinalIgnoreCase))

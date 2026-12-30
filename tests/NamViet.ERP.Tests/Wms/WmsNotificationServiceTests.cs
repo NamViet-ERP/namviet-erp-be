@@ -126,16 +126,16 @@ public class WmsNotificationServiceTests
         var bodPerms = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.BodRole);
         var result = await svc.GetPendingAsync(bodPerms);
 
-        Assert.Equal(4, result.TotalCount);
+        Assert.Equal(3, result.TotalCount);
         Assert.Equal(1, result.ImportCount);
         Assert.Equal(1, result.PlanCount);
         Assert.Equal(0, result.EstimateCount);
         Assert.Equal(1, result.OrderCount);
-        Assert.Equal(1, result.PaymentCount);
+        Assert.Equal(0, result.PaymentCount);
 
         Assert.Contains(result.Items, i => i.Kind == "plan" && i.Title == "KHMH chờ duyệt cấp 2" && i.Route == "/purchasing/factory");
         Assert.Contains(result.Items, i => i.Kind == "order" && i.Title == "Đơn hàng (PO) chờ duyệt cấp 2" && i.Route == "/purchasing/orders/PO-001");
-        Assert.Contains(result.Items, i => i.Kind == "payment" && i.Title == "DNTT chờ thanh toán" && i.Route == "/purchasing/payments/DNTT-001");
+        Assert.DoesNotContain(result.Items, i => i.Kind == "payment");
     }
 
     [Fact]
@@ -169,14 +169,14 @@ public class WmsNotificationServiceTests
         var accountantPerms = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.AccountantRole);
         var result = await svc.GetPendingAsync(accountantPerms);
 
-        Assert.Equal(1, result.TotalCount);
+        Assert.Equal(2, result.TotalCount);
         Assert.Equal(1, result.ImportCount);
         Assert.Equal(0, result.PlanCount);
         Assert.Equal(0, result.EstimateCount);
         Assert.Equal(0, result.OrderCount);
-        Assert.Equal(0, result.PaymentCount);
-        Assert.Single(result.Items);
-        Assert.Equal("import", result.Items[0].Kind);
+        Assert.Equal(1, result.PaymentCount);
+        Assert.Contains(result.Items, i => i.Kind == "import");
+        Assert.Contains(result.Items, i => i.Kind == "payment" && i.Title == "DNTT chờ thanh toán" && i.Route == "/purchasing/payments/DNTT-001");
     }
 
     [Fact]
@@ -783,6 +783,116 @@ public class WmsNotificationServiceTests
         var poViewerResult = await svc.GetPendingAsync(["purchasing.orders.view"]);
         var poViewerItem = Assert.Single(poViewerResult.Items, i => i.Kind == "po_comment");
         Assert.Equal("/purchasing/orders/PO-001", poViewerItem.Route);
+    }
+
+    [Fact]
+    public async Task Pending_plan_and_po_revisions_appear_for_l1_and_l2_approvers_with_revision_routes()
+    {
+        await using var db = CreateDb();
+        var now = DateTime.UtcNow;
+
+        db.PurchasePlans.AddRange(
+            new PurchasePlan
+            {
+                Code = "KHMH-REV-1",
+                Kind = PurchasePlanKinds.Plan,
+                Status = PurchasePlanStatuses.Approved,
+                ProjectCode = "PRJ-01",
+                UpdatedAt = now,
+            },
+            new PurchasePlan
+            {
+                Code = "MHPS-REV-1",
+                Kind = PurchasePlanKinds.Adhoc,
+                Status = PurchasePlanStatuses.Approved,
+                ProjectCode = "PRJ-01",
+                UpdatedAt = now,
+            });
+
+        var planRevL1 = new PurchasePlanRevision
+        {
+            PlanCode = "KHMH-REV-1",
+            RevisionNumber = 2,
+            Status = PurchasePlanRevisionStatuses.PendingL1,
+            Reason = "Tăng số lượng",
+            CreatedByName = "NV Cung ứng",
+            UpdatedAt = now,
+        };
+        var adhocRevL2 = new PurchasePlanRevision
+        {
+            PlanCode = "MHPS-REV-1",
+            RevisionNumber = 3,
+            Status = PurchasePlanRevisionStatuses.PendingL2,
+            Reason = "Bổ sung vật tư",
+            CreatedByName = "NV Cung ứng",
+            UpdatedAt = now,
+        };
+        db.PurchasePlanRevisions.AddRange(planRevL1, adhocRevL2);
+
+        db.PurchaseOrders.AddRange(
+            new PurchaseOrder
+            {
+                Code = "PO-REV-1",
+                ApprovalStatus = PurchaseOrderApprovalStatuses.Approved,
+                ProjectCode = "PRJ-01",
+                SupplierNameSnapshot = "NCC A",
+                UpdatedAt = now,
+            },
+            new PurchaseOrder
+            {
+                Code = "PO-REV-2",
+                ApprovalStatus = PurchaseOrderApprovalStatuses.Approved,
+                ProjectCode = "PRJ-01",
+                SupplierNameSnapshot = "NCC B",
+                UpdatedAt = now,
+            });
+
+        var poRevL1 = new PurchaseOrderRevision
+        {
+            PoCode = "PO-REV-1",
+            RevisionNumber = 2,
+            Status = PurchaseOrderRevisionStatuses.PendingL1,
+            Reason = "Sửa đơn giá",
+            CreatedByName = "NV Cung ứng",
+            UpdatedAt = now,
+        };
+        var poRevL2 = new PurchaseOrderRevision
+        {
+            PoCode = "PO-REV-2",
+            RevisionNumber = 2,
+            Status = PurchaseOrderRevisionStatuses.PendingL2,
+            Reason = "Sửa ngày giao",
+            CreatedByName = "NV Cung ứng",
+            UpdatedAt = now,
+        };
+        db.PurchaseOrderRevisions.AddRange(poRevL1, poRevL2);
+        await db.SaveChangesAsync();
+
+        var svc = new WmsNotificationService(db);
+
+        var l1Result = await svc.GetPendingAsync(["purchasing.plans.approve_l1", "purchasing.orders.approve_l1"]);
+        Assert.Equal(1, l1Result.PlanCount);
+        Assert.Equal(1, l1Result.OrderCount);
+        Assert.Contains(l1Result.Items, i =>
+            i.Id == $"plan-rev-l1:KHMH-REV-1:{planRevL1.Id}"
+            && i.Title == "Điều chỉnh KHMH v2 chờ duyệt cấp 1"
+            && i.Route == $"/purchasing/plans/KHMH-REV-1?revisionId={planRevL1.Id}");
+        Assert.Contains(l1Result.Items, i =>
+            i.Id == $"order-rev-l1:PO-REV-1:{poRevL1.Id}"
+            && i.Title == "Điều chỉnh PO v2 chờ duyệt cấp 1"
+            && i.Route == $"/purchasing/orders/PO-REV-1?revisionId={poRevL1.Id}");
+
+        var l2Result = await svc.GetPendingAsync(["purchasing.plans.approve_l2", "purchasing.orders.approve_l2"]);
+        Assert.Equal(1, l2Result.PlanCount);
+        Assert.Equal(1, l2Result.OrderCount);
+        Assert.Contains(l2Result.Items, i =>
+            i.Id == $"plan-rev-l2:MHPS-REV-1:{adhocRevL2.Id}"
+            && i.Title == "Điều chỉnh MHPS v3 chờ duyệt cấp 2"
+            && i.Route == $"/purchasing/adhoc/MHPS-REV-1?revisionId={adhocRevL2.Id}");
+        Assert.Contains(l2Result.Items, i =>
+            i.Id == $"order-rev-l2:PO-REV-2:{poRevL2.Id}"
+            && i.Title == "Điều chỉnh PO v2 chờ duyệt cấp 2"
+            && i.Route == $"/purchasing/orders/PO-REV-2?revisionId={poRevL2.Id}");
     }
 
     private sealed class StubCurrentUser(Guid id) : ICurrentUser

@@ -466,7 +466,7 @@ public class AdminUnapproveWmsTests : IDisposable
     {
         var imp = await _imports.CreateAsync(MakeImportDto(10m, status: "pending"));
 
-        _user.SetNonAdmin("wms.imports.create");
+        _user.SetNonAdmin("wms.imports.create", ProjectWarehouseAccessService.OperateAllProjectsPermission);
         var access = new ProjectWarehouseAccessService(_db, _user);
         var ctrl = new ImportsController(
             _imports, null!, null!, null!, new FakeFileStorage(), access, _db, _user)

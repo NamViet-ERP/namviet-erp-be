@@ -570,6 +570,7 @@ public class MaterialsController(
     }
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("wms.materials.delete")]
     public async Task<ActionResult<ClearAllMaterialsResultDto>> ClearAll(CancellationToken ct = default)
     {

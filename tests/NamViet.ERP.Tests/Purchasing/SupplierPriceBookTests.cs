@@ -326,13 +326,18 @@ public sealed class SupplierPriceBookTests
             Assert.DoesNotContain("purchasing.supplier_price_book.approve", perms);
         }
 
-        foreach (var role in new[] { RolePermissionTemplates.BodRole, RolePermissionTemplates.DepartmentManagerRole, RolePermissionTemplates.AdminRole })
+        foreach (var role in new[] { RolePermissionTemplates.DepartmentManagerRole, RolePermissionTemplates.AdminRole })
         {
             var perms = RolePermissionTemplates.ForIdentityRole(role);
             Assert.Contains("purchasing.supplier_price_book.view", perms);
             Assert.Contains("purchasing.supplier_price_book.create", perms);
             Assert.Contains("purchasing.supplier_price_book.approve", perms);
         }
+
+        var bodPerms = RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.BodRole);
+        Assert.Contains("purchasing.supplier_price_book.view", bodPerms);
+        Assert.DoesNotContain("purchasing.supplier_price_book.create", bodPerms);
+        Assert.Contains("purchasing.supplier_price_book.approve", bodPerms);
 
         var route = typeof(SupplierPriceBookController).GetCustomAttribute<RouteAttribute>();
         Assert.NotNull(route);

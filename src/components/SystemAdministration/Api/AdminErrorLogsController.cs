@@ -18,7 +18,7 @@ public class AdminErrorLogsController(
     ICurrentUser currentUser) : ControllerBase
 {
     [HttpGet]
-    public async Task<ActionResult<PagedResult<SystemErrorLogSummaryDto>>> List(
+    public async Task<ActionResult<AdminErrorLogPagedResponse>> List(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
         [FromQuery] string? search = null,
@@ -30,17 +30,12 @@ public class AdminErrorLogsController(
             return Forbid();
 
         var (normalizedPage, normalizedPageSize) = Paging.Normalize(page, pageSize, 100);
-        IQueryable<SystemErrorLog> query = identityDb.SystemErrorLogs.AsNoTracking();
+        IQueryable<SystemErrorLog> baseQuery = identityDb.SystemErrorLogs.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(errorCode))
         {
             var code = errorCode.Trim();
-            query = query.Where(x => x.ErrorCode == code);
-        }
-
-        if (isResolved.HasValue)
-        {
-            query = query.Where(x => x.IsResolved == isResolved.Value);
+            baseQuery = baseQuery.Where(x => x.ErrorCode == code);
         }
 
         if (!string.IsNullOrWhiteSpace(search))
@@ -48,7 +43,7 @@ public class AdminErrorLogsController(
             var folded = VietnameseTextSearch.Fold(search);
             if (folded.Length > 0)
             {
-                query = query.Where(x =>
+                baseQuery = baseQuery.Where(x =>
                     VietnameseTextSearch.Fold(x.TraceId).Contains(folded)
                     || VietnameseTextSearch.Fold(x.ErrorCode).Contains(folded)
                     || VietnameseTextSearch.Fold(x.Title).Contains(folded)
@@ -59,7 +54,18 @@ public class AdminErrorLogsController(
             }
         }
 
-        var totalCount = await query.CountAsync(ct);
+        var summaryTotal = await baseQuery.CountAsync(ct);
+        var summaryResolved = await baseQuery.CountAsync(x => x.IsResolved, ct);
+        var summaryUnresolved = summaryTotal - summaryResolved;
+
+        var query = isResolved.HasValue
+            ? baseQuery.Where(x => x.IsResolved == isResolved.Value)
+            : baseQuery;
+
+        var totalCount = isResolved.HasValue
+            ? (isResolved.Value ? summaryResolved : summaryUnresolved)
+            : summaryTotal;
+
         var items = await query
             .OrderByDescending(x => x.CreatedAt)
             .Skip(Paging.Skip(normalizedPage, normalizedPageSize))
@@ -82,7 +88,14 @@ public class AdminErrorLogsController(
                 x.CreatedAt))
             .ToListAsync(ct);
 
-        return Ok(PagedResult<SystemErrorLogSummaryDto>.Create(items, totalCount, normalizedPage, normalizedPageSize));
+        var totalPages = (int)Math.Ceiling((double)totalCount / normalizedPageSize);
+        return Ok(new AdminErrorLogPagedResponse(
+            items,
+            totalCount,
+            normalizedPage,
+            normalizedPageSize,
+            totalPages,
+            new AdminErrorLogSummaryCountsDto(summaryTotal, summaryUnresolved, summaryResolved)));
     }
 
     [HttpGet("{id:guid}")]
@@ -122,7 +135,10 @@ public class AdminErrorLogsController(
         if (resolvedBy.Length > 200)
             resolvedBy = resolvedBy[..200];
 
-        var note = string.IsNullOrWhiteSpace(request?.Note) ? null : request!.Note.Trim();
+        var rawNote = !string.IsNullOrWhiteSpace(request?.ResolutionNote)
+            ? request!.ResolutionNote
+            : request?.Note;
+        var note = string.IsNullOrWhiteSpace(rawNote) ? null : rawNote.Trim();
         if (note is not null && note.Length > 1000)
             note = note[..1000];
 

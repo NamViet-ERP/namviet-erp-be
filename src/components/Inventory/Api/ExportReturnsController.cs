@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
 using NamViet.ERP.Api.Infrastructure.Authorization;
+using NamViet.ERP.SharedKernel.Common;
 using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
@@ -23,8 +24,14 @@ public class ExportReturnsController(
     public async Task<ActionResult<List<ExportReturnDto>>> List(
         [FromQuery] DateOnly? dateFrom,
         [FromQuery] DateOnly? dateTo,
-        CancellationToken ct) =>
-        Ok(await exportReturns.ListAsync(dateFrom, dateTo, ct));
+        CancellationToken ct)
+    {
+        var rows = await exportReturns.ListAsync(dateFrom, dateTo, ct);
+        var scoped = projectAccess is null ? null : await projectAccess.GetScopedProjectCodesOrNullAsync(ct);
+        if (scoped is not null)
+            rows = rows.Where(r => string.IsNullOrWhiteSpace(r.Project) || scoped.Contains(r.Project)).ToList();
+        return Ok(rows);
+    }
 
     [HttpGet("returnable-exports")]
     [RequirePermission("wms.export_returns.view:all")]
@@ -47,7 +54,23 @@ public class ExportReturnsController(
     public async Task<ActionResult<ExportReturnDto>> GetById(string id, CancellationToken ct)
     {
         var item = await exportReturns.GetByIdAsync(id, ct);
-        return item is null ? NotFound() : Ok(item);
+        if (item is null) return NotFound();
+        if (projectAccess is not null && !string.IsNullOrWhiteSpace(item.Project))
+        {
+            try
+            {
+                await projectAccess.EnsureCanOperateOnProjectAsync(item.Project, ct);
+            }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+        }
+        return Ok(item);
     }
 
     [HttpPost]
@@ -61,10 +84,14 @@ public class ExportReturnsController(
             return BadRequest(string.Join("; ", validation.Errors.Select(e => e.ErrorMessage)));
         try
         {
-            if (!string.IsNullOrWhiteSpace(dto.Project))
+            if (projectAccess is not null && !string.IsNullOrWhiteSpace(dto.Project))
                 await projectAccess.EnsureCanOperateOnProjectAsync(dto.Project, ct);
             return await WmsVoucherControllerResponses.ExecuteRequiredAsync(
                 () => exportReturns.CreateAsync(dto, ct), ct);
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -84,10 +111,14 @@ public class ExportReturnsController(
             return BadRequest(string.Join("; ", validation.Errors.Select(e => e.ErrorMessage)));
         try
         {
-            if (!string.IsNullOrWhiteSpace(dto.Project))
+            if (projectAccess is not null && !string.IsNullOrWhiteSpace(dto.Project))
                 await projectAccess.EnsureCanOperateOnProjectAsync(dto.Project, ct);
             return await WmsVoucherControllerResponses.ExecuteAsync(
                 () => exportReturns.UpdateAsync(id, dto, ct), ct);
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -103,8 +134,12 @@ public class ExportReturnsController(
         if (item is null) return NotFound();
         try
         {
-            if (!string.IsNullOrWhiteSpace(item.Project))
+            if (projectAccess is not null && !string.IsNullOrWhiteSpace(item.Project))
                 await projectAccess.EnsureCanOperateOnProjectAsync(item.Project, ct);
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -124,8 +159,27 @@ public class ExportReturnsController(
 
     [HttpPost("{id}/submit")]
     [RequirePermission("wms.export_returns.create")]
-    public Task<ActionResult<ExportReturnDto>> Submit(string id, CancellationToken ct) =>
-        WmsVoucherControllerResponses.ExecuteAsync(() => exportReturns.SubmitAsync(id, ct), ct);
+    public async Task<ActionResult<ExportReturnDto>> Submit(string id, CancellationToken ct)
+    {
+        var existing = await exportReturns.GetByIdAsync(id, ct);
+        if (existing is null) return NotFound();
+        if (projectAccess is not null && !string.IsNullOrWhiteSpace(existing.Project))
+        {
+            try
+            {
+                await projectAccess.EnsureCanOperateOnProjectAsync(existing.Project, ct);
+            }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+        }
+        return await WmsVoucherControllerResponses.ExecuteAsync(() => exportReturns.SubmitAsync(id, ct), ct);
+    }
 
     [HttpDelete("{id}")]
     [RequirePermission("wms.export_returns.create")]
@@ -135,8 +189,12 @@ public class ExportReturnsController(
         if (item is null) return NotFound();
         try
         {
-            if (!string.IsNullOrWhiteSpace(item.Project))
+            if (projectAccess is not null && !string.IsNullOrWhiteSpace(item.Project))
                 await projectAccess.EnsureCanOperateOnProjectAsync(item.Project, ct);
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {

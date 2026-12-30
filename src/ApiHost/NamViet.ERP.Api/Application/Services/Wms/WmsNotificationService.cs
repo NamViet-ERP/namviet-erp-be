@@ -301,6 +301,9 @@ public sealed class WmsNotificationService(
                 r.UpdatedAt,
                 string.IsNullOrWhiteSpace(r.Note) ? r.ProjectCode : $"{r.ProjectCode} · {r.Note}",
                 r.CreatedByName)));
+
+            planCount += await AddPendingPlanRevisionNotificationsAsync(
+                PurchasePlanRevisionStatuses.PendingL1, 1, items, ct);
         }
 
         if (canApprovePlanL2)
@@ -332,6 +335,9 @@ public sealed class WmsNotificationService(
                 r.UpdatedAt,
                 string.IsNullOrWhiteSpace(r.Note) ? r.ProjectCode : $"{r.ProjectCode} · {r.Note}",
                 r.CreatedByName)));
+
+            planCount += await AddPendingPlanRevisionNotificationsAsync(
+                PurchasePlanRevisionStatuses.PendingL2, 2, items, ct);
         }
 
         if (canApproveOrderL1)
@@ -363,6 +369,9 @@ public sealed class WmsNotificationService(
                 r.UpdatedAt,
                 string.IsNullOrWhiteSpace(r.SupplierNameSnapshot) ? r.ProjectCode : $"{r.ProjectCode} · {r.SupplierNameSnapshot}",
                 r.CreatedByName)));
+
+            orderCount += await AddPendingOrderRevisionNotificationsAsync(
+                PurchaseOrderRevisionStatuses.PendingL1, 1, items, ct);
         }
 
         if (canApproveOrderL2)
@@ -394,6 +403,9 @@ public sealed class WmsNotificationService(
                 r.UpdatedAt,
                 string.IsNullOrWhiteSpace(r.SupplierNameSnapshot) ? r.ProjectCode : $"{r.ProjectCode} · {r.SupplierNameSnapshot}",
                 r.CreatedByName)));
+
+            orderCount += await AddPendingOrderRevisionNotificationsAsync(
+                PurchaseOrderRevisionStatuses.PendingL2, 2, items, ct);
         }
 
         if (canPayPayment)
@@ -1014,5 +1026,113 @@ public sealed class WmsNotificationService(
             actor);
 
         return (utc, dto);
+    }
+
+    private async Task<int> AddPendingPlanRevisionNotificationsAsync(
+        string status,
+        int level,
+        List<(DateTime SortAt, WmsNotificationItemDto Dto)> items,
+        CancellationToken ct)
+    {
+        var query = db.PurchasePlanRevisions.AsNoTracking()
+            .Where(r => r.Status == status
+                        && r.Plan.DeletedAt == null
+                        && r.Plan.SupersededByPlanCode == null);
+
+        var count = await query.CountAsync(ct);
+        if (count == 0) return 0;
+
+        var rows = await query
+            .OrderByDescending(r => r.UpdatedAt)
+            .Take(15)
+            .Select(r => new
+            {
+                r.Id,
+                r.PlanCode,
+                r.RevisionNumber,
+                r.Reason,
+                r.CreatedByName,
+                r.UpdatedAt,
+                r.Plan.Kind,
+                r.Plan.ProjectCode,
+            })
+            .ToListAsync(ct);
+
+        items.AddRange(rows.Select(r =>
+        {
+            var isAdhoc = r.Kind == PurchasePlanKinds.Adhoc;
+            var title = isAdhoc
+                ? $"Điều chỉnh MHPS v{r.RevisionNumber} chờ duyệt cấp {level}"
+                : $"Điều chỉnh KHMH v{r.RevisionNumber} chờ duyệt cấp {level}";
+            var route = isAdhoc
+                ? $"/purchasing/adhoc/{r.PlanCode}?revisionId={r.Id}"
+                : $"/purchasing/plans/{r.PlanCode}?revisionId={r.Id}";
+            var context = string.Join(
+                " · ",
+                new[] { r.ProjectCode, r.Reason }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            return ToItem(
+                $"plan-rev-l{level}:{r.PlanCode}:{r.Id}",
+                "plan",
+                r.PlanCode,
+                title,
+                route,
+                r.UpdatedAt,
+                context,
+                r.CreatedByName);
+        }));
+
+        return count;
+    }
+
+    private async Task<int> AddPendingOrderRevisionNotificationsAsync(
+        string status,
+        int level,
+        List<(DateTime SortAt, WmsNotificationItemDto Dto)> items,
+        CancellationToken ct)
+    {
+        var query = db.PurchaseOrderRevisions.AsNoTracking()
+            .Where(r => r.Status == status
+                        && r.PurchaseOrder.DeletedAt == null);
+
+        var count = await query.CountAsync(ct);
+        if (count == 0) return 0;
+
+        var rows = await query
+            .OrderByDescending(r => r.UpdatedAt)
+            .Take(15)
+            .Select(r => new
+            {
+                r.Id,
+                r.PoCode,
+                r.RevisionNumber,
+                r.Reason,
+                r.CreatedByName,
+                r.UpdatedAt,
+                r.PurchaseOrder.ProjectCode,
+                r.PurchaseOrder.SupplierNameSnapshot,
+            })
+            .ToListAsync(ct);
+
+        items.AddRange(rows.Select(r =>
+        {
+            var context = string.Join(
+                " · ",
+                new[]
+                {
+                    r.ProjectCode,
+                    string.IsNullOrWhiteSpace(r.Reason) ? r.SupplierNameSnapshot : r.Reason,
+                }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            return ToItem(
+                $"order-rev-l{level}:{r.PoCode}:{r.Id}",
+                "order",
+                r.PoCode,
+                $"Điều chỉnh PO v{r.RevisionNumber} chờ duyệt cấp {level}",
+                $"/purchasing/orders/{r.PoCode}?revisionId={r.Id}",
+                r.UpdatedAt,
+                context,
+                r.CreatedByName);
+        }));
+
+        return count;
     }
 }

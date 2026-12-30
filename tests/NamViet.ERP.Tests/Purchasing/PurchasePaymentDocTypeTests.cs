@@ -504,9 +504,9 @@ public sealed class PurchasePaymentDocTypeTests : IDisposable
     {
         Assert.True(PermissionCatalog.IsValid("purchasing.settings.update"));
         Assert.Contains("purchasing.settings.update", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.AdminRole));
-        Assert.Contains("purchasing.settings.update", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementRole));
-        Assert.Contains("purchasing.settings.update", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementLeadRole));
 
+        Assert.DoesNotContain("purchasing.settings.update", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementRole));
+        Assert.DoesNotContain("purchasing.settings.update", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementLeadRole));
         Assert.DoesNotContain("purchasing.settings.update", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.AccountantRole));
         Assert.DoesNotContain("purchasing.settings.update", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.BodRole));
         Assert.DoesNotContain("purchasing.settings.update", RolePermissionTemplates.ForIdentityRole(RolePermissionTemplates.ProcurementBossRole));

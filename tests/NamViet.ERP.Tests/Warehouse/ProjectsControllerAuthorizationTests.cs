@@ -102,26 +102,119 @@ public class ProjectsControllerAuthorizationTests
     }
 
     [Fact]
-    public async Task ProjectWarehouseAccessService_grants_unrestricted_scope_for_procurement_users()
+    public async Task ProjectWarehouseAccessService_uses_pure_positive_operate_all_and_assignment_without_role_hardcoding()
     {
         var options = new DbContextOptionsBuilder<WarehouseDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         using var db = new WarehouseDbContext(options);
 
-        var currentUser = new TestCurrentUser
+        var assignedUserId = Guid.NewGuid();
+        var unassignedUserId = Guid.NewGuid();
+        db.ProjectWarehouseKeepers.Add(new ProjectWarehouseKeeper
         {
-            Roles = [RolePermissionTemplates.ProcurementRole]
+            ProjectCode = "DA-2026-001",
+            UserId = assignedUserId,
+            DisplayName = "Thủ kho A",
+        });
+        await db.SaveChangesAsync();
+
+        // 1. User with wms.warehouse_projects.operate_all (even with WarehouseRole or custom role) is unrestricted
+        var operateAllUser = new TestCurrentUser
+        {
+            Id = unassignedUserId,
+            Roles = [RolePermissionTemplates.WarehouseRole],
+            Permissions = [ProjectWarehouseAccessService.OperateAllProjectsPermission],
+        };
+        var operateAllSvc = new ProjectWarehouseAccessService(db, operateAllUser);
+        Assert.True(operateAllSvc.IsUnrestricted);
+        Assert.Null(await operateAllSvc.GetScopedProjectCodesOrNullAsync(CancellationToken.None));
+        Assert.True(await operateAllSvc.CanOperateOnProjectAsync("DA-2026-001", CancellationToken.None));
+        Assert.True(await operateAllSvc.CanOperateOnProjectAsync("DA-2026-999", CancellationToken.None));
+
+        // 2. Unassigned user without operate_all (even with PM or Procurement role) is scoped & restricted
+        var restrictedPmRoleUser = new TestCurrentUser
+        {
+            Id = unassignedUserId,
+            Roles = [RolePermissionTemplates.PmRole, RolePermissionTemplates.ProcurementRole],
+            Permissions = [],
+        };
+        var restrictedSvc = new ProjectWarehouseAccessService(db, restrictedPmRoleUser);
+        Assert.False(restrictedSvc.IsUnrestricted);
+        var emptyScoped = await restrictedSvc.GetScopedProjectCodesOrNullAsync(CancellationToken.None);
+        Assert.NotNull(emptyScoped);
+        Assert.Empty(emptyScoped);
+        Assert.False(await restrictedSvc.CanOperateOnProjectAsync("DA-2026-001", CancellationToken.None));
+
+        // 3. Assigned user without operate_all can operate only on assigned projects (regardless of role name)
+        var assignedCustomRoleUser = new TestCurrentUser
+        {
+            Id = assignedUserId,
+            Roles = ["Custom_Warehouse_Op"],
+            Permissions = [],
+        };
+        var assignedSvc = new ProjectWarehouseAccessService(db, assignedCustomRoleUser);
+        Assert.False(assignedSvc.IsUnrestricted);
+        var assignedScoped = await assignedSvc.GetScopedProjectCodesOrNullAsync(CancellationToken.None);
+        Assert.NotNull(assignedScoped);
+        Assert.Equal(["DA-2026-001"], assignedScoped.ToArray());
+        Assert.True(await assignedSvc.CanOperateOnProjectAsync("DA-2026-001", CancellationToken.None));
+        Assert.False(await assignedSvc.CanOperateOnProjectAsync("DA-2026-999", CancellationToken.None));
+    }
+
+    [Fact]
+    public void PriceVisibility_obeys_wms_prices_view_purely_for_warehouse_keeper_and_custom_roles()
+    {
+        var keeperWithoutPerm = new TestCurrentUser
+        {
+            Roles = [RolePermissionTemplates.WarehouseRole],
+            Permissions = [],
+        };
+        var keeperWithPerm = new TestCurrentUser
+        {
+            Roles = [RolePermissionTemplates.WarehouseRole],
+            Permissions = [PriceVisibility.Permission],
+        };
+        var customWithPerm = new TestCurrentUser
+        {
+            Roles = ["Custom_Cost_Analyst"],
+            Permissions = [PriceVisibility.Permission],
+        };
+        var customWithoutPerm = new TestCurrentUser
+        {
+            Roles = ["Custom_Cost_Analyst"],
+            Permissions = [],
+        };
+        var adminWithoutClaim = new TestCurrentUser
+        {
+            Roles = [RolePermissionTemplates.AdminRole],
+            Permissions = [],
         };
 
-        var service = new ProjectWarehouseAccessService(db, currentUser);
+        Assert.False(PriceVisibility.CanViewPrices(keeperWithoutPerm));
+        Assert.True(PriceVisibility.CanViewPrices(keeperWithPerm));
+        Assert.True(PriceVisibility.CanViewPrices(customWithPerm));
+        Assert.False(PriceVisibility.CanViewPrices(customWithoutPerm));
+        Assert.True(PriceVisibility.CanViewPrices(adminWithoutClaim));
 
-        Assert.False(service.IsWarehouseKeeper);
-        var scopedCodes = await service.GetScopedProjectCodesOrNullAsync(CancellationToken.None);
-        Assert.Null(scopedCodes);
+        var keeperPrincipalWithPerm = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Role, RolePermissionTemplates.WarehouseRole),
+            new Claim(PermissionCatalog.ClaimType, PriceVisibility.Permission),
+        ], "Test"));
+        var customPrincipalWithPerm = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Role, "Custom_Cost_Analyst"),
+            new Claim(PermissionCatalog.ClaimType, PriceVisibility.Permission),
+        ], "Test"));
+        var customPrincipalWithoutPerm = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Role, "Custom_Cost_Analyst"),
+        ], "Test"));
 
-        var canOperate = await service.CanOperateOnProjectAsync("DA-2026-001", CancellationToken.None);
-        Assert.True(canOperate);
+        Assert.True(PriceVisibility.CanViewPrices(keeperPrincipalWithPerm));
+        Assert.True(PriceVisibility.CanViewPrices(customPrincipalWithPerm));
+        Assert.False(PriceVisibility.CanViewPrices(customPrincipalWithoutPerm));
     }
 
     [Fact]

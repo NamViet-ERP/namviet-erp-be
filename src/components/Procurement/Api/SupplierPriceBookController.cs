@@ -340,6 +340,7 @@ public class SupplierPriceBookController(
     }
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("purchasing.supplier_price_book.approve")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {

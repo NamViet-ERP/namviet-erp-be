@@ -91,6 +91,7 @@ public class MaterialBrandsController(WarehouseDbContext db, ICurrentUser? curre
     }
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("wms.material_origins.delete")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {

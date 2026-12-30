@@ -4,8 +4,10 @@ using Microsoft.EntityFrameworkCore;
 using NamViet.ERP.Api.Application.Dtos.Wms;
 using NamViet.ERP.Api.Application.Mappers.Wms;
 using NamViet.ERP.Api.Application.Services.Wms;
+using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Modules.Warehouse.Domain.Entities;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
+using NamViet.ERP.SharedKernel.Authorization;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
 
@@ -15,6 +17,7 @@ namespace NamViet.ERP.Api.Controllers.Wms;
 public class WarehousesController(WarehouseDbContext db, IWmsCatalogQueryService catalog) : ControllerBase
 {
     [HttpGet]
+    [RequireAnyPermission("wms.warehouse_projects.view", "wms.stock.view:all", "wms.projects.view:all")]
     public async Task<ActionResult<List<WarehouseDto>>> List(CancellationToken ct)
     {
         var warehouses = await db.WmsWarehouses.Where(w => w.DeletedAt == null).ToListAsync(ct);
@@ -31,6 +34,7 @@ public class WarehousesController(WarehouseDbContext db, IWmsCatalogQueryService
     }
 
     [HttpGet("{id}")]
+    [RequireAnyPermission("wms.warehouse_projects.view", "wms.stock.view:all", "wms.projects.view:all")]
     public async Task<ActionResult<WarehouseDto>> GetById(string id, CancellationToken ct)
     {
         var w = await db.WmsWarehouses.FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null, ct);
@@ -40,8 +44,12 @@ public class WarehousesController(WarehouseDbContext db, IWmsCatalogQueryService
     }
 
     [HttpPost]
+    [Authorize(Roles = RolePermissionTemplates.AdminRole)]
     public async Task<ActionResult<WarehouseDto>> Create([FromBody] CreateWarehouseDto dto, CancellationToken ct)
     {
+        if (!AdminRoleCheck.IsAdmin(null, User))
+            return Forbid();
+
         var id = $"wh-{Guid.NewGuid():N}"[..10];
         var w = new WmsWarehouse
         {
@@ -60,8 +68,12 @@ public class WarehousesController(WarehouseDbContext db, IWmsCatalogQueryService
     }
 
     [HttpPut("{id}")]
+    [Authorize(Roles = RolePermissionTemplates.AdminRole)]
     public async Task<ActionResult<WarehouseDto>> Update(string id, [FromBody] UpdateWarehouseDto dto, CancellationToken ct)
     {
+        if (!AdminRoleCheck.IsAdmin(null, User))
+            return Forbid();
+
         var w = await db.WmsWarehouses.FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null, ct);
         if (w is null) return NotFound();
 
@@ -91,8 +103,12 @@ public class WarehousesController(WarehouseDbContext db, IWmsCatalogQueryService
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Roles = RolePermissionTemplates.AdminRole)]
     public async Task<IActionResult> Delete(string id, CancellationToken ct)
     {
+        if (!AdminRoleCheck.IsAdmin(null, User))
+            return Forbid();
+
         await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
 
         var w = await db.WmsWarehouses.FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null, ct);

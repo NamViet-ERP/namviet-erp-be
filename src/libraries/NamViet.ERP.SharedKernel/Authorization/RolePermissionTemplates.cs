@@ -134,12 +134,10 @@ public static class RolePermissionTemplates
         "purchasing.orders.create",
         "purchasing.orders.update",
         "purchasing.orders.submit",
-        "purchasing.orders.unapprove",
         "purchasing.orders.place",
         "purchasing.payments.view",
         "purchasing.payments.create",
         "purchasing.payments.submit",
-        "purchasing.payments.pay",
         "purchasing.payments.cancel",
         "purchasing.documents.view",
         "purchasing.contracts.view",
@@ -164,19 +162,18 @@ public static class RolePermissionTemplates
         "purchasing.supplier_price_book.view",
         "purchasing.supplier_price_book.create",
         "purchasing.settings.view",
-        "purchasing.settings.update",
         "wms.suppliers.view:all",
         "wms.projects.view:all",
         "wms.services.view:all",
         "wms.services.create",
         "wms.services.update",
-        "wms.services.delete",
     ];
 
     private static readonly string[] PmPermissions =
     [
         ..CorePermissions,
         ..WmsViewOnlyPermissions,
+        "wms.warehouse_projects.operate_all",
         "wms.projects.create",
         "wms.projects.update",
         "wms.imports.approve",
@@ -184,7 +181,11 @@ public static class RolePermissionTemplates
         "wms.transfers.approve",
         "wms.export_returns.approve",
         "wms.defects.approve",
+        "wms.stocktakes.approve",
         "wms.reports.export",
+        "purchasing.plans.view",
+        "purchasing.orders.view",
+        "purchasing.estimates.approve_l1",
         "cskh.dashboard.view",
         "cskh.projects.update",
         "cskh.settings.update",
@@ -205,7 +206,6 @@ public static class RolePermissionTemplates
         "wms.services.view:all",
         "wms.services.create",
         "wms.services.update",
-        "wms.services.delete",
         "wms.imports.view:all",
         // Tạo / xóa / chốt dự kiến: bên cung ứng trên PO. Thủ kho: sửa dự kiến + duyệt thực tế.
         "wms.imports.update",
@@ -229,19 +229,15 @@ public static class RolePermissionTemplates
         "wms.suppliers.view:all",
         "wms.suppliers.create",
         "wms.suppliers.update",
-        "wms.suppliers.delete",
         "wms.categories.view:all",
         "wms.categories.create",
         "wms.categories.update",
-        "wms.categories.delete",
         "wms.material_units.view:all",
         "wms.material_units.create",
         "wms.material_units.update",
-        "wms.material_units.delete",
         "wms.material_origins.view:all",
         "wms.material_origins.create",
         "wms.material_origins.update",
-        "wms.material_origins.delete",
         "wms.reports.view:all",
         "wms.reports.export",
         // Không có wms.prices.view — ẩn giá
@@ -267,6 +263,7 @@ public static class RolePermissionTemplates
     [
         ..CorePermissions,
         ..WmsViewOnlyPermissions,
+        "wms.warehouse_projects.operate_all",
         ..PurchasingViewOnlyPermissions,
         ..HrmViewOnlyPermissions,
         "cskh.dashboard.view",
@@ -275,8 +272,6 @@ public static class RolePermissionTemplates
         "wms.suppliers.approve",
         "purchasing.orders.approve_l2",
         "purchasing.orders.reject",
-        "purchasing.payments.pay",
-        "purchasing.supplier_price_book.create",
         "purchasing.supplier_price_book.approve",
     ];
 
@@ -284,6 +279,7 @@ public static class RolePermissionTemplates
     [
         ..CorePermissions,
         ..WmsViewOnlyPermissions,
+        "wms.warehouse_projects.operate_all",
         ..PurchasingViewOnlyPermissions,
         "hrm.employees.view:all",
         "cskh.dashboard.view",
@@ -306,9 +302,11 @@ public static class RolePermissionTemplates
         ..CorePermissions,
         ..PurchasingViewOnlyPermissions,
         ..WmsViewOnlyPermissions,
+        "wms.warehouse_projects.operate_all",
         "wms.imports.invoice",
         "wms.imports.invoice_confirm",
         "wms.reports.export",
+        "purchasing.payments.pay",
     ];
 
     /** Cung ứng: toàn quyền mua hàng; tạo/sửa/chốt phiếu nhập trên PO (có giá); không duyệt thực tế. */
@@ -317,6 +315,7 @@ public static class RolePermissionTemplates
         ..CorePermissions,
         ..PurchasingWritePermissions,
         ..WmsViewOnlyPermissions,
+        "wms.warehouse_projects.operate_all",
         "wms.imports.create",
         "wms.imports.update",
         "wms.imports.cancel_pending",
@@ -343,6 +342,7 @@ public static class RolePermissionTemplates
         "purchasing.orders.reject",
         "wms.suppliers.approve",
         ..WmsViewOnlyPermissions,
+        "wms.warehouse_projects.operate_all",
     ];
 
     public static IReadOnlyDictionary<string, IReadOnlyList<string>> ByIdentityRoleName { get; } =
@@ -361,6 +361,7 @@ public static class RolePermissionTemplates
             [ProjectRole] =
             [
                 ..ProjectProductionPermissions,
+                "wms.warehouse_projects.operate_all",
                 "cskh.dashboard.view",
                 "cskh.projects.update",
                 "wms.services.view:all",

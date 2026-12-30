@@ -37,6 +37,9 @@ public class ImportsController(
         CancellationToken ct)
     {
         var rows = await imports.ListAsync(dateFrom, dateTo, ct);
+        var scoped = projectAccess is null ? null : await projectAccess.GetScopedProjectCodesOrNullAsync(ct);
+        if (scoped is not null)
+            rows = rows.Where(r => string.IsNullOrWhiteSpace(r.Project) || scoped.Contains(r.Project)).ToList();
         return Ok(rows.Select(MaskImportPrices).ToList());
     }
 
@@ -45,7 +48,23 @@ public class ImportsController(
     public async Task<ActionResult<ImportDto>> GetById(string id, CancellationToken ct)
     {
         var item = await imports.GetByIdAsync(id, ct);
-        return item is null ? NotFound() : Ok(MaskImportPrices(item));
+        if (item is null) return NotFound();
+        if (projectAccess is not null && !string.IsNullOrWhiteSpace(item.Project))
+        {
+            try
+            {
+                await projectAccess.EnsureCanOperateOnProjectAsync(item.Project, ct);
+            }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+        }
+        return Ok(MaskImportPrices(item));
     }
 
     [HttpPost]
@@ -57,9 +76,13 @@ public class ImportsController(
             return BadRequest(string.Join("; ", validation.Errors.Select(e => e.ErrorMessage)));
         try
         {
-            if (!string.IsNullOrWhiteSpace(dto.Project))
+            if (projectAccess is not null && !string.IsNullOrWhiteSpace(dto.Project))
                 await projectAccess.EnsureCanOperateOnProjectAsync(dto.Project, ct);
             return Ok(MaskImportPrices(await imports.CreateAsync(dto, ct)));
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -76,7 +99,7 @@ public class ImportsController(
             return BadRequest(string.Join("; ", validation.Errors.Select(e => e.ErrorMessage)));
         try
         {
-            if (!string.IsNullOrWhiteSpace(dto.Project))
+            if (projectAccess is not null && !string.IsNullOrWhiteSpace(dto.Project))
                 await projectAccess.EnsureCanOperateOnProjectAsync(dto.Project, ct);
             return await WmsVoucherControllerResponses.ExecuteAsync(
                 async () =>
@@ -85,6 +108,10 @@ public class ImportsController(
                     return updated is null ? null : MaskImportPrices(updated);
                 },
                 ct);
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -113,11 +140,16 @@ public class ImportsController(
         }
         else
         {
-            var approvedRows = (await imports.ListApprovedForExportAsync(dateFrom, dateTo, ct))
+            var approvedRows = (await imports.ListApprovedForExportAsync(dateFrom, dateTo, ct)).ToList();
+            var scoped = projectAccess is null ? null : await projectAccess.GetScopedProjectCodesOrNullAsync(ct);
+            if (scoped is not null)
+                approvedRows = approvedRows.Where(r => string.IsNullOrWhiteSpace(r.Project) || scoped.Contains(r.Project)).ToList();
+
+            var maskedRows = approvedRows
                 .Select(MaskImportPrices)
                 .ToList();
             items = WmsVoucherExportFilters.FilterRows(
-                approvedRows,
+                maskedRows,
                 status: null,
                 search,
                 row => row.Status,
@@ -150,9 +182,13 @@ public class ImportsController(
         try
         {
             var preview = await imports.PreviewImportFromPurchaseOrderAsync(poCode, excludeTicketCode, ct);
-            if (!string.IsNullOrWhiteSpace(preview.ProjectCode))
+            if (projectAccess is not null && !string.IsNullOrWhiteSpace(preview.ProjectCode))
                 await projectAccess.EnsureCanOperateOnProjectAsync(preview.ProjectCode, ct);
             return Ok(MaskPoImportPrices(preview));
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -175,7 +211,7 @@ public class ImportsController(
         try
         {
             var preview = await imports.PreviewImportFromPurchaseOrderAsync(poCode, ct: ct);
-            if (!string.IsNullOrWhiteSpace(preview.ProjectCode))
+            if (projectAccess is not null && !string.IsNullOrWhiteSpace(preview.ProjectCode))
                 await projectAccess.EnsureCanOperateOnProjectAsync(preview.ProjectCode, ct);
             var effective = (request ?? new CreateImportFromPoRequest()) with
             {
@@ -184,6 +220,10 @@ public class ImportsController(
             };
             var created = await imports.CreateDraftFromPurchaseOrderAsync(poCode, effective, ct);
             return Ok(MaskImportPrices(created));
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -286,10 +326,25 @@ public class ImportsController(
         if (authResult is not null)
             return authResult;
 
+        var existing = await imports.GetByIdAsync(id, ct);
+        if (existing is null)
+            return NotFound();
+
         try
         {
+            if (projectAccess is not null && !string.IsNullOrWhiteSpace(existing.Project))
+                await projectAccess.EnsureCanOperateOnProjectAsync(existing.Project, ct);
+
             var item = await imports.ApproveAsync(id, request, ct);
             return item is null ? NotFound() : Ok(MaskImportPrices(item));
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (ImportBudgetExceededException ex)
         {
@@ -317,10 +372,6 @@ public class ImportsController(
         catch (StocktakeFreezeConflictException ex)
         {
             return Conflict(ex.Message);
-        }
-        catch (Exception)
-        {
-            return StatusCode(500, "Không thể duyệt phiếu nhập. Vui lòng thử lại hoặc liên hệ quản trị viên.");
         }
     }
 
@@ -405,10 +456,25 @@ public class ImportsController(
         if (authResult is not null)
             return authResult;
 
+        var existing = await imports.GetByIdAsync(id, ct);
+        if (existing is null)
+            return NotFound();
+
         try
         {
+            if (projectAccess is not null && !string.IsNullOrWhiteSpace(existing.Project))
+                await projectAccess.EnsureCanOperateOnProjectAsync(existing.Project, ct);
+
             var item = await imports.UnapproveAsync(id, ct);
             return item is null ? NotFound() : Ok(MaskImportPrices(item));
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (StocktakeFreezeConflictException ex)
         {
@@ -530,16 +596,39 @@ public class ImportsController(
 
     [HttpPost("{id}/submit")]
     [RequirePermission("wms.imports.create")]
-    public Task<ActionResult<ImportDto>> Submit(string id, CancellationToken ct) =>
-        WmsVoucherControllerResponses.ExecuteAsync(
+    public async Task<ActionResult<ImportDto>> Submit(string id, CancellationToken ct)
+    {
+        var existing = await imports.GetByIdAsync(id, ct);
+        if (existing is null)
+            return NotFound();
+
+        if (projectAccess is not null && !string.IsNullOrWhiteSpace(existing.Project))
+        {
+            try
+            {
+                await projectAccess.EnsureCanOperateOnProjectAsync(existing.Project, ct);
+            }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+        }
+
+        return await WmsVoucherControllerResponses.ExecuteAsync(
             async () =>
             {
                 var submitted = await imports.SubmitAsync(id, ct);
                 return submitted is null ? null : MaskImportPrices(submitted);
             },
             ct);
+    }
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("wms.imports.update")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {
@@ -551,15 +640,35 @@ public class ImportsController(
     }
 
     [HttpDelete("{id}")]
-    public Task<IActionResult> Delete(string id, CancellationToken ct)
+    public async Task<IActionResult> Delete(string id, CancellationToken ct)
     {
         var isAdmin = AdminRoleCheck.IsAdmin(currentUser, User);
         var canDeleteDraft = isAdmin || (currentUser?.HasPermission("wms.imports.create") ?? false);
         var canCancelPending = isAdmin || (currentUser?.HasPermission("wms.imports.cancel_pending") ?? false);
         if (!canDeleteDraft && !canCancelPending)
-            return Task.FromResult<IActionResult>(Forbid());
+            return Forbid();
 
-        return WmsVoucherControllerResponses.ExecuteDeleteAsync(
+        var existing = await imports.GetByIdAsync(id, ct);
+        if (existing is null)
+            return NotFound();
+
+        if (projectAccess is not null && !string.IsNullOrWhiteSpace(existing.Project))
+        {
+            try
+            {
+                await projectAccess.EnsureCanOperateOnProjectAsync(existing.Project, ct);
+            }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+        }
+
+        return await WmsVoucherControllerResponses.ExecuteDeleteAsync(
             () => imports.DeleteAsync(id, allowDraft: canDeleteDraft, allowPending: canCancelPending, ct), ct);
     }
 

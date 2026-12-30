@@ -529,6 +529,83 @@ public class PurchasePaymentVatTests : IDisposable
         Assert.Contains("VatBasePercent", ex.Message);
     }
 
+    [Fact]
+    public async Task MarkPaidAsync_WhenPreVatAmountIsZero_SubtractsVatAmountSoGrossPaymentDoesNotMarkPoPaidPrematurely()
+    {
+        var po = new PurchaseOrder
+        {
+            Code = "PO-NET-VS-GROSS",
+            PlanCode = "KHMH-NET-01",
+            ProjectCode = "DA-NET",
+            OrderDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            ApprovalStatus = PurchaseOrderApprovalStatuses.Approved,
+            TotalAmount = 195_000m,
+            PaymentStatus = PurchaseOrderPaymentStatuses.Unpaid,
+            Installments =
+            [
+                new PurchaseOrderInstallment
+                {
+                    PoCode = "PO-NET-VS-GROSS",
+                    StageNumber = 1,
+                    Percent = 90m,
+                    Status = PurchaseOrderInstallmentStatuses.Open,
+                    RequiredDocTypes = "[]",
+                },
+                new PurchaseOrderInstallment
+                {
+                    PoCode = "PO-NET-VS-GROSS",
+                    StageNumber = 2,
+                    Percent = 10m,
+                    Status = PurchaseOrderInstallmentStatuses.Locked,
+                    RequiredDocTypes = "[]",
+                },
+            ],
+        };
+        _db.PurchaseOrders.Add(po);
+
+        // Payment 1: PreVatAmount = 0 (legacy/manual entry), Amount = 198_000 gross, VatAmount = 18_000 -> Net = 180_000 (< 195_000)
+        _db.PurchasePayments.Add(new PurchasePayment
+        {
+            Code = "DNTT-NG-1",
+            PoCode = po.Code,
+            StageNumber = 1,
+            PreVatAmount = 0m,
+            VatPercent = 10m,
+            VatAmount = 18_000m,
+            Amount = 198_000m,
+            Status = PurchasePaymentStatuses.Submitted,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+        });
+        await _db.SaveChangesAsync();
+
+        await _paymentService.MarkPaidAsync("DNTT-NG-1");
+
+        var afterFirst = await _db.PurchaseOrders.AsNoTracking().FirstAsync(o => o.Code == po.Code);
+        Assert.Equal(PurchaseOrderPaymentStatuses.Partial, afterFirst.PaymentStatus);
+
+        // Payment 2: remaining net 15_000 + VAT 1_500 -> total net = 195_000 -> Paid
+        _db.PurchasePayments.Add(new PurchasePayment
+        {
+            Code = "DNTT-NG-2",
+            PoCode = po.Code,
+            StageNumber = 2,
+            PreVatAmount = 0m,
+            VatPercent = 10m,
+            VatAmount = 1_500m,
+            Amount = 16_500m,
+            Status = PurchasePaymentStatuses.Submitted,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+        });
+        await _db.SaveChangesAsync();
+
+        await _paymentService.MarkPaidAsync("DNTT-NG-2");
+
+        var afterSecond = await _db.PurchaseOrders.AsNoTracking().FirstAsync(o => o.Code == po.Code);
+        Assert.Equal(PurchaseOrderPaymentStatuses.Paid, afterSecond.PaymentStatus);
+    }
+
     public void Dispose()
     {
         GC.SuppressFinalize(this);

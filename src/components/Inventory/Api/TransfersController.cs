@@ -10,6 +10,7 @@ using NamViet.ERP.Modules.Warehouse.Application.DTOs;
 using NamViet.ERP.Modules.Warehouse.Domain.Enums;
 using NamViet.ERP.Modules.Warehouse.Infrastructure.Persistence;
 using NamViet.ERP.SharedKernel.Authorization;
+using NamViet.ERP.SharedKernel.Common;
 using NamViet.ERP.SharedKernel.Interfaces;
 
 namespace NamViet.ERP.Api.Controllers.Wms;
@@ -61,6 +62,14 @@ public class TransfersController(
         CancellationToken ct)
     {
         var rows = await transfers.ListAsync(dateFrom, dateTo, ct);
+        var scoped = projectAccess is null ? null : await projectAccess.GetScopedProjectCodesOrNullAsync(ct);
+        if (scoped is not null)
+        {
+            rows = rows.Where(r =>
+                (string.IsNullOrWhiteSpace(r.Project) && string.IsNullOrWhiteSpace(r.ToProject))
+                || (!string.IsNullOrWhiteSpace(r.Project) && scoped.Contains(r.Project))
+                || (!string.IsNullOrWhiteSpace(r.ToProject) && scoped.Contains(r.ToProject))).ToList();
+        }
         return Ok(rows.Select(MaskTransferPrices).ToList());
     }
 
@@ -73,8 +82,18 @@ public class TransfersController(
         [FromQuery] string? search = null,
         CancellationToken ct = default)
     {
+        var rows = await transfers.ListAsync(dateFrom, dateTo, ct);
+        var scoped = projectAccess is null ? null : await projectAccess.GetScopedProjectCodesOrNullAsync(ct);
+        if (scoped is not null)
+        {
+            rows = rows.Where(r =>
+                (string.IsNullOrWhiteSpace(r.Project) && string.IsNullOrWhiteSpace(r.ToProject))
+                || (!string.IsNullOrWhiteSpace(r.Project) && scoped.Contains(r.Project))
+                || (!string.IsNullOrWhiteSpace(r.ToProject) && scoped.Contains(r.ToProject))).ToList();
+        }
+
         var items = WmsVoucherExportFilters.FilterRows(
-            await transfers.ListAsync(dateFrom, dateTo, ct),
+            rows,
             status,
             search,
             row => row.Status,
@@ -111,7 +130,24 @@ public class TransfersController(
     public async Task<ActionResult<TransferDto>> GetById(string id, CancellationToken ct)
     {
         var item = await transfers.GetByIdAsync(id, ct);
-        return item is null ? NotFound() : Ok(MaskTransferPrices(item));
+        if (item is null) return NotFound();
+        if (projectAccess is not null)
+        {
+            var scoped = await projectAccess.GetScopedProjectCodesOrNullAsync(ct);
+            if (scoped is not null
+                && (!string.IsNullOrWhiteSpace(item.Project) || !string.IsNullOrWhiteSpace(item.ToProject)))
+            {
+                var allowed = (!string.IsNullOrWhiteSpace(item.Project) && scoped.Contains(item.Project))
+                    || (!string.IsNullOrWhiteSpace(item.ToProject) && scoped.Contains(item.ToProject));
+                if (!allowed)
+                {
+                    var targetCode = !string.IsNullOrWhiteSpace(item.Project) ? item.Project : item.ToProject;
+                    return StatusCode(StatusCodes.Status403Forbidden,
+                        $"Bạn không được gán phụ trách kho dự án '{targetCode}'.");
+                }
+            }
+        }
+        return Ok(MaskTransferPrices(item));
     }
 
     [HttpPost]
@@ -126,6 +162,10 @@ public class TransfersController(
             await EnsureCanOperateAsync(dto.Project, dto.ToProject, ct);
             return await WmsVoucherControllerResponses.ExecuteRequiredAsync(
                 async () => MaskTransferPrices(await transfers.CreateAsync(dto, ct)), ct);
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -150,6 +190,10 @@ public class TransfersController(
                     return updated is null ? null : MaskTransferPrices(updated);
                 }, ct);
         }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+        }
         catch (UnauthorizedAccessException ex)
         {
             return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
@@ -165,6 +209,10 @@ public class TransfersController(
         try
         {
             await EnsureCanOperateAsync(item.Project, item.ToProject, ct);
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -194,15 +242,35 @@ public class TransfersController(
 
     [HttpPost("{id}/submit")]
     [RequirePermission("wms.transfers.create")]
-    public Task<ActionResult<TransferDto>> Submit(string id, CancellationToken ct) =>
-        WmsVoucherControllerResponses.ExecuteAsync(
+    public async Task<ActionResult<TransferDto>> Submit(string id, CancellationToken ct)
+    {
+        var existing = await transfers.GetByIdAsync(id, ct);
+        if (existing is null) return NotFound();
+        if (projectAccess is not null)
+        {
+            try
+            {
+                await EnsureCanOperateAsync(existing.Project, existing.ToProject, ct);
+            }
+            catch (ForbiddenException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
+            }
+        }
+        return await WmsVoucherControllerResponses.ExecuteAsync(
             async () =>
             {
                 var submitted = await transfers.SubmitAsync(id, ct);
                 return submitted is null ? null : MaskTransferPrices(submitted);
             }, ct);
+    }
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("wms.transfers.create")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {
@@ -222,6 +290,10 @@ public class TransfersController(
         try
         {
             await EnsureCanOperateAsync(item.Project, item.ToProject, ct);
+        }
+        catch (ForbiddenException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {

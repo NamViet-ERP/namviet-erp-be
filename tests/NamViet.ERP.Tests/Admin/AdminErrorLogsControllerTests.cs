@@ -55,22 +55,53 @@ public class AdminErrorLogsControllerTests : IDisposable
 
         var allResult = await ctrl.List(page: 1, pageSize: 20);
         var allOk = Assert.IsType<OkObjectResult>(allResult.Result);
-        var allPaged = Assert.IsType<PagedResult<SystemErrorLogSummaryDto>>(allOk.Value);
+        var allPaged = Assert.IsType<AdminErrorLogPagedResponse>(allOk.Value);
         Assert.Equal(2, allPaged.TotalCount);
+        Assert.Equal(2, allPaged.Summary.Total);
+        Assert.Equal(1, allPaged.Summary.Unresolved);
+        Assert.Equal(1, allPaged.Summary.Resolved);
         Assert.Equal(target.TraceId, allPaged.Items[0].TraceId);
         Assert.Equal(older.TraceId, allPaged.Items[1].TraceId);
 
         var searchResult = await ctrl.List(search: "ERR-1203-2222");
         var searchOk = Assert.IsType<OkObjectResult>(searchResult.Result);
-        var searchPaged = Assert.IsType<PagedResult<SystemErrorLogSummaryDto>>(searchOk.Value);
+        var searchPaged = Assert.IsType<AdminErrorLogPagedResponse>(searchOk.Value);
         var item = Assert.Single(searchPaged.Items);
         Assert.Equal(target.Id, item.Id);
+        Assert.Equal(1, searchPaged.Summary.Total);
+        Assert.Equal(1, searchPaged.Summary.Unresolved);
+        Assert.Equal(0, searchPaged.Summary.Resolved);
+
+        var resolvedOnlyResult = await ctrl.List(isResolved: true);
+        var resolvedOnlyOk = Assert.IsType<OkObjectResult>(resolvedOnlyResult.Result);
+        var resolvedOnlyPaged = Assert.IsType<AdminErrorLogPagedResponse>(resolvedOnlyOk.Value);
+        Assert.Equal(1, resolvedOnlyPaged.TotalCount);
+        Assert.Equal(2, resolvedOnlyPaged.Summary.Total);
+        Assert.Equal(1, resolvedOnlyPaged.Summary.Unresolved);
+        Assert.Equal(1, resolvedOnlyPaged.Summary.Resolved);
 
         var codeResult = await ctrl.List(errorCode: "ERR_DB_DUPLICATE_TICKET", isResolved: true);
         var codeOk = Assert.IsType<OkObjectResult>(codeResult.Result);
-        var codePaged = Assert.IsType<PagedResult<SystemErrorLogSummaryDto>>(codeOk.Value);
+        var codePaged = Assert.IsType<AdminErrorLogPagedResponse>(codeOk.Value);
         var codeItem = Assert.Single(codePaged.Items);
         Assert.Equal(older.Id, codeItem.Id);
+    }
+
+    [Fact]
+    public async Task Admin_can_resolve_using_ResolutionNote_field()
+    {
+        var log = SeedLog("ERR-1203-8888", "ERR_UNHANDLED_500", 500, isResolved: false);
+        await _db.SaveChangesAsync();
+
+        var ctrl = CreateController(CreateUser(isAdmin: true, name: "Quản trị viên ERP"));
+        var resolveRes = await ctrl.Resolve(
+            log.Id,
+            new ResolveSystemErrorLogRequest(ResolutionNote: "Đã xử lý qua ResolutionNote"));
+        var resolveOk = Assert.IsType<OkObjectResult>(resolveRes.Result);
+        var resolved = Assert.IsType<SystemErrorLogDetailDto>(resolveOk.Value);
+
+        Assert.True(resolved.IsResolved);
+        Assert.Equal("Đã xử lý qua ResolutionNote", resolved.ResolutionNote);
     }
 
     [Fact]

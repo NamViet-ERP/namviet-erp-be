@@ -13,20 +13,50 @@ namespace NamViet.ERP.Api.Controllers.Wms;
 [ApiController]
 [Route("api/warehouse/keepers")]
 [Authorize]
-public class WarehouseKeepersController(UserManager<ApplicationUser> userManager) : ControllerBase
+public class WarehouseKeepersController(
+    UserManager<ApplicationUser> userManager,
+    RoleManager<ApplicationRole>? roleManager = null) : ControllerBase
 {
-    /// <summary>Danh sách người dùng có thể gán phụ trách kho dự án (ưu tiên Thủ kho, kèm toàn bộ tài khoản active).</summary>
+    private static readonly string[] KeeperOperationalPermissions =
+    [
+        "wms.imports.approve",
+        "wms.exports.approve",
+        "wms.transfers.create",
+        "wms.stocktakes.create",
+    ];
+
+    /// <summary>Danh sách người dùng có thể gán phụ trách kho dự án (ưu tiên user có quyền vận hành kho, kèm toàn bộ tài khoản active).</summary>
     [HttpGet]
     [RequirePermission("wms.projects.view:all")]
     public async Task<ActionResult<IReadOnlyList<ProjectWarehouseKeeperDto>>> List(
         [FromQuery] string? search = null,
         CancellationToken ct = default)
     {
-        var keeperUsers = await userManager.GetUsersInRoleAsync(RolePermissionTemplates.WarehouseRole);
-        var keeperUserIds = keeperUsers
-            .Where(u => u.DeletedAt == null && u.IsActive)
-            .Select(u => u.Id)
-            .ToHashSet();
+        var keeperUserIds = new HashSet<Guid>();
+        if (roleManager is not null)
+        {
+            var activeRoles = await roleManager.Roles
+                .Where(r => r.IsActive && !string.IsNullOrWhiteSpace(r.Name))
+                .ToListAsync(ct);
+
+            foreach (var role in activeRoles)
+            {
+                var claims = await roleManager.GetClaimsAsync(role);
+                var hasKeeperPermission = claims.Any(c =>
+                    c.Type == PermissionCatalog.ClaimType
+                    && KeeperOperationalPermissions.Contains(c.Value, StringComparer.Ordinal));
+
+                if (!hasKeeperPermission)
+                    continue;
+
+                var usersInRole = await userManager.GetUsersInRoleAsync(role.Name!);
+                foreach (var u in usersInRole)
+                {
+                    if (u.DeletedAt == null && u.IsActive)
+                        keeperUserIds.Add(u.Id);
+                }
+            }
+        }
 
         var query = userManager.Users.Where(u => u.DeletedAt == null && u.IsActive);
 

@@ -272,6 +272,49 @@ public class PurchaseOrderRevisionsTests : IDisposable
         Assert.Contains("nháp hoặc bị từ chối", delV1Ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task ListAsync_IncludesApprovedOrdersWithPendingRevisions_AndPopulatesRevisionMetadata()
+    {
+        var (_, orderL1) = await CreateApprovedPlacedOrderAsync(planQty: 20, orderedQty: 5, unitPrice: 1000m);
+        var revL1 = (await _orders.CreateRevisionAsync(orderL1.Code, new CreatePurchaseOrderRevisionRequest("Chờ L1")))!;
+        await _orders.SubmitRevisionAsync(orderL1.Code, revL1.Id);
+
+        var (_, orderL2) = await CreateApprovedPlacedOrderAsync(planQty: 20, orderedQty: 5, unitPrice: 1000m);
+        var revL2 = (await _orders.CreateRevisionAsync(orderL2.Code, new CreatePurchaseOrderRevisionRequest("Chờ L2")))!;
+        await _orders.SubmitRevisionAsync(orderL2.Code, revL2.Id);
+        await _orders.ApproveRevisionL1Async(orderL2.Code, revL2.Id);
+
+        var (_, orderHist) = await CreateApprovedPlacedOrderAsync(planQty: 20, orderedQty: 5, unitPrice: 1000m);
+        var revHistRej = (await _orders.CreateRevisionAsync(orderHist.Code, new CreatePurchaseOrderRevisionRequest("Từ chối cũ")))!;
+        await _orders.SubmitRevisionAsync(orderHist.Code, revHistRej.Id);
+        await _orders.RejectRevisionAsync(orderHist.Code, revHistRej.Id, "Từ chối");
+        var revHistApp = (await _orders.CreateRevisionAsync(orderHist.Code, new CreatePurchaseOrderRevisionRequest("Duyệt v3")))!;
+        await _orders.SubmitRevisionAsync(orderHist.Code, revHistApp.Id);
+        await _orders.ApproveRevisionL1Async(orderHist.Code, revHistApp.Id);
+        await _orders.ApproveRevisionL2Async(orderHist.Code, revHistApp.Id);
+
+        var l1Page = await _orders.ListAsync(
+            1, 20, null, null, null, null, null, null, null, null,
+            approvalStatus: PurchaseOrderApprovalStatuses.PendingL1);
+        var l1Dto = Assert.Single(l1Page.Items, o => o.Code == orderL1.Code);
+        Assert.Equal(2, l1Dto.RevisionCount);
+        Assert.Equal(revL1.Id, l1Dto.PendingRevisionId);
+        Assert.Equal(2, l1Dto.PendingRevisionNumber);
+        Assert.Equal(PurchaseOrderRevisionStatuses.PendingL1, l1Dto.PendingRevisionStatus);
+
+        var l2Page = await _orders.ListAsync(
+            1, 20, null, null, null, null, null, null, null, null,
+            approvalStatus: PurchaseOrderApprovalStatuses.PendingL2);
+        var l2Dto = Assert.Single(l2Page.Items, o => o.Code == orderL2.Code);
+        Assert.Equal(revL2.Id, l2Dto.PendingRevisionId);
+        Assert.Equal(PurchaseOrderRevisionStatuses.PendingL2, l2Dto.PendingRevisionStatus);
+
+        var rejPage = await _orders.ListAsync(
+            1, 20, null, null, null, null, null, null, null, null,
+            approvalStatus: PurchaseOrderApprovalStatuses.Rejected);
+        Assert.DoesNotContain(rejPage.Items, o => o.Code == orderHist.Code);
+    }
+
     private async Task<(PurchasePlanDetailDto Plan, PurchaseOrderDetailDto Order)> CreateApprovedPlacedOrderAsync(
         decimal planQty,
         decimal orderedQty,

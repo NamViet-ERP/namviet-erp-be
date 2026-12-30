@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.OpenApi.Models;
 using NamViet.ERP.Api.Application.Services.Admin;
 using NamViet.ERP.Api.Application.Services.Hr;
+using NamViet.ERP.Api.Infrastructure.Authorization;
 using NamViet.ERP.Api.Infrastructure.Health;
 using NamViet.ERP.Api.Infrastructure.RateLimiting;
 using NamViet.ERP.Api.Infrastructure.Realtime;
@@ -69,6 +70,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 // ── Modules ────────────────────────────────────────────────────────────────
 builder.Services.AddIdentityModule(builder.Configuration);
 builder.Services.AddPermissionAuthorization();
+builder.Services.Configure<AdminMaintenanceOptions>(
+    builder.Configuration.GetSection(AdminMaintenanceOptions.SectionName));
 builder.Services.AddWarehouseModule(builder.Configuration);
 builder.Services.AddHrModule(builder.Configuration);
 

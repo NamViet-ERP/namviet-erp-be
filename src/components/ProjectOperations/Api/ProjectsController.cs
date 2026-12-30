@@ -147,13 +147,15 @@ public class ProjectsController(
             && !currentUser.HasPermission("wms.projects.view:all")
             && !currentUser.HasPermission("wms.warehouse_projects.view")
             && !currentUser.HasPermission("purchasing.plans.create")
-            && !currentUser.HasPermission("purchasing.plans.view")
-            && currentUser.IsInRole(RolePermissionTemplates.WarehouseRole))
+            && !currentUser.HasPermission("purchasing.plans.view"))
         {
-            var scopedCodes = await new ProjectWarehouseAccessService(db, currentUser)
-                .GetScopedProjectCodesOrNullAsync(ct);
-            if (scopedCodes is not null)
-                query = query.Where(p => scopedCodes.Contains(p.ProjectCode));
+            var access = new ProjectWarehouseAccessService(db, currentUser);
+            if (!access.IsUnrestricted)
+            {
+                var scopedCodes = await access.GetScopedProjectCodesOrNullAsync(ct);
+                if (scopedCodes is not null)
+                    query = query.Where(p => scopedCodes.Contains(p.ProjectCode));
+            }
         }
         var q = VietnameseTextSearch.Fold(search);
         if (q.Length > 0)
@@ -345,11 +347,11 @@ public class ProjectsController(
     {
         if (currentUser != null
             && !currentUser.HasPermission("wms.projects.view:all")
-            && !currentUser.HasPermission("wms.warehouse_projects.view")
-            && currentUser.IsInRole(RolePermissionTemplates.WarehouseRole))
+            && !currentUser.HasPermission("wms.warehouse_projects.view"))
         {
-            await new ProjectWarehouseAccessService(db, currentUser)
-                .EnsureCanOperateOnProjectAsync(code, ct);
+            var access = new ProjectWarehouseAccessService(db, currentUser);
+            if (!access.IsUnrestricted)
+                await access.EnsureCanOperateOnProjectAsync(code, ct);
         }
 
         var pendingHl = await inventory.GetPendingStockDefectQtyByMaterialAsync(code, null, ct);
@@ -880,7 +882,8 @@ public class ProjectsController(
     }
 
     [HttpDelete("clear-all")]
-    [RequirePermission("wms.projects.delete")]
+    [AdminMaintenanceClearGate]
+    [RequirePermission("wms.projects.update")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {
         if (!AdminRoleCheck.IsAdmin(currentUser, User))

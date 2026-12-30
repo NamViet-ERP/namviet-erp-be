@@ -263,7 +263,7 @@ public class PurchaseOrdersController(
     }
 
     [HttpGet("{code}/comments")]
-    [RequireAnyPermission("purchasing.orders.view", "wms.imports.view:all", "wms.imports.view")]
+    [RequireAnyPermission("purchasing.orders.view", "wms.imports.view:all")]
     public async Task<ActionResult<IReadOnlyList<PurchaseOrderCommentDto>>> ListComments(
         string code, CancellationToken ct)
     {
@@ -388,6 +388,7 @@ public class PurchaseOrdersController(
     }
 
     [HttpDelete("clear-all")]
+    [AdminMaintenanceClearGate]
     [RequirePermission("purchasing.orders.update")]
     public async Task<ActionResult<AdminClearResultDto>> ClearAll(CancellationToken ct = default)
     {
